@@ -1,14 +1,59 @@
 "use client"
 
 import type { RenderedFormat, RenderedZone, TextZone, StatZone, BackgroundZone, DecorationZone, ChartZone, ImageZone } from "@/lib/format-types"
-import type { DecorationShape } from "@/lib/stores/decoration-store"
+import { getShapeLayer, type DecorationShape } from "@/lib/stores/decoration-store"
 import { generateChartHTMLForTemplate, type HTMLExportOptions } from "@/lib/html-exporter"
-import { generateDecorationsSVGAsync, generateDecorationsCSS } from "./decoration-html-export"
+import { generateLayeredDecorationsSVGAsync, generateDecorationsCSS } from "./decoration-html-export"
 import { getPatternCSS } from "@/lib/utils"
 import { useChartStore } from "@/lib/chart-store"
 import { useFormatGalleryStore } from "@/lib/stores/format-gallery-store"
 import { fetchImageAsBase64, embedImagesInHtmlString, generateGoogleFontLinks, extractFontFamiliesFromHtml } from "@/lib/utils/html-export-utils"
-import { sanitizeSVG } from "@/lib/utils/sanitize"
+import { collectAllChartFonts } from "@/lib/html-exporter/html-export-font-utils"
+import { sanitizeHTML, sanitizeSVG } from "@/lib/utils/sanitize"
+import {
+    buildZoneBgLayerCSS,
+    buildZoneSurfaceCSS,
+    computeAutoFitFontSize,
+    computeAutoFitSingleLineWidth,
+    type BoxShadowToken,
+} from "@/lib/format-text-fit"
+import { getImageShapeGeometry, getImageShapeShadowCSS } from "@/lib/format-image-shapes"
+
+function escapeHtml(str: string): string {
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;')
+}
+
+/** Allow only safe http/https, relative, or data:image/* URLs; escape for HTML attribute interpolation. */
+function sanitizeSafeUrl(url?: string): string {
+    if (!url || typeof url !== 'string') return ''
+    const trimmed = url.trim()
+    if (!trimmed) return ''
+    const compact = trimmed.replace(/[\x00-\x20]/g, '').toLowerCase()
+    if (compact.startsWith('data:')) {
+        return /^data:image\/(?:png|jpeg|jpg|webp|gif|svg\+xml);/i.test(compact)
+            ? escapeHtml(trimmed)
+            : ''
+    }
+    if (/^(?:https?:)?\/\//i.test(trimmed) || trimmed.startsWith('/')) {
+        return escapeHtml(trimmed)
+    }
+    if (/^[a-z][a-z0-9+.-]*:/i.test(compact)) {
+        return ''
+    }
+    return escapeHtml(trimmed)
+}
+import {
+    buildBindingContext,
+    hasBindingTokens,
+    resolveBindingConfig,
+    resolveRecordMonogram,
+    resolveTemplateString,
+} from "@/lib/data-binding"
 
 // ═══════════════════════════════════════════════════════
 // Format → HTML Export
@@ -55,13 +100,14 @@ export async function exportFormatAsHTML(
     }
     const visualSettings = (resolvedConfig as any)?.visualSettings ?? {}
 
-    // Generate chart components using existing infrastructure
+    // Generate chart components using existing infrastructure (matching padded inner container size)
     let chartComponents = { pluginsScript: '', chartStyles: '', chartContainer: '', chartScript: '' }
     if (chartPos) {
+        const chartPad = Math.max(0, Number((chartZone?.zone as ChartZone)?.chartConfig?.padding) || 0)
         const baseHtmlOptions: HTMLExportOptions = {
             title: skeleton.name,
-            width: chartPos.width,
-            height: chartPos.height,
+            width: Math.max(40, chartPos.width - chartPad * 2),
+            height: Math.max(40, chartPos.height - chartPad * 2),
             backgroundColor: 'transparent',
             includeResponsive: true,
             includeAnimations: true,
@@ -71,6 +117,8 @@ export async function exportFormatAsHTML(
             showBorder: visualSettings.showBorder,
             showImages: visualSettings.showImages ?? true,
             showLabels: visualSettings.showLabels ?? true,
+            hasBehindLabels: decorationShapes.some(s => s.visible && getShapeLayer(s) === 'behind-labels'),
+            hasBehindTitle: decorationShapes.some(s => s.visible && getShapeLayer(s) === 'behind-title'),
             fileName: `${fileName}.html`,
             template: "standard",
             ...(options.htmlOptions || {})
@@ -82,17 +130,49 @@ export async function exportFormatAsHTML(
         }
     }
 
-    // ── Asynchronously pre-process zones (contentPackage mapping + Base64 images) ────
-    const processedRenderedZones = await Promise.all(
+    // Build deterministic BindingContext matching the exact data being exported
+    const bindingChartData =
+        options.htmlOptions?.chartDataOverride ??
+        (hasOverrideState ? chartZone?.resolvedChartData : storeState.chartData) ??
+        chartZone?.resolvedChartData ??
+        storeState.chartData
+    const bindingChartType =
+        options.htmlOptions?.chartTypeOverride ??
+        rendered.chartType ??
+        chartZone?.resolvedChartType ??
+        storeState.chartType
+    const bindingChartMode =
+        options.htmlOptions?.chartModeOverride ??
+        (hasOverrideState
+            ? ((bindingChartData?.datasets?.length || 0) > 1 ? 'grouped' : 'single')
+            : storeState.chartMode)
+
+    const bindingContext = buildBindingContext({
+        chartType: bindingChartType,
+        chartData: bindingChartData,
+        chartConfig: resolvedConfig,
+        chartMode: bindingChartMode,
+        activeDatasetIndex: hasOverrideState ? 0 : storeState.activeDatasetIndex,
+        activeGroupId: hasOverrideState ? 'default' : storeState.activeGroupId,
+        chartTitle: hasOverrideState ? skeleton.name : storeState.chartTitle,
+        legendFilter: hasOverrideState ? { datasets: {}, slices: {} } : storeState.legendFilter,
+        contentPackage,
+    })
+
+    // ── Asynchronously pre-process zones (contentPackage mapping + binding resolution + Base64 images) ────
+    const processedRenderedZones = (await Promise.all(
         renderedZones.map(async rz => {
+            if ((rz.zone as any).visible === false) return null
             const cloned = JSON.parse(JSON.stringify(rz)) as RenderedZone
             
             // Map text & stat zone content from contentPackage
             if (contentPackage) {
                 if (cloned.zone.type === 'text') {
-                    if (cloned.zone.id && (contentPackage as any)[cloned.zone.id] !== undefined) {
+                    if (cloned.zone.id && contentPackage.zoneOverrides && contentPackage.zoneOverrides[cloned.zone.id] !== undefined) {
+                        cloned.resolvedContent = String(contentPackage.zoneOverrides[cloned.zone.id])
+                    } else if (cloned.zone.id && (contentPackage as any)[cloned.zone.id] !== undefined) {
                         cloned.resolvedContent = String((contentPackage as any)[cloned.zone.id])
-                    } else if (cloned.zone.role && (contentPackage as any)[cloned.zone.role] !== undefined) {
+                    } else if (cloned.zone.role && (contentPackage as any)[cloned.zone.role] !== undefined && !cloned.resolvedContent) {
                         cloned.resolvedContent = String((contentPackage as any)[cloned.zone.role])
                     }
                 } else if (cloned.zone.type === 'stat') {
@@ -107,13 +187,135 @@ export async function exportFormatAsHTML(
                 }
             }
 
-            if (cloned.resolvedImageUrl && !cloned.resolvedImageUrl.startsWith('data:image/')) {
-                try {
-                    cloned.resolvedImageUrl = await fetchImageAsBase64(cloned.resolvedImageUrl)
-                } catch (e) {
-                    console.warn(`Failed to base64 embed format image: ${cloned.resolvedImageUrl}`, e)
+            // Resolve dynamic data bindings for text, stat, image, and decoration zones
+            if (cloned.zone.type === 'text') {
+                const textZone = cloned.zone as TextZone
+                if (textZone.colorBinding) {
+                    const cRes = resolveBindingConfig(textZone.colorBinding, bindingContext)
+                    if (cRes.found && cRes.formatted) {
+                        textZone.style = { ...textZone.style, color: cRes.formatted }
+                    }
+                }
+                if (textZone.backgroundColorBinding) {
+                    const bgRes = resolveBindingConfig(textZone.backgroundColorBinding, bindingContext)
+                    if (bgRes.found && bgRes.formatted) {
+                        textZone.style = { ...textZone.style, backgroundColor: bgRes.formatted, bgType: 'color' } as any
+                    }
+                }
+                const rawText = cloned.resolvedContent || (textZone as any).content || ''
+                if (hasBindingTokens(rawText)) {
+                    const hasHtml = /<[a-z][\s\S]*>/i.test(rawText)
+                    const res = resolveTemplateString(rawText, bindingContext, { escapeHtmlValues: hasHtml })
+                    if (res.allRecordsMissing && textZone.missingBehavior === 'hide') {
+                        return null
+                    }
+                    cloned.resolvedContent = res.text
+                }
+            } else if (cloned.zone.type === 'stat') {
+                const statZone = cloned.zone as StatZone
+                if (statZone.colorBinding) {
+                    const cRes = resolveBindingConfig(statZone.colorBinding, bindingContext)
+                    if (cRes.found && cRes.formatted) {
+                        statZone.style = { ...statZone.style, valueColor: cRes.formatted }
+                    }
+                }
+                if (statZone.backgroundColorBinding) {
+                    const bgRes = resolveBindingConfig(statZone.backgroundColorBinding, bindingContext)
+                    if (bgRes.found && bgRes.formatted) {
+                        statZone.style = { ...statZone.style, backgroundColor: bgRes.formatted, bgType: 'color' } as any
+                    }
+                }
+                let valueMissing = false
+                let labelMissing = false
+
+                if (statZone.valueBinding) {
+                    const res = resolveBindingConfig(statZone.valueBinding, bindingContext)
+                    cloned.resolvedValue = res.formatted || (res.found ? String(res.raw ?? '') : '—')
+                    valueMissing = res.missingRecord
+                } else if (hasBindingTokens(cloned.resolvedValue || '')) {
+                    const res = resolveTemplateString(cloned.resolvedValue || '', bindingContext)
+                    cloned.resolvedValue = res.text || '—'
+                    valueMissing = res.allRecordsMissing
+                }
+
+                if (statZone.labelBinding) {
+                    const res = resolveBindingConfig(statZone.labelBinding, bindingContext)
+                    cloned.resolvedLabel = res.formatted
+                    labelMissing = res.missingRecord
+                } else if (hasBindingTokens(cloned.resolvedLabel || '')) {
+                    const res = resolveTemplateString(cloned.resolvedLabel || '', bindingContext)
+                    cloned.resolvedLabel = res.text
+                    labelMissing = res.allRecordsMissing
+                }
+
+                const hasBoth = Boolean(statZone.valueBinding || hasBindingTokens(rz.resolvedValue || '')) &&
+                    Boolean(statZone.labelBinding || hasBindingTokens(rz.resolvedLabel || ''))
+                const missingRecord = hasBoth ? (valueMissing && labelMissing) : (valueMissing || labelMissing)
+                const effectiveMissing =
+                    statZone.missingBehavior || statZone.valueBinding?.missingBehavior || statZone.labelBinding?.missingBehavior
+                if (missingRecord && effectiveMissing === 'hide') {
+                    return null
+                }
+            } else if (cloned.zone.type === 'image') {
+                const imgZone = cloned.zone as ImageZone
+                if (imgZone.imageBinding) {
+                    const res = resolveBindingConfig(imgZone.imageBinding, bindingContext)
+                    let boundUrl = ''
+                    if (res.found && res.formatted) {
+                        boundUrl = res.formatted
+                    } else if (imgZone.imageBinding.fallbackImageUrl) {
+                        boundUrl = imgZone.imageBinding.fallbackImageUrl
+                    }
+                    const effectiveMissing = imgZone.missingBehavior || imgZone.imageBinding.missingBehavior
+                    if (res.missingRecord && !boundUrl && effectiveMissing === 'hide') {
+                        return null
+                    }
+                    if (!res.missingRecord && !boundUrl) {
+                        if (imgZone.emptyImageBehavior === 'hide') {
+                            return null
+                        }
+                        if (imgZone.emptyImageBehavior === 'monogram') {
+                            const mono = resolveRecordMonogram(imgZone.imageBinding, bindingContext)
+                            if (mono) {
+                                ;(cloned as any).__resolvedMonogram = mono
+                            }
+                        }
+                    }
+                    cloned.resolvedImageUrl = boundUrl || undefined
+                    // Clear stale static placeholder URL so renderImageZoneHTML doesn't fall back to it
+                    imgZone.imageUrl = boundUrl || undefined
+                }
+            } else if (cloned.zone.type === 'decoration') {
+                const decoZone = cloned.zone as DecorationZone
+                if (decoZone.colorBinding) {
+                    const cRes = resolveBindingConfig(decoZone.colorBinding, bindingContext)
+                    if (cRes.missingRecord && (decoZone.missingBehavior || decoZone.colorBinding.missingBehavior) === 'hide') {
+                        return null
+                    }
+                    if (cRes.found && cRes.formatted) {
+                        const c = cRes.formatted
+                        decoZone.style = {
+                            ...decoZone.style,
+                            shapeColor: c,
+                            borderColor: c,
+                            dividerColor: c,
+                            lineColor: c,
+                            svgColor: c,
+                            iconColor: c,
+                        }
+                    }
                 }
             }
+
+            const embedImg = async (url?: string): Promise<string | undefined> => {
+                if (!url || typeof url !== 'string' || url.startsWith('data:image/')) return url
+                try { return await fetchImageAsBase64(url) } catch { return url }
+            }
+            if (cloned.resolvedImageUrl) cloned.resolvedImageUrl = await embedImg(cloned.resolvedImageUrl)
+            const cz: any = cloned.zone
+            if (cz?.imageUrl) cz.imageUrl = await embedImg(cz.imageUrl)
+            if (cz?.style?.imageUrl) cz.style.imageUrl = await embedImg(cz.style.imageUrl)
+            if (cz?.style?.bgImageUrl) cz.style.bgImageUrl = await embedImg(cz.style.bgImageUrl)
             if (cloned.resolvedContent && cloned.resolvedContent.includes('<img')) {
                 try {
                     cloned.resolvedContent = await embedImagesInHtmlString(cloned.resolvedContent)
@@ -123,15 +325,17 @@ export async function exportFormatAsHTML(
             }
             return cloned
         })
-    )
+    )).filter((rz): rz is RenderedZone => rz !== null)
 
-    // ── Collect custom fonts ─────────────────────────────
-    const fontFamilies: string[] = []
+    // ── Collect custom fonts across zones, rich text, chart config/data, and decorations ──
+    const fontFamilies: string[] = [
+        ...collectAllChartFonts(resolvedConfig, bindingChartData, decorationShapes),
+    ]
     for (const rz of processedRenderedZones) {
-        const f1 = (rz.zone as any).style?.fontFamily
-        const f2 = (rz.zone as any).style?.valueFontFamily
-        if (f1) fontFamilies.push(f1)
-        if (f2) fontFamilies.push(f2)
+        const s = (rz.zone as any).style
+        if (s?.fontFamily) fontFamilies.push(s.fontFamily)
+        if (s?.valueFontFamily) fontFamilies.push(s.valueFontFamily)
+        if (s?.labelFontFamily) fontFamilies.push(s.labelFontFamily)
         if (rz.resolvedContent) {
             fontFamilies.push(...extractFontFamiliesFromHtml(rz.resolvedContent))
         }
@@ -144,8 +348,8 @@ export async function exportFormatAsHTML(
     // ── Generate zone HTML ────────────────────────────
     const zonesHTML = sortedZones.map(rz => renderZoneHTML(rz, colorPalette, chartComponents)).filter(Boolean).join('\n        ')
 
-    // ── Generate decoration shapes SVG ────────────────
-    const decorationsSVG = await generateDecorationsSVGAsync(decorationShapes, width, height)
+    // ── Generate layered decoration shapes SVGs ───────
+    const layeredDecos = await generateLayeredDecorationsSVGAsync(decorationShapes, width, height, bindingContext)
 
     // ── Build the final HTML ──────────────────────────
     const html = `<!DOCTYPE html>
@@ -153,7 +357,7 @@ export async function exportFormatAsHTML(
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>${skeleton.name}</title>
+    <title>${escapeHtml(skeleton.name || 'Chart Format')}</title>
     ${googleFontLinks}
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
@@ -181,6 +385,13 @@ export async function exportFormatAsHTML(
             text-rendering: optimizeLegibility;
         }
 
+        .format-viewport {
+            position: relative;
+            width: ${width}px;
+            height: ${height}px;
+            flex-shrink: 0;
+        }
+
         .format-container {
             position: relative;
             width: ${width}px;
@@ -193,7 +404,7 @@ export async function exportFormatAsHTML(
             background-color: #ffffff;
             border-radius: 0px;
             box-shadow: 0 4px 20px rgba(0, 0, 0, 0.15);
-            flex-shrink: 0;
+            transform-origin: top left;
             -webkit-font-smoothing: antialiased;
             -moz-osx-font-smoothing: grayscale;
             text-rendering: optimizeLegibility;
@@ -207,15 +418,18 @@ export async function exportFormatAsHTML(
         .format-zone-text {
             word-break: break-word;
             box-sizing: border-box;
-            z-index: 30;
+            z-index: 15;
             -webkit-font-smoothing: antialiased;
         }
         
         .format-zone-text p {
-            margin: 0.5em 0;
+            margin: 0 0 0.25em 0;
             text-align: inherit;
             line-height: inherit;
             font-family: inherit;
+            font-size: inherit;
+            color: inherit;
+            font-weight: inherit;
         }
         
         .format-zone-text > p:first-child,
@@ -272,45 +486,64 @@ export async function exportFormatAsHTML(
         }
         
         .format-zone-text u s, .format-zone-text u strike, .format-zone-text u del,
-        .format-zone-text s u, .format-zone-text strike u, .format-zone-text del u,
         .html-content-area u s, .html-content-area u strike, .html-content-area u del,
+        .format-zone-text s u, .format-zone-text strike u, .format-zone-text del u,
         .html-content-area s u, .html-content-area strike u, .html-content-area del u {
             text-decoration: underline line-through !important;
         }
         
-        .format-zone-text ul { list-style-type: disc; padding-left: 16px; margin: 2px 0; }
-        .format-zone-text ol { list-style-type: decimal; padding-left: 16px; margin: 2px 0; }
-        .format-zone-text li { margin-bottom: 1px; }
+        .format-zone-text ul { list-style-type: disc; padding-left: 1.25em; margin: 0.25em 0; }
+        .format-zone-text ol { list-style-type: decimal; padding-left: 1.25em; margin: 0.25em 0; }
+        .format-zone-text li { margin: 0.2em 0; line-height: inherit; font-family: inherit; font-size: inherit; color: inherit; }
         
         .format-zone-stat {
             display: flex;
             align-items: center;
             justify-content: center;
-            z-index: 35;
-        }
-        
-        .chart-area {
-            position: absolute;
-            overflow: hidden;
-            z-index: 10;
+            z-index: 15;
         }
         
         ${chartComponents.chartStyles}
+        .chart-area {
+            position: absolute;
+            overflow: hidden;
+        }
         ${generateDecorationsCSS()}
         
         @media print {
             body { padding: 0; background-color: white; }
-            .format-container { border-radius: 0; box-shadow: none; }
+            .format-viewport { width: ${width}px !important; height: ${height}px !important; }
+            .format-container { transform: none !important; border-radius: 0; box-shadow: none; }
         }
     </style>
 </head>
 <body>
-    <div class="format-container">
-        ${zonesHTML}
-        ${decorationsSVG}
+    <div class="format-viewport">
+        <div class="format-container">
+            ${layeredDecos.behindChart}
+            ${zonesHTML}
+            ${layeredDecos.behindLabels}
+            ${layeredDecos.behindTitle}
+            ${layeredDecos.front}
+        </div>
     </div>
     
     <script>
+        (function() {
+            var vp = document.querySelector('.format-viewport');
+            var ct = document.querySelector('.format-container');
+            var W = ${width}, H = ${height};
+            function fitFormatViewport() {
+                if (!vp || !ct) return;
+                var availW = Math.max(240, window.innerWidth - 32);
+                var s = availW < W ? availW / W : 1;
+                ct.style.transform = s < 1 ? 'scale(' + s + ')' : 'none';
+                vp.style.width = Math.round(W * s) + 'px';
+                vp.style.height = Math.round(H * s) + 'px';
+            }
+            fitFormatViewport();
+            window.addEventListener('resize', fitFormatViewport);
+        })();
         ${chartComponents.chartScript}
     </script>
 </body>
@@ -326,11 +559,12 @@ export async function exportFormatAsHTML(
 function zoneOrder(type: string): number {
     switch (type) {
         case 'background': return 0
-        case 'decoration': return 1
-        case 'chart': return 2
-        case 'text': return 3
-        case 'stat': return 4
-        default: return 5
+        case 'decoration': return 2
+        case 'chart': return 4
+        case 'image': return 5
+        case 'text': return 15
+        case 'stat': return 15
+        default: return 15
     }
 }
 
@@ -369,7 +603,9 @@ function renderBackgroundZoneHTML(rz: RenderedZone): string {
 
     // Image background
     if (rawBgUrl) {
-        const fit = zStyle.imageFit || 'cover'
+        const safeBgUrl = sanitizeSafeUrl(rawBgUrl)
+        if (!safeBgUrl) return ''
+        const fit = escapeHtml(zStyle.imageFit || 'cover')
         const isBaseTrans = zStyle.baseColorType === 'transparent' ||
             zStyle.baseColor === 'transparent' ||
             zStyle.backgroundColor === 'transparent'
@@ -377,7 +613,7 @@ function renderBackgroundZoneHTML(rz: RenderedZone): string {
 
         const containerStyle = [...style]
         if (baseColor && baseColor !== 'transparent') {
-            containerStyle.push(`background-color:${baseColor}`)
+            containerStyle.push(`background-color:${escapeHtml(String(baseColor))}`)
         }
 
         let imgStyle = `width:100%;height:100%;object-fit:${fit}`
@@ -385,12 +621,12 @@ function renderBackgroundZoneHTML(rz: RenderedZone): string {
             imgStyle += `;opacity:${opacity}`
         }
         if (zStyle.imageBlur || zStyle.blur) {
-            imgStyle += `;filter:blur(${zStyle.imageBlur || zStyle.blur}px)`
+            imgStyle += `;filter:blur(${Number(zStyle.imageBlur || zStyle.blur) || 0}px)`
         }
         let imgHtml = `<div style="${containerStyle.join(';')}">`
-        imgHtml += `<img src="${rawBgUrl}" alt="" style="${imgStyle}"/>`
+        imgHtml += `<img src="${safeBgUrl}" alt="" style="${imgStyle}"/>`
         if (zStyle.overlay) {
-            imgHtml += `<div style="position:absolute;inset:0;background-color:${zStyle.overlay}"></div>`
+            imgHtml += `<div style="position:absolute;inset:0;background-color:${escapeHtml(String(zStyle.overlay))}"></div>`
         }
         imgHtml += '</div>'
         return imgHtml
@@ -440,33 +676,62 @@ function renderTextZoneHTML(rz: RenderedZone): string {
     let text = rz.resolvedContent || ''
     if (!text) return ''
 
-    const fontSize = zone.style.fontSize || 14
+    const zStyle: any = zone.style || {}
+    const surface = buildZoneSurfaceCSS(zStyle, 1, { defaultPadding: 4 })
+    const baseFontSize = zone.style.fontSize || 14
     const lineHeightVal = zone.style.lineHeight || 1.6
-    const lineHeightPx = Math.round(lineHeightVal * fontSize)
+    const fontSize =
+        zone.style.autoFit !== false
+            ? computeAutoFitFontSize({
+                  text,
+                  baseFontSize,
+                  width: pos.width,
+                  height: pos.height,
+                  lineHeight: lineHeightVal,
+                  padding: surface.paddingPx,
+                  fontFamily: zone.style.fontFamily,
+                  fontWeight: zone.style.fontWeight,
+                  textTransform: zone.style.textTransform,
+                  letterSpacing: zone.style.letterSpacing,
+              })
+            : baseFontSize
+    const hasHtml = /<[a-z][\s\S]*>/i.test(text)
+    const bgLayer = buildZoneBgLayerCSS(zStyle)
 
     const style = [
         `left:${pos.x}px`,
         `top:${pos.y}px`,
         `width:${pos.width}px`,
         `height:${pos.height}px`,
-        `padding:4px`,
+        `padding:${surface.paddingCss}`,
         'box-sizing:border-box',
         `font-family:${zone.style.fontFamily || 'Inter, sans-serif'}`,
         `font-size:${fontSize}px`,
         `font-weight:${zone.style.fontWeight || '400'}`,
-        `color:${zone.style.color || '#1a1a2e'}`,
+        `color:${escapeHtml(String(zone.style.color || '#1a1a2e'))}`,
+        surface.backgroundColor ? `background-color:${escapeHtml(surface.backgroundColor)}` : '',
+        bgLayer.backgroundImage ? `background-image:${escapeHtml(bgLayer.backgroundImage)}` : '',
+        bgLayer.backgroundSize ? `background-size:${escapeHtml(bgLayer.backgroundSize)}` : '',
+        bgLayer.backgroundPosition ? `background-position:${bgLayer.backgroundPosition}` : '',
+        bgLayer.backgroundRepeat ? `background-repeat:${bgLayer.backgroundRepeat}` : '',
+        surface.border ? `border:${escapeHtml(surface.border)}` : '',
+        surface.borderRadius ? `border-radius:${surface.borderRadius}` : '',
+        surface.boxShadow ? `box-shadow:${surface.boxShadow}` : '',
+        surface.textShadow ? `text-shadow:${surface.textShadow}` : '',
         `text-align:${zone.style.textAlign || 'left'}`,
-        `line-height:${lineHeightPx}px`,
+        `line-height:${lineHeightVal}`,
         zone.style.letterSpacing ? `letter-spacing:${zone.style.letterSpacing}px` : '',
         zone.style.fontStyle ? `font-style:${zone.style.fontStyle}` : '',
         zone.style.textTransform && zone.style.textTransform !== 'none' ? `text-transform:${zone.style.textTransform}` : '',
         zone.style.textDecoration && zone.style.textDecoration !== 'none' ? `text-decoration:${zone.style.textDecoration}` : '',
         'word-break:break-word',
+        `white-space:${hasHtml ? 'normal' : 'pre-wrap'}`,
         'overflow:hidden',
-        'z-index:30'
+        'z-index:15'
     ].filter(Boolean).join(';')
 
-    return `<div class="format-zone format-zone-text html-content-area" style="${style}">${text}</div>`
+    const renderedText = hasHtml ? sanitizeHTML(text) : escapeHtml(text)
+    return `<div class="format-zone format-zone-text html-content-area" style="${style}">${renderedText}</div>`
 }
 
 function renderStatZoneHTML(rz: RenderedZone): string {
@@ -474,9 +739,23 @@ function renderStatZoneHTML(rz: RenderedZone): string {
     const pos = zone.position
     if (!pos) return ''
 
-    const value = rz.resolvedValue || '—'
-    const label = rz.resolvedLabel || ''
+    const rawValue = String(rz.resolvedValue || '—')
+    const value = escapeHtml(rawValue)
+    const label = rz.resolvedLabel ? escapeHtml(String(rz.resolvedLabel)) : ''
     const layout = zone.style.layout || 'vertical'
+
+    const zStyle: any = zone.style || {}
+    const surface = buildZoneSurfaceCSS(zStyle, 1, { defaultPadding: 4 })
+    const effectiveValueSize = computeAutoFitSingleLineWidth({
+        text: rawValue,
+        baseFontSize: zone.style.valueSize || 28,
+        width: pos.width,
+        padding: surface.paddingPx,
+        fontFamily: zone.style.valueFontFamily,
+        fontWeight: zone.style.valueFontWeight || '800',
+    })
+
+    const statBgLayer = buildZoneBgLayerCSS(zStyle)
 
     const containerStyle = [
         `left:${pos.x}px`,
@@ -488,24 +767,35 @@ function renderStatZoneHTML(rz: RenderedZone): string {
         'align-items:center',
         'justify-content:center',
         'gap:2px',
-        'padding:4px',
-        `text-align:${zone.style.textAlign || 'center'}`,
-    ].join(';')
+        `padding:${surface.paddingCss}`,
+        'box-sizing:border-box',
+        surface.backgroundColor ? `background-color:${escapeHtml(surface.backgroundColor)}` : '',
+        statBgLayer.backgroundImage ? `background-image:${escapeHtml(statBgLayer.backgroundImage)}` : '',
+        statBgLayer.backgroundSize ? `background-size:${escapeHtml(statBgLayer.backgroundSize)}` : '',
+        statBgLayer.backgroundPosition ? `background-position:${statBgLayer.backgroundPosition}` : '',
+        statBgLayer.backgroundRepeat ? `background-repeat:${statBgLayer.backgroundRepeat}` : '',
+        surface.border ? `border:${escapeHtml(surface.border)}` : '',
+        surface.borderRadius ? `border-radius:${surface.borderRadius}` : '',
+        surface.boxShadow ? `box-shadow:${surface.boxShadow}` : '',
+        surface.textShadow ? `text-shadow:${surface.textShadow}` : '',
+        `text-align:${escapeHtml(String(zone.style.textAlign || 'center'))}`,
+    ].filter(Boolean).join(';')
 
     const valueStyle = [
-        `font-size:${zone.style.valueSize}px`,
-        `font-weight:${zone.style.valueFontWeight || '800'}`,
-        `font-family:${zone.style.valueFontFamily || 'Inter, sans-serif'}`,
-        zone.style.valueFontStyle ? `font-style:${zone.style.valueFontStyle}` : '',
-        zone.style.valueTextDecoration && zone.style.valueTextDecoration !== 'none' ? `text-decoration:${zone.style.valueTextDecoration}` : '',
-        `color:${zone.style.valueColor || '#1a1a2e'}`,
+        `font-size:${effectiveValueSize}px`,
+        `font-weight:${escapeHtml(String(zone.style.valueFontWeight || '800'))}`,
+        `font-family:${escapeHtml(String(zone.style.valueFontFamily || 'Inter, sans-serif'))}`,
+        zone.style.valueFontStyle ? `font-style:${escapeHtml(String(zone.style.valueFontStyle))}` : '',
+        zone.style.valueTextDecoration && zone.style.valueTextDecoration !== 'none' ? `text-decoration:${escapeHtml(String(zone.style.valueTextDecoration))}` : '',
+        zone.style.tabularNums === false ? '' : 'font-variant-numeric:tabular-nums',
+        `color:${escapeHtml(String(zone.style.valueColor || '#1a1a2e'))}`,
         'line-height:1.1',
     ].filter(Boolean).join(';')
 
     const labelStyle = [
         `font-size:${zone.style.labelSize}px`,
-        `font-family:${zone.style.labelFontFamily || 'Inter, sans-serif'}`,
-        `color:${zone.style.labelColor || '#6b7280'}`,
+        `font-family:${escapeHtml(String(zone.style.labelFontFamily || 'Inter, sans-serif'))}`,
+        `color:${escapeHtml(String(zone.style.labelColor || '#6b7280'))}`,
         'line-height:1.2',
         'text-align:center',
     ].join(';')
@@ -517,19 +807,29 @@ function renderStatZoneHTML(rz: RenderedZone): string {
 }
 
 function renderChartZoneHTML(rz: RenderedZone, chartComponents: { chartContainer: string }): string {
-    const pos = rz.zone.position
+    const zone = rz.zone as ChartZone
+    const pos = zone.position
     if (!pos) return ''
 
+    const chartCfg = zone.chartConfig || {}
+    const surface = buildZoneSurfaceCSS(chartCfg, 1, { defaultPadding: 0 })
     const style = [
+        'position:absolute',
         `left:${pos.x}px`,
         `top:${pos.y}px`,
         `width:${pos.width}px`,
         `height:${pos.height}px`,
-        'z-index:1',
-    ].join(';')
+        'box-sizing:border-box',
+        'overflow:hidden',
+        surface.paddingPx > 0 ? `padding:${surface.paddingCss}` : '',
+        surface.backgroundColor ? `background-color:${escapeHtml(surface.backgroundColor)}` : '',
+        surface.border ? `border:${escapeHtml(surface.border)}` : '',
+        surface.borderRadius ? `border-radius:${surface.borderRadius}` : '',
+        surface.boxShadow ? `box-shadow:${surface.boxShadow}` : '',
+    ].filter(Boolean).join(';')
 
     return `<div class="chart-area" style="${style}">
-        ${chartComponents.chartContainer}
+        <div style="position:relative;width:100%;height:100%">${chartComponents.chartContainer}</div>
     </div>`
 }
 
@@ -569,22 +869,37 @@ function renderDecorationZoneHTML(rz: RenderedZone): string {
 
     // Divider decoration
     if (zone.subtype === 'divider') {
+        const isHorizontal = pos.width >= pos.height
+        const thickness = Math.max(1, zone.style.dividerThickness || 2)
+        const lineColor = escapeHtml(String(zone.style.dividerColor || '#e5e7eb'))
+        const lineStyle = zone.style.dividerStyle || 'solid'
         baseStyle.push('display:flex', 'align-items:center', 'justify-content:center')
         const divStyle = [
-            'width:100%',
-            `height:${zone.style.dividerThickness || 2}px`,
-            `background-color:${zone.style.dividerColor || '#e5e7eb'}`,
-            'border-radius:1px',
-        ].join(';')
+            `width:${isHorizontal ? '100%' : `${thickness}px`}`,
+            `height:${isHorizontal ? `${thickness}px` : '100%'}`,
+            lineStyle === 'solid' ? `background-color:${lineColor}` : 'background-color:transparent',
+            lineStyle !== 'solid' && isHorizontal ? `border-top:${thickness}px ${escapeHtml(String(lineStyle))} ${lineColor}` : '',
+            lineStyle !== 'solid' && !isHorizontal ? `border-left:${thickness}px ${escapeHtml(String(lineStyle))} ${lineColor}` : '',
+            isHorizontal ? 'border-radius:1px' : '',
+        ].filter(Boolean).join(';')
         return `<div class="format-zone" style="${baseStyle.join(';')}"><div style="${divStyle}"></div></div>`
     }
 
     // Shape decoration
     if (zone.subtype === 'shape') {
+        const shapeRadius = zone.style.shapeType === 'circle'
+            ? 'border-radius:50%'
+            : (zone.style.borderRadius ? `border-radius:${zone.style.borderRadius}px` : '')
+        const strokeW = zone.style.strokeWidth || 0
+        const borderCss = strokeW > 0
+            ? `border:${strokeW}px ${escapeHtml(String(zone.style.strokeStyle || 'solid'))} ${escapeHtml(String(zone.style.strokeColor || zone.style.shapeColor || '#e5e7eb'))}`
+            : ''
         baseStyle.push(
-            `background-color:${zone.style.shapeColor || '#e5e7eb'}`,
-            `opacity:${zone.style.shapeOpacity || 0.3}`,
-            zone.style.shapeType === 'circle' ? 'border-radius:50%' : ''
+            'box-sizing:border-box',
+            `background-color:${escapeHtml(String(zone.style.shapeColor || '#e5e7eb'))}`,
+            `opacity:${zone.style.shapeOpacity ?? 0.3}`,
+            shapeRadius,
+            borderCss
         )
         return `<div class="format-zone" style="${baseStyle.filter(Boolean).join(';')}"></div>`
     }
@@ -597,28 +912,109 @@ function renderImageZoneHTML(rz: RenderedZone): string {
     const pos = zone.position
     if (!pos) return ''
 
+    const s: any = zone.style || {}
     const imageUrl = rz.resolvedImageUrl || zone.imageUrl
-    if (!imageUrl) return ''
+    const mono = (rz as any).__resolvedMonogram
+    const shapeGeom = getImageShapeGeometry(s.shape, s.borderRadius, 1)
+    const shapeClipCss =
+        shapeGeom.kind === 'clip' && shapeGeom.clipPathCss
+            ? `clip-path:${shapeGeom.clipPathCss}`
+            : shapeGeom.borderRadiusCss
+              ? `border-radius:${shapeGeom.borderRadiusCss}`
+              : ''
+    const buildSvgBorder = (strokeColor: string, strokeWidth: number): string => {
+        if (shapeGeom.kind !== 'clip' || !shapeGeom.svgPoints) return ''
+        return `<svg viewBox="0 0 100 100" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible"><polygon points="${escapeHtml(shapeGeom.svgPoints)}" fill="none" stroke="${escapeHtml(strokeColor)}" stroke-width="${Math.max(0.5, Number(strokeWidth) || 1)}" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`
+    }
 
-    const s = zone.style || {}
-    const fit = s.imageFit || 'cover'
+    if (!imageUrl) {
+        if (mono) {
+            const fontSize = Math.max(10, Math.round(Math.min(pos.width, pos.height) * 0.36))
+            const monoStyle = [
+                `left:${pos.x}px`,
+                `top:${pos.y}px`,
+                `width:${pos.width}px`,
+                `height:${pos.height}px`,
+                shapeClipCss,
+                `background-color:${escapeHtml(String(mono.bgTint))}`,
+                shapeGeom.kind === 'radius' ? `border:1.5px solid ${escapeHtml(String(mono.borderTint))}` : '',
+                `color:${escapeHtml(String(mono.color))}`,
+                'position:absolute',
+                'display:flex',
+                'align-items:center',
+                'justify-content:center',
+                `font-size:${fontSize}px`,
+                'font-weight:700',
+                'font-family:Inter, Arial, sans-serif',
+            ].filter(Boolean).join(';')
+            const svgBorder = buildSvgBorder(String(mono.borderTint), 1.5)
+            return `<div class="format-zone" style="${monoStyle}">${escapeHtml(String(mono.initials || ''))}${svgBorder}</div>`
+        }
+        return ''
+    }
 
-    const style = [
+    const safeImageUrl = sanitizeSafeUrl(imageUrl)
+    if (!safeImageUrl) return ''
+
+    const fit = escapeHtml(s.imageFit || 'cover')
+    const surface = buildZoneSurfaceCSS(s, 1, { defaultPadding: 0 })
+    const shadow = getImageShapeShadowCSS(s.shape, s.boxShadow as BoxShadowToken | undefined)
+    const opacityVal = s.imageOpacity !== undefined
+        ? Number(s.imageOpacity) / 100
+        : (s.opacity !== undefined ? (Number(s.opacity) > 1 ? Number(s.opacity) / 100 : Number(s.opacity)) : 1)
+    const blurVal = Number(s.imageBlur || s.blur || 0) || 0
+
+    const outerStyle = [
         `left:${pos.x}px`,
         `top:${pos.y}px`,
         `width:${pos.width}px`,
         `height:${pos.height}px`,
-        s.borderRadius ? `border-radius:${s.borderRadius}px` : '',
-        s.backgroundColor ? `background-color:${s.backgroundColor}` : '',
         'position:absolute',
-        'overflow:hidden',
+        shapeGeom.kind === 'radius' && shapeGeom.borderRadiusCss ? `border-radius:${shapeGeom.borderRadiusCss}` : '',
+        shadow.boxShadow ? `box-shadow:${shadow.boxShadow}` : '',
+        shadow.filter ? `filter:${shadow.filter}` : '',
     ].filter(Boolean).join(';')
 
-    let imgHtml = `<div class="format-zone" style="${style}">`
-    imgHtml += `<img src="${imageUrl}" alt="" style="width:100%;height:100%;object-fit:${fit};object-position:${s.objectPosition || 'center'}"/>`
+    const innerShellStyle = [
+        'width:100%',
+        'height:100%',
+        'box-sizing:border-box',
+        'position:relative',
+        'overflow:hidden',
+        surface.paddingPx > 0 ? `padding:${surface.paddingCss}` : '',
+        shapeClipCss,
+        surface.backgroundColor ? `background-color:${escapeHtml(surface.backgroundColor)}` : '',
+        shapeGeom.kind === 'radius' && surface.border ? `border:${escapeHtml(surface.border)}` : '',
+    ].filter(Boolean).join(';')
+
+    const imgWrapStyle = [
+        'width:100%',
+        'height:100%',
+        'position:relative',
+        'overflow:hidden',
+        shapeClipCss,
+    ].filter(Boolean).join(';')
+
+    const imgInlineStyle = [
+        'width:100%',
+        'height:100%',
+        `object-fit:${fit}`,
+        `object-position:${escapeHtml(String(s.objectPosition || 'center'))}`,
+        Number.isFinite(opacityVal) && opacityVal < 1 ? `opacity:${opacityVal}` : '',
+        blurVal > 0 ? `filter:blur(${blurVal}px)` : '',
+    ].filter(Boolean).join(';')
+
+    const svgBorder = surface.border
+        ? buildSvgBorder(String(s.borderColor || 'rgba(255, 255, 255, 0.16)'), Number(s.borderWidth) || 1)
+        : ''
+
+    let imgHtml = `<div class="format-zone" style="${outerStyle}">`
+    imgHtml += `<div style="${innerShellStyle}">`
+    imgHtml += `<div style="${imgWrapStyle}">`
+    imgHtml += `<img src="${safeImageUrl}" alt="" style="${imgInlineStyle}"/>`
     if (s.overlay) {
-        imgHtml += `<div style="position:absolute;inset:0;background-color:${s.overlay}"></div>`
+        imgHtml += `<div style="position:absolute;inset:0;background-color:${escapeHtml(String(s.overlay))}"></div>`
     }
-    imgHtml += '</div>'
+    imgHtml += `</div></div>${svgBorder}</div>`
     return imgHtml
 }

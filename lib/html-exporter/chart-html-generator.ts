@@ -16,7 +16,8 @@ import {
     calculateTimelineBounds
 } from "./export-utils";
 import { useDecorationStore } from "../stores/decoration-store";
-import { generateDecorationsSVG, generateDecorationsCSS } from "../template-export/decoration-html-export";
+import { generateLayeredDecorationsSVG, generateDecorationsCSS } from "../template-export/decoration-html-export";
+import { buildBindingContext } from "../data-binding";
 import { darkenColor } from "../utils/color-utils";
 import { buildExportConfig } from "../utils/font-scale-utils";
 import { collectAllChartFonts, generateGoogleFontHeadTags, sanitizeScalesCustomPadding } from "./html-export-font-utils";
@@ -633,8 +634,25 @@ export async function generateChartHTML(options: HTMLExportOptions = {}) {
     };
 
     const decorationShapes = options.decorationShapesOverride ?? (useDecorationStore.getState().shapes || []);
-    const decorationsSVG = decorationShapes.length > 0 ? generateDecorationsSVG(decorationShapes, width, height) : "";
+    const bindingContextForDecorations = decorationShapes.length > 0
+        ? buildBindingContext({
+            chartType,
+            chartData: options.chartDataOverride ?? processedChartData,
+            chartConfig: enhancedChartConfig,
+            chartMode: options.chartModeOverride ?? (useChartStore.getState().chartMode),
+            activeDatasetIndex: options.chartDataOverride ? 0 : useChartStore.getState().activeDatasetIndex,
+            activeGroupId: options.chartDataOverride ? 'default' : useChartStore.getState().activeGroupId,
+            chartTitle: title || useChartStore.getState().chartTitle,
+            legendFilter: options.chartDataOverride ? { datasets: {}, slices: {} } : useChartStore.getState().legendFilter,
+            contentPackage: options.contentPackageOverride ?? null,
+        })
+        : null;
+    const layeredDecos = decorationShapes.length > 0
+        ? generateLayeredDecorationsSVG(decorationShapes, width, height, bindingContextForDecorations)
+        : null;
     const decorationsCSS = decorationShapes.length > 0 ? generateDecorationsCSS() : "";
+    const showLabelOverlay = Boolean(layeredDecos?.hasBehindLabels);
+    const showTitleOverlay = Boolean(layeredDecos?.hasBehindTitle || layeredDecos?.hasBehindLabels);
 
     // Sanitize asymmetric scale tick padding ({ top, bottom })
     sanitizeScalesCustomPadding(enhancedChartConfig?.scales);
@@ -808,8 +826,13 @@ ${googleFontsHTML ? googleFontsHTML + '\n' : ''}
         
         <div class="chart-wrapper">
             ${fallbackBgLayerHTML}
-            <canvas id="chartCanvas" class="chart-canvas" style="position: relative; z-index: 1;"></canvas>
-            ${decorationsSVG}
+            ${layeredDecos?.behindChart || ''}
+            <canvas id="chartCanvas" class="chart-canvas" style="position: relative; z-index: 4;"></canvas>
+            ${layeredDecos?.behindLabels || ''}
+            ${showLabelOverlay ? '<canvas id="chartLabelOverlayCanvas" class="chart-canvas" style="position: absolute; inset: 0; pointer-events: none; z-index: 10;"></canvas>' : ''}
+            ${layeredDecos?.behindTitle || ''}
+            ${showTitleOverlay ? '<canvas id="chartTitleOverlayCanvas" class="chart-canvas" style="position: absolute; inset: 0; pointer-events: none; z-index: 14;"></canvas>' : ''}
+            ${layeredDecos?.front || ''}
         </div>
         
         <div class="chart-info">
@@ -1131,6 +1154,9 @@ ${googleFontsHTML ? googleFontsHTML + '\n' : ''}
                 options: enhancedConfig,
                 plugins: (window['chartjs-plugin-annotation'] ? [window['chartjs-plugin-annotation']] : [])
             });
+            if (typeof window.__attachChartLayerOverlays === 'function') {
+                window.__attachChartLayerOverlays(chart);
+            }
             
             // Add custom JavaScript if provided
             ${customJS}

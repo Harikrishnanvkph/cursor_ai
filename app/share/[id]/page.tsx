@@ -38,17 +38,22 @@ import { Input } from "@/components/ui/input"
 import { Slider } from "@/components/ui/slider"
 import { toast } from "sonner"
 import { downloadChartAsHTML } from "@/lib/html-exporter"
-import { downloadTemplateExport, downloadFormatExport } from "@/lib/template-export"
+import { downloadTemplateExport, downloadFormatExport, captureElementToDataUrl } from "@/lib/template-export"
 import { getBackgroundConfig, parseDimension } from "@/lib/utils/dimension-utils"
 import { getProxiedImageUrl, requiresProxy } from "@/lib/utils/image-proxy-utils"
 import { renderFormat } from "@/lib/variant-engine"
 import { FormatRenderer } from "@/components/gallery/FormatRenderer"
-import { type DecorationShape } from "@/lib/stores/decoration-store"
+import { getShapeLayer, type DecorationShape } from "@/lib/stores/decoration-store"
 import { DecorationShapeRenderer } from "@/components/decorations/DecorationShapeRenderer"
 import { getPatternCSS } from "@/lib/utils"
 import { ChartGenerator } from "@/lib/chart_generator"
 import { sanitizeHTML } from "@/lib/utils/sanitize"
 import { useZoomPan } from "@/lib/hooks/use-zoom-pan"
+import {
+  buildBindingContext,
+  hasBindingTokens,
+  resolveTemplateString,
+} from "@/lib/data-binding"
 
 interface SharedChart {
   chart_type: string
@@ -203,7 +208,10 @@ export default function SharedChartPage() {
       const blueprint = {
         id: "shared-format",
         name: "Shared Format",
-        skeleton: chart.template_structure,
+        skeleton: {
+          ...chart.template_structure,
+          decorations,
+        },
       }
       const ctxImage = chart.chart_config?.formatData?.contextualImageUrl || undefined
       const safeChartType =
@@ -216,6 +224,21 @@ export default function SharedChartPage() {
       return null
     }
   }, [isFormat, chart, resolvedContentPackage])
+
+  // Isolated binding context for this shared chart (never leaks global editor store)
+  const shareBindingContext = useMemo(() => {
+    if (!chart?.chart_data) return null
+    return buildBindingContext({
+      chartType: chart.chart_type && chart.chart_type !== "format"
+        ? chart.chart_type
+        : renderedFormat?.chartType || "bar",
+      chartData: chart.chart_data,
+      chartConfig: chart.chart_config || {},
+      chartMode: inferredMode,
+      activeDatasetIndex: 0,
+      contentPackage: resolvedContentPackage,
+    })
+  }, [chart, inferredMode, renderedFormat?.chartType, resolvedContentPackage])
 
   // Single source of truth for intrinsic chart dimensions across fit, canvas, decorations, and export
   const intrinsicDimensions = useMemo(() => {
@@ -499,80 +522,16 @@ export default function SharedChartPage() {
     if (!chart || isExportingImage) return
     setIsExportingImage(true)
 
-    const canvasReplacements: { canvas: HTMLCanvasElement; img: HTMLImageElement }[] = []
-    const imageSrcRestores: { img: HTMLImageElement; origSrc: string }[] = []
-
     try {
-      // Formats & templates: capture the full rendered wrapper DOM with canvas snapshot & CORS image inlining
+      // Formats & templates: capture via unified DOM capture pipeline (CORS fonts, DPR boost, transform strip)
       if ((isFormat || isTemplate) && canvasWrapperRef.current) {
         toast.loading("Preparing image export...", { id: "share-img-export" })
-        const target = canvasWrapperRef.current
-        const exportW = intrinsicDimensions.width
-        const exportH = intrinsicDimensions.height
-
-        const canvases = Array.from(target.querySelectorAll("canvas"))
-        for (const canvas of canvases) {
-          try {
-            const data = canvas.toDataURL("image/png")
-            const img = document.createElement("img")
-            img.src = data
-            img.className = canvas.className
-            img.style.cssText = canvas.style.cssText
-            img.style.width = `${canvas.clientWidth || canvas.offsetWidth}px`
-            img.style.height = `${canvas.clientHeight || canvas.offsetHeight}px`
-            canvas.parentNode?.insertBefore(img, canvas)
-            canvas.style.display = "none"
-            canvasReplacements.push({ canvas, img })
-          } catch (e) {
-            console.warn("Failed to snapshot canvas for export:", e)
-          }
-        }
-
-        const allImages = Array.from(target.querySelectorAll("img")).filter(
-          (img) => !canvasReplacements.some((cr) => cr.img === img)
-        )
-        await Promise.all(
-          allImages.map(async (img) => {
-            const src = img.src || img.getAttribute("src") || ""
-            if (!src || src.startsWith("data:")) return
-            try {
-              const proxiedUrl = requiresProxy(src) ? getProxiedImageUrl(src) : src
-              const response = await fetch(proxiedUrl)
-              const blob = await response.blob()
-              const dataUrl = await new Promise<string>((resolve) => {
-                const reader = new FileReader()
-                reader.onloadend = () => resolve((reader.result as string) || "")
-                reader.onerror = () => resolve("")
-                reader.readAsDataURL(blob)
-              })
-              if (dataUrl) {
-                imageSrcRestores.push({ img, origSrc: src })
-                img.src = dataUrl
-              }
-            } catch (e) {
-              console.warn("Failed to inline image for export:", src, e)
-            }
-          })
-        )
-
-        if (typeof document !== "undefined" && "fonts" in document) {
-          try {
-            await Promise.race([
-              (document.fonts as any).ready,
-              new Promise((resolve) => setTimeout(resolve, 1200)),
-            ])
-          } catch {}
-        }
-
-        const { domToPng } = await import("modern-screenshot")
-        const dataUrl = await domToPng(target, {
+        const dataUrl = await captureElementToDataUrl(canvasWrapperRef.current, {
+          width: intrinsicDimensions.width,
+          height: intrinsicDimensions.height,
           scale: 2,
-          width: exportW,
-          height: exportH,
-          style: {
-            transform: "none",
-            transformOrigin: "top left",
-          },
+          format: "png",
+          quality: 1,
         })
 
         const link = document.createElement("a")
@@ -616,15 +575,6 @@ export default function SharedChartPage() {
       console.error("Failed to export image:", err)
       toast.error("Failed to export image", { id: "share-img-export" })
     } finally {
-      for (const { img, origSrc } of imageSrcRestores) {
-        img.src = origSrc
-      }
-      for (const { canvas, img } of canvasReplacements) {
-        canvas.style.display = ""
-        if (img && img.parentNode) {
-          img.parentNode.removeChild(img)
-        }
-      }
       setIsExportingImage(false)
     }
   }
@@ -789,6 +739,17 @@ export default function SharedChartPage() {
           textArea.contentType === "html" ||
           (typeof content === "string" && /<[a-z][\s\S]*>/i.test(content))
 
+        let resolvedContent = typeof content === "string" ? content : ""
+        if (shareBindingContext && hasBindingTokens(resolvedContent)) {
+          const res = resolveTemplateString(resolvedContent, shareBindingContext, {
+            escapeHtmlValues: isHTML,
+          })
+          if (res.allRecordsMissing && textArea.missingBehavior === "hide") {
+            return null
+          }
+          resolvedContent = res.text
+        }
+
         const style: React.CSSProperties = {
           position: "absolute",
           left: textArea.position.x,
@@ -805,6 +766,7 @@ export default function SharedChartPage() {
           wordBreak: "break-word",
           whiteSpace: isHTML ? "normal" : "pre-wrap",
           padding: "8px",
+          zIndex: 15,
         }
 
         if (textArea.background && textArea.background.type !== "transparent") {
@@ -836,7 +798,7 @@ export default function SharedChartPage() {
             {isHTML ? (
               <div
                 className="html-content-area"
-                dangerouslySetInnerHTML={{ __html: sanitizeHTML(content || "") }}
+                dangerouslySetInnerHTML={{ __html: sanitizeHTML(resolvedContent || "") }}
                 style={{
                   width: "100%",
                   height: "100%",
@@ -850,7 +812,7 @@ export default function SharedChartPage() {
                 }}
               />
             ) : (
-              content
+              resolvedContent
             )}
           </div>
         )
@@ -1378,6 +1340,9 @@ export default function SharedChartPage() {
                 renderLocalCanvas={true}
                 isolatedChart={true}
                 zoomLevel={zoom}
+                bindingContext={shareBindingContext}
+                enableLabelOverlay={decorations.some((s) => s.visible && getShapeLayer(s) === 'behind-labels')}
+                enableTitleOverlay={decorations.some((s) => s.visible && (getShapeLayer(s) === 'behind-title' || getShapeLayer(s) === 'behind-labels'))}
               />
               {decorations.length > 0 && (
                 <DecorationShapeRenderer
@@ -1387,6 +1352,7 @@ export default function SharedChartPage() {
                   readOnly={true}
                   panMode={panMode}
                   zoom={zoom}
+                  bindingContext={shareBindingContext}
                 />
               )}
             </div>
@@ -1456,6 +1422,8 @@ export default function SharedChartPage() {
                     devicePixelRatioMultiplier={Math.max(1, zoom)}
                     responsiveWidth={parseDimension(chart.template_structure.chartArea.width, 400)}
                     responsiveHeight={parseDimension(chart.template_structure.chartArea.height, 300)}
+                    enableLabelOverlay={decorations.some((s) => s.visible && getShapeLayer(s) === 'behind-labels')}
+                    enableTitleOverlay={decorations.some((s) => s.visible && (getShapeLayer(s) === 'behind-title' || getShapeLayer(s) === 'behind-labels'))}
                   />
                 </div>
               )}
@@ -1473,6 +1441,7 @@ export default function SharedChartPage() {
                   readOnly={true}
                   panMode={panMode}
                   zoom={zoom}
+                  bindingContext={shareBindingContext}
                 />
               )}
             </div>
@@ -1532,6 +1501,8 @@ export default function SharedChartPage() {
                   typeOverride={chart.chart_type}
                   chartModeOverride={inferredMode}
                   devicePixelRatioMultiplier={dimensionMode === "responsive" ? 1 : Math.max(1, zoom)}
+                  enableLabelOverlay={decorations.some((s) => s.visible && getShapeLayer(s) === 'behind-labels')}
+                  enableTitleOverlay={decorations.some((s) => s.visible && (getShapeLayer(s) === 'behind-title' || getShapeLayer(s) === 'behind-labels'))}
                   {...(dimensionMode !== "responsive"
                     ? {
                         responsiveWidth: intrinsicDimensions.width,
@@ -1540,16 +1511,15 @@ export default function SharedChartPage() {
                     : {})}
                 />
                 {decorations.length > 0 && dimensionMode !== "responsive" && (
-                  <div className="absolute inset-0 pointer-events-none" style={{ zIndex: 20 }}>
-                    <DecorationShapeRenderer
-                      containerWidth={intrinsicDimensions.width}
-                      containerHeight={intrinsicDimensions.height}
-                      shapes={decorations}
-                      readOnly={true}
-                      panMode={panMode}
-                      zoom={zoom}
-                    />
-                  </div>
+                  <DecorationShapeRenderer
+                    containerWidth={intrinsicDimensions.width}
+                    containerHeight={intrinsicDimensions.height}
+                    shapes={decorations}
+                    readOnly={true}
+                    panMode={panMode}
+                    zoom={zoom}
+                    bindingContext={shareBindingContext}
+                  />
                 )}
               </div>
             </div>

@@ -8,7 +8,6 @@ import { Search, X as XIcon, Loader2, Globe, Smile, Sparkles, ExternalLink } fro
 import { useDecorationStore } from "@/lib/stores/decoration-store"
 import {
   DESIGN_ELEMENTS_LIBRARY,
-  ELEMENT_CATEGORIES,
   type CanvasDesignElement,
   isMulticolorSvg,
   replaceSvgColor
@@ -130,7 +129,6 @@ export function IconifySearchTab({
   const [cdnElements, setCdnElements] = useState<CanvasDesignElement[]>([])
   const [isLoadingCdn, setIsLoadingCdn] = useState(false)
   const [elementSearch, setElementSearch] = useState("")
-  const [elementCategory, setElementCategory] = useState<string>("all")
 
   // Load CDN elements on mount
   useEffect(() => {
@@ -178,15 +176,13 @@ export function IconifySearchTab({
 
   const elementsPool = cdnElements.length > 0 ? cdnElements : DESIGN_ELEMENTS_LIBRARY
   const filteredElements = useMemo(() => {
-    return elementsPool.filter((elem) => {
-      const matchesCategory = elementCategory === "all" || elem.category === elementCategory
-      const matchesSearch =
-        !elementSearch ||
-        elem.name.toLowerCase().includes(elementSearch.toLowerCase()) ||
-        elem.tags.some((t) => t.toLowerCase().includes(elementSearch.toLowerCase()))
-      return matchesCategory && matchesSearch
-    })
-  }, [elementsPool, elementCategory, elementSearch])
+    if (!elementSearch) return elementsPool
+    const q = elementSearch.toLowerCase()
+    return elementsPool.filter((elem) =>
+      elem.name.toLowerCase().includes(q) ||
+      elem.tags.some((t) => t.toLowerCase().includes(q))
+    )
+  }, [elementsPool, elementSearch])
 
   const handleAddDesignElement = (element: CanvasDesignElement) => {
     const isMulti = isMulticolorSvg(element.svg)
@@ -394,6 +390,8 @@ export function IconifySearchTab({
       }
 
       const isMulti = isMulticolorSvg(svgText)
+      const isCustomFormat = useDecorationStore.getState().activeMode === "custom-format"
+      const defaultMonoColor = isCustomFormat ? "#f8fafc" : "#0F172A"
       const newId = addShape({
         type: "deco-svg",
         x: 80,
@@ -401,9 +399,9 @@ export function IconifySearchTab({
         width: 80,
         height: 80,
         rotation: 0,
-        fillColor: isMulti ? "original" : "#0F172A",
+        fillColor: isMulti ? "original" : defaultMonoColor,
         fillOpacity: 100,
-        strokeColor: isMulti ? "original" : "#0F172A",
+        strokeColor: isMulti ? "original" : defaultMonoColor,
         strokeWidth: 0,
         strokeStyle: "solid",
         visible: true,
@@ -504,27 +502,6 @@ export function IconifySearchTab({
                 <XIcon className="h-3 w-3" />
               </button>
             )}
-          </div>
-
-          {/* Category Filter Pills */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs no-scrollbar">
-            {ELEMENT_CATEGORIES.map((cat) => {
-              const isSelected = elementCategory === cat.id
-              return (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => setElementCategory(cat.id)}
-                  className={`px-3 py-1 rounded-full whitespace-nowrap transition-all text-xs font-medium cursor-pointer ${
-                    isSelected
-                      ? "bg-slate-900 text-white shadow-2xs"
-                      : "bg-slate-100 text-slate-600 hover:bg-slate-200/80 hover:text-slate-800"
-                  }`}
-                >
-                  {cat.label}
-                </button>
-              )
-            })}
           </div>
 
           {/* Elements Gallery Header */}
@@ -763,10 +740,13 @@ export function IconifySearchTab({
                     ) : (
                       <div className="w-8 h-8 rounded-lg bg-slate-50 border border-slate-100/80 flex items-center justify-center relative overflow-hidden group-hover:bg-white group-hover:border-blue-200 transition-colors p-1.5">
                         {vector ? (
-                          <svg
-                            viewBox={vector.viewBox}
-                            className="w-full h-full text-slate-700 transition-transform group-hover:scale-110 pointer-events-none"
-                            dangerouslySetInnerHTML={{ __html: sanitizeSVG(vector.body) }}
+                          <div
+                            className="w-full h-full flex items-center justify-center text-slate-700 [&>svg]:w-full [&>svg]:h-full transition-transform group-hover:scale-110 pointer-events-none"
+                            dangerouslySetInnerHTML={{
+                              __html: sanitizeSVG(
+                                `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vector.viewBox}">${vector.body}</svg>`
+                              ),
+                            }}
                           />
                         ) : (
                           <div className="w-4 h-4 rounded bg-slate-200/60 animate-pulse" />

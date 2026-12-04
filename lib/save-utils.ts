@@ -178,9 +178,11 @@ export async function saveChartToCloud(options: SaveChartOptions): Promise<SaveC
         // Normalize config using the active configuration (dataset/group specific)
         const normalizedConfig = normalizeChartConfig(activeConfig);
 
+        const editorMode = useTemplateStore.getState().editorMode;
+        const decoState = useDecorationStore.getState();
 
         // Process and upload any decoration images loaded via blob/data URLs in parallel
-        const decorationShapes = useDecorationStore.getState().shapes;
+        const decorationShapes = editorMode === 'template' ? decoState.templateShapes : decoState.chartShapes;
         const updatedShapes = [...decorationShapes];
 
         const pendingUploads: Array<{ index: number; shape: typeof updatedShapes[number] }> = [];
@@ -232,61 +234,64 @@ export async function saveChartToCloud(options: SaveChartOptions): Promise<SaveC
             );
         }
 
-        // Inject decorations into config so it's persisted in the snapshot
-        if (updatedShapes && updatedShapes.length > 0) {
-            normalizedConfig.decorationShapes = updatedShapes;
+        // Inject decorations into config unconditionally (including [] when deleted) so cloud & stores stay in sync
+        normalizedConfig.decorationShapes = updatedShapes;
 
-            // Also write back to the active store config so they are in sync locally
-            const { editorMode } = useTemplateStore.getState();
-            if (editorMode === 'template') {
-                const templateStore = useTemplateStore.getState();
-                if (templateStore.currentTemplate) {
-                    const updatedTemplate = {
-                        ...templateStore.currentTemplate,
-                        decorations: updatedShapes
-                    };
-                    useTemplateStore.setState({
-                        currentTemplate: updatedTemplate,
-                        templateInBackground: updatedTemplate
-                    });
-                }
-            } else {
-                const chartStore = useChartStore.getState();
-                const temporal = useChartStore.temporal?.getState();
-                if (temporal) temporal.pause();
+        if (editorMode === 'template') {
+            const templateStore = useTemplateStore.getState();
+            if (templateStore.currentTemplate) {
+                const updatedTemplate = {
+                    ...templateStore.currentTemplate,
+                    decorations: updatedShapes
+                };
+                useTemplateStore.setState({
+                    currentTemplate: updatedTemplate,
+                    templateInBackground: updatedTemplate
+                });
+            }
+        } else {
+            const chartStore = useChartStore.getState();
+            const temporal = useChartStore.temporal?.getState();
+            if (temporal) temporal.pause();
 
-                if (chartMode === 'single') {
-                    const activeDs = chartStore.chartData.datasets[activeDatasetIndex];
-                    if (activeDs) {
-                        const newDatasets = chartStore.chartData.datasets.map((ds, i) =>
-                            i === activeDatasetIndex ? { ...ds, chartConfig: { ...(ds.chartConfig || {}), decorationShapes: updatedShapes } } : ds
-                        );
-                        const newChartData = { ...chartStore.chartData, datasets: newDatasets };
-                        useChartStore.setState({
-                            chartConfig: { ...(chartStore.chartConfig || {}), decorationShapes: updatedShapes },
-                            chartData: newChartData,
-                            singleModeData: newChartData
-                        });
-                    }
-                } else if (chartMode === 'grouped') {
-                    const newGroups = chartStore.groups.map(g =>
-                        g.id === activeGroupId ? { ...g, chartConfig: { ...(g.chartConfig || {}), decorationShapes: updatedShapes } } : g
+            if (chartMode === 'single') {
+                const activeDs = chartStore.chartData.datasets[activeDatasetIndex];
+                if (activeDs) {
+                    const newDatasets = chartStore.chartData.datasets.map((ds, i) =>
+                        i === activeDatasetIndex ? { ...ds, chartConfig: { ...(ds.chartConfig || {}), decorationShapes: updatedShapes } } : ds
                     );
+                    const newChartData = { ...chartStore.chartData, datasets: newDatasets };
                     useChartStore.setState({
                         chartConfig: { ...(chartStore.chartConfig || {}), decorationShapes: updatedShapes },
-                        groups: newGroups
+                        chartData: newChartData,
+                        singleModeData: newChartData
                     });
                 }
-
-                if (temporal) temporal.resume();
+            } else if (chartMode === 'grouped') {
+                const newGroups = chartStore.groups.map(g =>
+                    g.id === activeGroupId ? { ...g, chartConfig: { ...(g.chartConfig || {}), decorationShapes: updatedShapes } } : g
+                );
+                const newDatasets = (chartStore.chartData.datasets || []).map((ds: any) =>
+                    (ds.groupId === activeGroupId || (!ds.groupId && activeGroupId === 'default'))
+                        ? { ...ds, chartConfig: { ...(ds.chartConfig || {}), decorationShapes: updatedShapes } }
+                        : ds
+                );
+                const newChartData = { ...chartStore.chartData, datasets: newDatasets };
+                useChartStore.setState({
+                    chartConfig: { ...(chartStore.chartConfig || {}), decorationShapes: updatedShapes },
+                    groups: newGroups,
+                    chartData: newChartData,
+                    groupedModeData: newChartData
+                });
             }
+
+            if (temporal) temporal.resume();
         }
 
         // Template / Blueprint layout persistence
         let templateStructure: any = null;
         let templateContent: any = null;
 
-        const { editorMode } = useTemplateStore.getState();
         const { selectedFormatId, contentPackage, contextualImageUrl } = useFormatGalleryStore.getState();
         
         // When in template mode with an active blueprint layout selected
@@ -295,17 +300,24 @@ export async function saveChartToCloud(options: SaveChartOptions): Promise<SaveC
         if (isActiveTemplateMode) {
             const formatStore = useFormatGalleryStore.getState();
             const snapshotToSave = formatStore.selectedFormatSnapshot || [...formatStore.formats, ...formatStore.userFormats].find(f => f.id === selectedFormatId) || null;
+            const snapshotWithDecos = snapshotToSave ? JSON.parse(JSON.stringify(snapshotToSave)) : null;
+            if (snapshotWithDecos?.skeleton) {
+                snapshotWithDecos.skeleton.decorations = updatedShapes;
+            }
+            if (snapshotWithDecos && formatStore.selectedFormatSnapshot?.id === selectedFormatId) {
+                useFormatGalleryStore.setState({ selectedFormatSnapshot: snapshotWithDecos });
+            }
 
             normalizedConfig.formatData = {
                 formatId: selectedFormatId,
                 contentPackage,
                 contextualImageUrl,
-                formatSnapshot: snapshotToSave
+                formatSnapshot: snapshotWithDecos
             };
             
             // Pass blueprint layout to templateStructure so database `is_template_mode = true`
-            templateStructure = snapshotToSave?.skeleton ? {
-                ...snapshotToSave.skeleton,
+            templateStructure = snapshotWithDecos?.skeleton ? {
+                ...snapshotWithDecos.skeleton,
                 formatId: selectedFormatId,
                 isFormatReference: true
             } : {
@@ -313,10 +325,8 @@ export async function saveChartToCloud(options: SaveChartOptions): Promise<SaveC
                 formatId: selectedFormatId
             };
 
-            // If decorations exist, also inject directly into templateStructure
-            if (updatedShapes && updatedShapes.length > 0) {
-                templateStructure.decorations = updatedShapes;
-            }
+            // Inject current decorations unconditionally into templateStructure
+            templateStructure.decorations = updatedShapes;
         } else {
             // Chart-only mode — strip any leftover formatData
             delete normalizedConfig.formatData;
@@ -339,11 +349,18 @@ export async function saveChartToCloud(options: SaveChartOptions): Promise<SaveC
             }
         }
 
-        // Prepare chart data with updated metadata
+        // Prepare chart data with updated metadata from fresh store state
         const savedTitle = chartName || `Chart saved on ${new Date().toLocaleDateString()}`;
+        const latestChartData = useChartStore.getState().chartData;
         const chartDataToSave = prepareChartDataForSave(
-            chartData, chartMode, activeDatasetIndex, activeGroupId, savedTitle, conversationId, !isUpdate
+            latestChartData, chartMode, activeDatasetIndex, activeGroupId, savedTitle, conversationId, !isUpdate
         );
+        if (editorMode !== 'template' && Array.isArray(chartDataToSave?.datasets)) {
+            chartDataToSave.datasets = chartDataToSave.datasets.map((ds: any) => ({
+                ...ds,
+                chartConfig: { ...(ds.chartConfig || {}), decorationShapes: updatedShapes }
+            }));
+        }
 
         // Save chart snapshot
         const snapshotResult = await dataService.saveChartSnapshot(

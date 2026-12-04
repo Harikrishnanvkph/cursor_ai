@@ -5,7 +5,7 @@
 
 import React from "react"
 import { createPortal } from "react-dom"
-import { useRef, useEffect, useState, useMemo, memo } from "react"
+import { useRef, useEffect, useLayoutEffect, useState, useMemo, memo } from "react"
 import {
   Chart as ChartJS,
   CategoryScale,
@@ -51,6 +51,8 @@ import { slicePatternPlugin } from "@/lib/plugins/slice-pattern-plugin"
 import { gaugePlugin } from "@/lib/plugins/gauge-plugin"
 import { funnelPlugin } from "@/lib/plugins/funnel-plugin"
 import { waterfallPlugin } from "@/lib/plugins/waterfall-plugin"
+import { chartLayerOverlayPlugin, installChartJsLayerOverlayPatches } from "@/lib/plugins/chart-layer-overlay"
+import { useDecorationStore, getShapeLayer } from "@/lib/stores/decoration-store"
 import annotationPlugin from 'chartjs-plugin-annotation'
 
 import { parseDimension } from "@/lib/utils/dimension-utils"
@@ -102,6 +104,7 @@ ChartJS.register(
   funnelPlugin,
   waterfallPlugin,
   timelineCrosshairPlugin,
+  chartLayerOverlayPlugin,
   actualAnnotationPlugin,
   Decimation,
   Tooltip
@@ -211,6 +214,12 @@ installChartJsFontPatches({
   RadialLinearScale,
   Title,
   Legend,
+  Tooltip,
+});
+
+// Install Chart.js layer overlay draw patches (Title, SubTitle, Tooltip)
+installChartJsLayerOverlayPatches({
+  Title,
   Tooltip,
 });
 
@@ -522,6 +531,10 @@ export interface ChartGeneratorProps {
   responsiveWidth?: number;
   /** Layout height in pixels when container is responsive but scaled */
   responsiveHeight?: number;
+  /** Force-enable label overlay canvas (used in readOnly/isolated Board, Share, Format previews) */
+  enableLabelOverlay?: boolean;
+  /** Force-enable title overlay canvas (used in readOnly/isolated Board, Share, Format previews) */
+  enableTitleOverlay?: boolean;
 }
 
 export const ChartGenerator = memo(function ChartGenerator({
@@ -535,7 +548,9 @@ export const ChartGenerator = memo(function ChartGenerator({
   chartModeOverride,
   isTemplateOrFormat = false,
   responsiveWidth,
-  responsiveHeight
+  responsiveHeight,
+  enableLabelOverlay,
+  enableTitleOverlay,
 }: ChartGeneratorProps) {
   // Granular hooks to prevent unnecessary re-renders
   // When overrides are provided, use them; otherwise read from store
@@ -650,6 +665,60 @@ export const ChartGenerator = memo(function ChartGenerator({
   const setGlobalChartRef = useChartStore(s => s.setGlobalChartRef);
 
   const chartRef = useRef<ChartJS>(null);
+  const labelOverlayCanvasRef = useRef<HTMLCanvasElement>(null);
+  const titleOverlayCanvasRef = useRef<HTMLCanvasElement>(null);
+
+  const storeHasBehindLabels = useDecorationStore(s => s.shapes.some(sh => sh.visible !== false && getShapeLayer(sh) === 'behind-labels'));
+  const storeHasBehindTitle = useDecorationStore(s => s.shapes.some(sh => sh.visible !== false && getShapeLayer(sh) === 'behind-title'));
+  const needsLabelOverlay = enableLabelOverlay ?? (!isStoreIsolated && storeHasBehindLabels);
+  const needsTitleOverlay = enableTitleOverlay ?? (!isStoreIsolated && (storeHasBehindTitle || storeHasBehindLabels));
+
+  const prevOverlayStateRef = useRef<{
+    label: boolean;
+    title: boolean;
+    chart: any;
+    labelCanvas: HTMLCanvasElement | null;
+    titleCanvas: HTMLCanvasElement | null;
+  }>({
+    label: false,
+    title: false,
+    chart: null,
+    labelCanvas: null,
+    titleCanvas: null,
+  });
+
+  const syncOverlayCanvases = () => {
+    const chart = chartRef.current as any;
+    if (!chart) return;
+    const labelCanvas = needsLabelOverlay ? (labelOverlayCanvasRef.current || null) : null;
+    const titleCanvas = needsTitleOverlay ? (titleOverlayCanvasRef.current || null) : null;
+    chart.$labelOverlayCanvas = labelCanvas;
+    chart.$titleOverlayCanvas = titleCanvas;
+    const prev = prevOverlayStateRef.current;
+    const toggled = prev.label !== needsLabelOverlay || prev.title !== needsTitleOverlay;
+    const changed =
+      prev.chart !== chart ||
+      toggled ||
+      prev.labelCanvas !== labelCanvas ||
+      prev.titleCanvas !== titleCanvas;
+    prevOverlayStateRef.current = {
+      label: needsLabelOverlay,
+      title: needsTitleOverlay,
+      chart,
+      labelCanvas,
+      titleCanvas,
+    };
+    if (changed && (toggled || needsLabelOverlay || needsTitleOverlay)) {
+      try {
+        chart.update('none');
+      } catch {
+        // Ignore if chart is mid-destroy or not yet sized
+      }
+    }
+  };
+
+  useLayoutEffect(syncOverlayCanvases);
+  useEffect(syncOverlayCanvases);
   const [hoveredDatasetIndex, setHoveredDatasetIndex] = useState<number | null>(null);
   const [isMobile, setIsMobile] = useState(false);
   const [timelineRange, setTimelineRange] = useState<string>(() => chartConfig?.plugins?.timelineRangeSelector?.selectedRange || 'Max');
@@ -1840,6 +1909,7 @@ export const ChartGenerator = memo(function ChartGenerator({
   // Handle background settings
   const getBackgroundLayers = () => {
     const background = (chartConfig as any)?.background || { type: 'color', color: '#ffffff' };
+    const bgZIndex = isInsideTemplateOrFormat ? 2 : 0;
     if (background.type === "image" && background.imageUrl) {
       const opacity = typeof background.opacity === 'number' ? background.opacity : 100;
       const showBaseColor = background.imageWhiteBase !== false;
@@ -1849,7 +1919,7 @@ export const ChartGenerator = memo(function ChartGenerator({
           style={{
             position: 'absolute',
             inset: 0,
-            zIndex: 0,
+            zIndex: bgZIndex,
             backgroundColor: showBaseColor ? baseColor : 'transparent',
             overflow: 'hidden',
             pointerEvents: 'none',
@@ -1890,7 +1960,7 @@ export const ChartGenerator = memo(function ChartGenerator({
           style={{
             position: 'absolute',
             inset: 0,
-            zIndex: 0,
+            zIndex: bgZIndex,
             backgroundImage: gradient,
             opacity: opacity / 100,
             pointerEvents: 'none',
@@ -1919,7 +1989,7 @@ export const ChartGenerator = memo(function ChartGenerator({
           style={{
             position: 'absolute',
             inset: 0,
-            zIndex: 0,
+            zIndex: bgZIndex,
             backgroundColor: bgStyleColor,
             pointerEvents: 'none',
           }}
@@ -2565,12 +2635,12 @@ export const ChartGenerator = memo(function ChartGenerator({
         tension: 0.3,
         pointImages: [null, null, null, null, null, null],
         pointImageConfig: [
-          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff' },
-          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff' },
-          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff' },
-          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff' },
-          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff' },
-          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff' },
+          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff', fillSlice: true, fillBar: true, imageFit: 'contain' },
+          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff', fillSlice: true, fillBar: true, imageFit: 'contain' },
+          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff', fillSlice: true, fillBar: true, imageFit: 'contain' },
+          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff', fillSlice: true, fillBar: true, imageFit: 'contain' },
+          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff', fillSlice: true, fillBar: true, imageFit: 'contain' },
+          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff', fillSlice: true, fillBar: true, imageFit: 'contain' },
         ],
         mode: 'grouped' as const,
         groupId: targetGroupId,
@@ -2586,12 +2656,12 @@ export const ChartGenerator = memo(function ChartGenerator({
         tension: 0.3,
         pointImages: [null, null, null, null, null, null],
         pointImageConfig: [
-          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff' },
-          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff' },
-          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff' },
-          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff' },
-          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff' },
-          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff' },
+          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff', fillSlice: true, fillBar: true, imageFit: 'contain' },
+          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff', fillSlice: true, fillBar: true, imageFit: 'contain' },
+          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff', fillSlice: true, fillBar: true, imageFit: 'contain' },
+          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff', fillSlice: true, fillBar: true, imageFit: 'contain' },
+          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff', fillSlice: true, fillBar: true, imageFit: 'contain' },
+          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff', fillSlice: true, fillBar: true, imageFit: 'contain' },
         ],
         mode: 'grouped' as const,
         groupId: targetGroupId,
@@ -2665,12 +2735,12 @@ export const ChartGenerator = memo(function ChartGenerator({
         tension: 0.3,
         pointImages: [null, null, null, null, null, null],
         pointImageConfig: [
-          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff' },
-          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff' },
-          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff' },
-          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff' },
-          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff' },
-          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff' },
+          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff', fillSlice: true, fillBar: true, imageFit: 'contain' },
+          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff', fillSlice: true, fillBar: true, imageFit: 'contain' },
+          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff', fillSlice: true, fillBar: true, imageFit: 'contain' },
+          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff', fillSlice: true, fillBar: true, imageFit: 'contain' },
+          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff', fillSlice: true, fillBar: true, imageFit: 'contain' },
+          { type: 'circle', size: 20, position: 'center', arrow: false, borderWidth: 3, borderColor: '#ffffff', fillSlice: true, fillBar: true, imageFit: 'contain' },
         ],
         mode: 'single' as const,
         sliceLabels: ['January', 'February', 'March', 'April', 'May', 'June'],
@@ -2709,6 +2779,74 @@ export const ChartGenerator = memo(function ChartGenerator({
     );
   }
 
+  const handleBehindChartShapeMouseDown = (e: React.MouseEvent) => {
+    if (isStoreIsolated || readOnly || isInsideTemplateOrFormat || e.button !== 0) return;
+    const decState = useDecorationStore.getState();
+    if (decState.drawingMode) return;
+    const behindShapes = decState.shapes.filter(
+      (s) => s.visible && !s.locked && getShapeLayer(s) === 'behind-chart'
+    );
+    if (behindShapes.length === 0) return;
+    const chart = chartRef.current;
+    if (!chart?.canvas) return;
+    try {
+      const elements = chart.getElementsAtEventForMode(
+        e.nativeEvent,
+        'nearest',
+        { intersect: true },
+        true
+      );
+      if (elements && elements.length > 0) return;
+    } catch {
+      // Proceed to hit-test if Chart.js hit detection fails
+    }
+    const rect = chart.canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const logicalW = chart.width || rect.width;
+    const logicalH = chart.height || rect.height;
+    const px = ((e.clientX - rect.left) / rect.width) * logicalW;
+    const py = ((e.clientY - rect.top) / rect.height) * logicalH;
+
+    const sorted = [...behindShapes].sort((a, b) => b.zIndex - a.zIndex);
+    for (const s of sorted) {
+      let bx = s.x;
+      let by = s.y;
+      let bw = s.width;
+      let bh = s.height;
+      if (s.points && s.points.length >= 2) {
+        const xs = s.points.map((p) => p.x);
+        const ys = s.points.map((p) => p.y);
+        const minX = Math.min(...xs);
+        const minY = Math.min(...ys);
+        const maxX = Math.max(...xs);
+        const maxY = Math.max(...ys);
+        const PAD = 12;
+        bw = Math.max(maxX - minX, PAD * 2);
+        bh = Math.max(maxY - minY, PAD * 2);
+        bx = minX - (bw === PAD * 2 ? PAD - (maxX - minX) / 2 : 0);
+        by = minY - (bh === PAD * 2 ? PAD - (maxY - minY) / 2 : 0);
+      }
+      let tx = px;
+      let ty = py;
+      if (s.rotation) {
+        const cx = bx + bw / 2;
+        const cy = by + bh / 2;
+        const rad = (-s.rotation * Math.PI) / 180;
+        const cos = Math.cos(rad);
+        const sin = Math.sin(rad);
+        const dx = px - cx;
+        const dy = py - cy;
+        tx = cx + dx * cos - dy * sin;
+        ty = cy + dx * sin + dy * cos;
+      }
+      if (tx >= bx && tx <= bx + bw && ty >= by && ty <= by + bh) {
+        decState.setSelectedShapeId(s.id);
+        e.stopPropagation();
+        return;
+      }
+    }
+  };
+
   return (
     <div className="p-0 h-full w-full">
       {modeFilteredDatasets.length > 0 ? (
@@ -2724,7 +2862,6 @@ export const ChartGenerator = memo(function ChartGenerator({
           <div
             style={{
               position: isResponsive ? 'absolute' : 'relative',
-              zIndex: 1,
               width: '100%',
               height: '100%',
               top: isResponsive ? 0 : 'auto',
@@ -2738,6 +2875,7 @@ export const ChartGenerator = memo(function ChartGenerator({
               maxWidth: '100%',
               maxHeight: '100%',
             }}
+            onMouseDown={handleBehindChartShapeMouseDown}
             onMouseLeave={() => !isStoreIsolated && setHoveredDatasetIndex(null)}
             onContextMenu={(e) => !isStoreIsolated && handleNativeContextMenu(e.nativeEvent as MouseEvent)}
           >
@@ -2822,6 +2960,8 @@ export const ChartGenerator = memo(function ChartGenerator({
                     maxWidth: '100%',
                     maxHeight: '100%',
                     display: 'block',
+                    position: 'relative',
+                    zIndex: 4,
                   }}
                   options={{
                     ...appliedOptions,
@@ -3151,6 +3291,36 @@ export const ChartGenerator = memo(function ChartGenerator({
                   plugins={[watermarkPlugin, zeroLineHighlightPlugin, actualAnnotationPlugin]}
                 />
                 </ChartErrorBoundary>
+                {needsLabelOverlay && (
+                  <canvas
+                    ref={labelOverlayCanvasRef}
+                    data-chart-overlay="labels"
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      width: '100%',
+                      height: '100%',
+                      pointerEvents: 'none',
+                      zIndex: 10,
+                    }}
+                  />
+                )}
+                {needsTitleOverlay && (
+                  <canvas
+                    ref={titleOverlayCanvasRef}
+                    data-chart-overlay="title"
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      width: '100%',
+                      height: '100%',
+                      pointerEvents: 'none',
+                      zIndex: 14,
+                    }}
+                  />
+                )}
               </div>
             </div>
           </div>

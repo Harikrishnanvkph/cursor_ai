@@ -13,7 +13,7 @@ interface EditSlicesModalProps {
   onOpenChange: (open: boolean) => void;
   chartData: any;
   chartType: string;
-  onSave: (newSliceLabels: string[], newValues: any[][], selectedGroupId: string) => void;
+  onSave: (newSliceLabels: string[], newValues: any[][], selectedGroupId: string, rowSourceIndices?: Array<number | null>) => void;
   // New props for group support
   groups?: any[];
   activeGroupId?: string;
@@ -27,6 +27,7 @@ export function EditSlicesModal({ open, onOpenChange, chartData, chartType, onSa
   const [selectedGroupId, setSelectedGroupId] = useState<string>(activeGroupId || 'default');
   const [sliceLabels, setSliceLabels] = useState<string[]>([]);
   const [values, setValues] = useState<any[][]>([]);
+  const [rowSourceIndices, setRowSourceIndices] = useState<Array<number | null>>([]);
   const [originalSliceCount, setOriginalSliceCount] = useState<number>(0);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState<boolean>(false);
 
@@ -97,6 +98,8 @@ export function EditSlicesModal({ open, onOpenChange, chartData, chartType, onSa
     });
 
     setValues(newValues);
+    // Spreadsheet paste/grid replacement: null source indices trigger label-based pointId reconciliation on save
+    setRowSourceIndices(Array(data.sliceLabels.length).fill(null));
   };
 
   // Filter datasets based on mode and selected group
@@ -196,6 +199,7 @@ export function EditSlicesModal({ open, onOpenChange, chartData, chartType, onSa
     if (filtered.length === 0) {
       setSliceLabels([]);
       setValues([]);
+      setRowSourceIndices([]);
       return;
     }
 
@@ -257,6 +261,7 @@ export function EditSlicesModal({ open, onOpenChange, chartData, chartType, onSa
       return row;
     });
     setValues(newValues);
+    setRowSourceIndices(Array.from({ length: dataLength }, (_, i) => i));
     setOriginalSliceCount(dataLength); // Track original count for deletion detection
   };
 
@@ -323,6 +328,13 @@ export function EditSlicesModal({ open, onOpenChange, chartData, chartType, onSa
       copy.splice(targetIndex, 0, moved);
       return copy;
     });
+
+    setRowSourceIndices(prev => {
+      const copy = [...prev];
+      const [moved] = copy.splice(fromIndex, 1);
+      copy.splice(targetIndex, 0, moved);
+      return copy;
+    });
   };
 
   const handleMoveSlice = (fromIndex: number, toIndex: number) => {
@@ -336,6 +348,13 @@ export function EditSlicesModal({ open, onOpenChange, chartData, chartType, onSa
     });
 
     setValues(prev => {
+      const copy = [...prev];
+      const [moved] = copy.splice(fromIndex, 1);
+      copy.splice(toIndex, 0, moved);
+      return copy;
+    });
+
+    setRowSourceIndices(prev => {
       const copy = [...prev];
       const [moved] = copy.splice(fromIndex, 1);
       copy.splice(toIndex, 0, moved);
@@ -408,9 +427,15 @@ export function EditSlicesModal({ open, onOpenChange, chartData, chartType, onSa
         copy.splice(insertAtIndex, 0, newRow);
         return copy;
       });
+      setRowSourceIndices(prev => {
+        const copy = [...prev];
+        copy.splice(insertAtIndex, 0, null);
+        return copy;
+      });
     } else {
       setSliceLabels(prev => [...prev, newLabel]);
       setValues(prev => [...prev, newRow]);
+      setRowSourceIndices(prev => [...prev, null]);
     }
   };
 
@@ -418,6 +443,7 @@ export function EditSlicesModal({ open, onOpenChange, chartData, chartType, onSa
     if (sliceLabels.length <= 1) return;
     setSliceLabels(sliceLabels.filter((_, i) => i !== idx));
     setValues(values.filter((_, i) => i !== idx));
+    setRowSourceIndices(prev => prev.filter((_, i) => i !== idx));
   };
 
   // Actual save logic - called after confirmation if needed
@@ -432,7 +458,7 @@ export function EditSlicesModal({ open, onOpenChange, chartData, chartType, onSa
       }
       return val === "" ? null : Number(val);
     }));
-    onSave(sliceLabels, cleanedValues, selectedGroupId);
+    onSave(sliceLabels, cleanedValues, selectedGroupId, rowSourceIndices);
     onOpenChange(false);
   };
 

@@ -1,9 +1,19 @@
 // Utility for routing restricted images through the backend proxy
 
 const UNSPLASH_HOTLINK_HOSTS = new Set(['images.unsplash.com', 'plus.unsplash.com']);
+const DIRECT_CORS_ASSET_HOSTS = new Set(['flagcdn.com']);
 
 function isUnsplashHotlinkHost(hostname: string): boolean {
     return UNSPLASH_HOTLINK_HOSTS.has(hostname.toLowerCase());
+}
+
+/**
+ * Third-party static asset CDNs that reliably return `Access-Control-Allow-Origin: *`
+ * and serve already-sized lightweight images (e.g. flagcdn.com `/w80/us.png`),
+ * so routing them directly avoids consuming the backend imageProxyLimiter quota.
+ */
+function isDirectCorsAssetHost(hostname: string): boolean {
+    return DIRECT_CORS_ASSET_HOSTS.has(hostname.toLowerCase());
 }
 
 /**
@@ -39,6 +49,11 @@ export function requiresProxy(url: string): boolean {
 
         // Unsplash API guidelines require hotlinking directly from photo.urls (images.unsplash.com)
         if (isUnsplashHotlinkHost(parsedUrl.hostname)) {
+            return false;
+        }
+
+        // Direct CORS-enabled lightweight asset CDNs (e.g., flagcdn.com) bypass the proxy
+        if (isDirectCorsAssetHost(parsedUrl.hostname)) {
             return false;
         }
 
@@ -87,7 +102,7 @@ export function getProxiedImageUrl(
         const parsed = new URL(originalUrl);
         if (
             (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
-            isUnsplashHotlinkHost(parsed.hostname)
+            (isUnsplashHotlinkHost(parsed.hostname) || isDirectCorsAssetHost(parsed.hostname))
         ) {
             return originalUrl;
         }

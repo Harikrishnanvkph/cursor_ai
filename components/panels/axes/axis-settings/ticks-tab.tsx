@@ -120,7 +120,8 @@ export function TicksTab({ axis, config, chartType, updateConfig, updateNestedCo
                                         <Switch
                                             checked={config?.grid?.offset ?? ['bar', 'horizontalBar', 'stacked'].includes(chartType || '')}
                                             onCheckedChange={(checked) => updateConfig('grid.offset', checked)}
-                                            className="data-[state=checked]:bg-blue-600 scale-90"
+                                            size="sm"
+                  className="data-[state=checked]:bg-blue-600"
                                             aria-label="Grid Offset"
                                         />
                                     </div>
@@ -274,7 +275,8 @@ export function TicksTab({ axis, config, chartType, updateConfig, updateNestedCo
                                         <Switch
                                             checked={config?.ticks?.autoSkip !== false}
                                             onCheckedChange={(checked) => updateConfig('ticks.autoSkip', checked)}
-                                            className="data-[state=checked]:bg-blue-600 scale-90"
+                                            size="sm"
+                  className="data-[state=checked]:bg-blue-600"
                                         />
                                     </div>
                                 </div>
@@ -286,7 +288,8 @@ export function TicksTab({ axis, config, chartType, updateConfig, updateNestedCo
                                         <Switch
                                             checked={!!config?.ticks?.mirror}
                                             onCheckedChange={(checked) => updateConfig('ticks.mirror', checked)}
-                                            className="data-[state=checked]:bg-blue-600 scale-90"
+                                            size="sm"
+                  className="data-[state=checked]:bg-blue-600"
                                         />
                                     </div>
                                 </div>

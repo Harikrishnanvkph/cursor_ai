@@ -1,5 +1,6 @@
 import { Chart, Plugin } from 'chart.js';
 import { drawCanvasTextDecoration, extractFontSize, withCanvasLetterSpacing } from '@/lib/utils/font-decoration';
+import { getLabelOverlayCtx } from '@/lib/plugins/chart-layer-overlay';
 
 function safeChartUpdate(chart: any, mode: string = 'none') {
   if (!chart || chart.isDestroyed || !chart.ctx || !chart.canvas) return;
@@ -206,7 +207,7 @@ export const customLabelPlugin: Plugin = {
     if (!opts || !opts.labels) return;
     // Top-level display guard: when labels are toggled off, skip all rendering
     if (opts.display === false) return;
-    const ctx = chart.ctx;
+    const ctx = getLabelOverlayCtx(chart);
     const shapeSize = opts.shapeSize ?? 32;
 
     // Detect if 3D pie is active and get tilt

@@ -1,13 +1,27 @@
 "use client"
 
 import React from "react"
+import { createPortal } from "react-dom"
 import { Button } from "@/components/ui/button"
-import { Lock, Unlock, Copy, Trash2, MoreHorizontal, ArrowUpToLine, ArrowDownToLine } from "lucide-react"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { Lock, Unlock, Copy, CopyPlus, Trash2, ArrowUpToLine, ArrowDownToLine, ArrowUp, ArrowDown, Layers, Check } from "lucide-react"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { useDecorationStore } from "@/lib/stores/decoration-store"
+import { useDecorationStore, getShapeLayer, type DecorationLayer } from "@/lib/stores/decoration-store"
 import { isMulticolorSvg, extractSvgColors, replaceSvgColor } from "@/lib/elements/elements-registry"
 import { RichTextToolbar, type RichTextToolbarStyleState, type RichTextToolbarCallbacks } from "@/components/format/RichTextToolbar"
+import { DataBindingPopover } from "@/components/data-binding"
+import { expressionToConfig, hasBindingTokens, resolveTemplateString, useLiveChartBindingContext } from "@/lib/data-binding"
+import { useCanvasOverlay } from "@/components/shared/canvas-overlay-context"
+import { toast } from "sonner"
+
+function appendBindingToken(current: string | undefined, expression: string): string {
+  const base = current || ""
+  if (!base.trim()) return expression
+  if (/<\/p>\s*$/i.test(base)) {
+    return base.replace(/<\/p>\s*$/i, ` ${expression}</p>`)
+  }
+  return `${base} ${expression}`
+}
 
 interface DecorationToolbarProps {
   shapeId: string
@@ -21,6 +35,7 @@ interface DecorationToolbarProps {
   zoom?: number
   containerWidth?: number
   placement?: 'above' | 'below'
+  blueprintMode?: boolean
 }
 
 // Horizontal overlapping circles icon displaying all graphic colors in a single compact button (matching avatar-stack / Venn style)
@@ -81,10 +96,46 @@ function OverlappingColorsIcon({ colors }: { colors: string[] }) {
   )
 }
 
-export function DecorationToolbar({ shapeId, x, y, editingShapeId, onStartEditing, zoom = 1.0, containerWidth, placement }: DecorationToolbarProps) {
-  const { shapes, duplicateShape, toggleLock, removeShape, bringToFront, sendToBack, updateShape } = useDecorationStore()
+export function DecorationToolbar({ shapeId, x, y, editingShapeId, onStartEditing, zoom = 1.0, containerWidth, placement, blueprintMode = false }: DecorationToolbarProps) {
+  const {
+    shapes,
+    activeMode,
+    duplicateShape,
+    duplicateShapeIncrementRank,
+    toggleLock,
+    removeShape,
+    bringToFront,
+    sendToBack,
+    bringForward,
+    sendBackward,
+    setShapeLayer,
+    updateShape,
+  } = useDecorationStore()
+  const liveBindingContext = useLiveChartBindingContext()
+  const overlay = useCanvasOverlay()
+  const [isBindingOpen, setIsBindingOpen] = React.useState(false)
+
+  React.useEffect(() => {
+    setIsBindingOpen(false)
+  }, [shapeId])
+
   const shape = shapes.find(s => s.id === shapeId)
   if (!shape) return null
+
+  const currentLayer = getShapeLayer(shape)
+  const behindTitleLabel = activeMode === 'chart' ? 'Behind Title' : 'Behind Title & Text'
+  const layerOptions: { value: DecorationLayer; label: string }[] = [
+    { value: 'front', label: 'Above Everything' },
+    { value: 'behind-title', label: behindTitleLabel },
+    { value: 'behind-labels', label: 'Behind Labels' },
+    { value: 'behind-chart', label: 'Behind Chart' },
+  ]
+
+  const detachBoundText = (rawText?: string) => {
+    if (blueprintMode) return ""
+    const raw = rawText || ""
+    return hasBindingTokens(raw) ? resolveTemplateString(raw, liveBindingContext).text : raw
+  }
 
   const isTextbox = shape.type === 'textbox' || shape.type === 'textbox-auto'
   const isEditing = editingShapeId === shapeId
@@ -97,6 +148,64 @@ export function DecorationToolbar({ shapeId, x, y, editingShapeId, onStartEditin
   // If the toolbar is BELOW the shape, the shape is above it, so popovers/dropdowns open DOWNWARDS ('bottom').
   const isToolbarBelow = placement ? placement === 'below' : (toolbarY > (shape.y + (shape.height || 0) / 2))
   const popoverSide: 'top' | 'bottom' = isToolbarBelow ? 'bottom' : 'top'
+
+  const renderLayerDropdown = () => (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="sm"
+          className={
+            blueprintMode
+              ? "h-8 w-8 p-0 rounded-lg hover:bg-gray-800 text-gray-200 hover:text-white shrink-0"
+              : currentLayer !== 'front'
+                ? "h-8 w-8 p-0 rounded-lg bg-blue-50 text-blue-600 hover:bg-blue-100 shrink-0"
+                : "h-8 w-8 p-0 rounded-lg hover:bg-slate-100 text-slate-800 shrink-0"
+          }
+          title="Layer"
+        >
+          <Layers className="w-3.5 h-3.5" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="start"
+        side={popoverSide}
+        className="w-48 rounded-xl z-[9999]"
+        onClick={(e) => e.stopPropagation()}
+        onMouseDown={(e) => e.stopPropagation()}
+      >
+        <DropdownMenuLabel className="text-[10px] uppercase tracking-wider text-slate-400 py-1">
+          Order
+        </DropdownMenuLabel>
+        <DropdownMenuItem onClick={() => bringToFront(shapeId)}>
+          <ArrowUpToLine className="h-3.5 w-3.5 mr-2" /> Bring to Front
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => bringForward(shapeId)}>
+          <ArrowUp className="h-3.5 w-3.5 mr-2" /> Bring Forward
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => sendBackward(shapeId)}>
+          <ArrowDown className="h-3.5 w-3.5 mr-2" /> Send Backward
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => sendToBack(shapeId)}>
+          <ArrowDownToLine className="h-3.5 w-3.5 mr-2" /> Send to Back
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel className="text-[10px] uppercase tracking-wider text-slate-400 py-1">
+          Layer
+        </DropdownMenuLabel>
+        {layerOptions.map((opt) => (
+          <DropdownMenuItem
+            key={opt.value}
+            onClick={() => setShapeLayer(shapeId, opt.value)}
+            className="flex items-center justify-between"
+          >
+            <span>{opt.label}</span>
+            {currentLayer === opt.value && <Check className="h-3.5 w-3.5 text-blue-600 ml-2" />}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
 
   // ── Rich text toolbar for textbox shapes ──────
   if (isTextbox) {
@@ -155,45 +264,122 @@ export function DecorationToolbar({ shapeId, x, y, editingShapeId, onStartEditin
           document.execCommand('insertOrderedList', false, undefined)
         }
       },
-      onEdit: () => { if (onStartEditing) onStartEditing(shapeId) },
+      onEdit: () => {
+        if (hasBindingTokens(shape.text)) {
+          toast.info("This text is bound to dynamic data. Click Unbind to edit freely.")
+          return
+        }
+        if (onStartEditing) onStartEditing(shapeId)
+      },
     }
 
     const toolbarWidth = isEditing ? 350 : 290
+    const foX = Math.max(0, x)
+    const foY = Math.max(0, toolbarY)
+    const effectiveZoom = overlay?.scale ?? zoom
+    const screenX = Math.round(foX * effectiveZoom)
+    const screenY = Math.round(foY * effectiveZoom)
+    const isPortaled = Boolean(overlay?.container)
+    const shapeAnchorStyle: React.CSSProperties = {
+      left: Math.round(shape.x * effectiveZoom) - screenX,
+      top: Math.round(shape.y * effectiveZoom) - screenY,
+      width: Math.round(Math.max(24, shape.width || 120) * effectiveZoom),
+      height: Math.round(Math.max(24, shape.height || 36) * effectiveZoom),
+    }
 
-    return (
-      <foreignObject
-        data-export-ignore="true"
-        x={Math.max(0, x)}
-        y={Math.max(0, toolbarY)}
-        width={toolbarWidth / zoom}
-        height={85 / zoom}
-        style={{ overflow: 'visible' }}
-      >
+    const textboxToolbarContent = (
         <div
-          className="flex flex-col items-center gap-1.5 font-sans antialiased select-none w-fit"
+          className="relative flex flex-col items-center gap-1.5 font-sans antialiased select-none w-fit"
           onMouseDown={e => e.stopPropagation()}
           onTouchStart={e => e.stopPropagation()}
           onClick={e => e.stopPropagation()}
-          style={{
-            transform: `scale(${1 / zoom})`,
-            transformOrigin: 'top left',
-          }}
+          style={
+            isPortaled
+              ? { pointerEvents: isBindingOpen ? 'none' : 'auto' }
+              : {
+                  transform: `scale(${1 / zoom})`,
+                  transformOrigin: 'top left',
+                }
+          }
         >
-          {/* Row 1: Rich Text Formatting Toolbar Pill */}
-          <RichTextToolbar
-            style={styleState}
-            callbacks={callbacks}
-            showEdit={true}
-            showLists={true}
-            isEditing={isEditing}
-          />
+          {/* Row 1: Rich Text Formatting Toolbar Pill (hidden while binding popover is open) */}
+          <div className={isBindingOpen ? "opacity-0 pointer-events-none" : ""}>
+            <RichTextToolbar
+              style={styleState}
+              callbacks={callbacks}
+              showEdit={true}
+              showLists={true}
+              isEditing={isEditing}
+            />
+          </div>
 
-          {/* Row 2: Management Controls Pill */}
-          <div className="flex items-center gap-0.5 bg-white opacity-100 rounded-xl shadow-lg border border-slate-200 p-0.5 shrink-0">
+          {/* Row 2: Management Controls Pill (hidden while binding popover is open) */}
+          <div
+            className={
+              isBindingOpen
+                ? "flex items-center gap-0.5 p-0.5 shrink-0 opacity-0 pointer-events-none"
+                : blueprintMode
+                  ? "flex items-center gap-0.5 bg-gray-950/95 opacity-100 rounded-xl shadow-xl border border-gray-700/90 p-0.5 shrink-0"
+                  : "flex items-center gap-0.5 bg-white opacity-100 rounded-xl shadow-lg border border-slate-200 p-0.5 shrink-0"
+            }
+          >
+            <DataBindingPopover
+              mode="token"
+              allowAppend={!blueprintMode && Boolean(shape.text?.trim())}
+              targetKind="text"
+              blueprintMode={blueprintMode}
+              theme={blueprintMode ? "dark" : "light"}
+              initialConfig={expressionToConfig(shape.text || "")}
+              isBound={hasBindingTokens(shape.text)}
+              initialMissingBehavior={shape.missingBehavior}
+              anchorStyle={shapeAnchorStyle}
+              onOpenChange={setIsBindingOpen}
+              side="right"
+              align="center"
+              sideOffset={14}
+              title="Bind dynamic chart data"
+              triggerClassName={
+                blueprintMode
+                  ? hasBindingTokens(shape.text)
+                    ? "h-8 w-8 p-0 rounded-lg shrink-0 text-orange-400 bg-orange-500/20 hover:bg-orange-500/30 hover:text-orange-300"
+                    : "h-8 w-8 p-0 rounded-lg shrink-0 text-orange-400 hover:bg-orange-500/20 hover:text-orange-300"
+                  : hasBindingTokens(shape.text)
+                    ? "h-8 w-8 p-0 rounded-lg shrink-0 text-blue-600 bg-blue-50 hover:bg-blue-100"
+                    : "h-8 w-8 p-0 rounded-lg shrink-0 text-slate-800 hover:bg-slate-100 hover:text-slate-950"
+              }
+              onApply={({ expression, missingBehavior, action }) => {
+                updateShape(shapeId, {
+                  text: action === "append" ? appendBindingToken(shape.text, expression) : expression,
+                  missingBehavior,
+                })
+              }}
+              onClear={() => {
+                updateShape(shapeId, { text: detachBoundText(shape.text) })
+              }}
+            />
+            {(hasBindingTokens(shape.text) || Boolean(shape.textColorBinding) || Boolean(shape.fillColorBinding) || Boolean(shape.strokeColorBinding)) && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className={
+                  blueprintMode
+                    ? "h-8 w-8 p-0 rounded-lg hover:bg-sky-500/20 text-sky-400 shrink-0"
+                    : "h-8 w-8 p-0 rounded-lg hover:bg-blue-50 text-blue-600 shrink-0"
+                }
+                onClick={() => duplicateShapeIncrementRank(shapeId)}
+                title="Duplicate & Increment Rank (+1)"
+              >
+                <CopyPlus className="w-3.5 h-3.5" />
+              </Button>
+            )}
             <Button
               variant="ghost"
               size="sm"
-              className="h-8 w-8 p-0 rounded-lg hover:bg-slate-100 text-slate-700 shrink-0"
+              className={
+                blueprintMode
+                  ? "h-8 w-8 p-0 rounded-lg hover:bg-gray-800 text-gray-200 hover:text-white shrink-0"
+                  : "h-8 w-8 p-0 rounded-lg hover:bg-slate-100 text-slate-800 shrink-0"
+              }
               onClick={() => toggleLock(shapeId)}
               title={shape.locked ? "Unlock" : "Lock"}
             >
@@ -202,7 +388,11 @@ export function DecorationToolbar({ shapeId, x, y, editingShapeId, onStartEditin
             <Button
               variant="ghost"
               size="sm"
-              className="h-8 w-8 p-0 rounded-lg hover:bg-slate-100 text-slate-700 shrink-0"
+              className={
+                blueprintMode
+                  ? "h-8 w-8 p-0 rounded-lg hover:bg-gray-800 text-gray-200 hover:text-white shrink-0"
+                  : "h-8 w-8 p-0 rounded-lg hover:bg-slate-100 text-slate-800 shrink-0"
+              }
               onClick={() => duplicateShape(shapeId)}
               title="Duplicate"
             >
@@ -211,35 +401,65 @@ export function DecorationToolbar({ shapeId, x, y, editingShapeId, onStartEditin
             <Button
               variant="ghost"
               size="sm"
-              className="h-8 w-8 p-0 rounded-lg hover:bg-slate-100 hover:text-red-600 text-slate-700 shrink-0"
+              className={
+                blueprintMode
+                  ? "h-8 w-8 p-0 rounded-lg hover:bg-red-500/20 text-gray-200 hover:text-red-400 shrink-0"
+                  : "h-8 w-8 p-0 rounded-lg hover:bg-slate-100 hover:text-red-600 text-slate-800 shrink-0"
+              }
               onClick={() => removeShape(shapeId)}
               title="Delete"
             >
               <Trash2 className="w-3.5 h-3.5" />
             </Button>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="sm" className="h-8 w-8 p-0 rounded-lg hover:bg-slate-100 text-slate-700 shrink-0" title="More">
-                  <MoreHorizontal className="w-3.5 h-3.5" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" side={popoverSide} className="rounded-xl">
-                <DropdownMenuItem onClick={() => bringToFront(shapeId)}>
-                  <ArrowUpToLine className="h-4 w-4 mr-2" /> Bring to Front
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => sendToBack(shapeId)}>
-                  <ArrowDownToLine className="h-4 w-4 mr-2" /> Send to Back
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            {renderLayerDropdown()}
           </div>
         </div>
+    )
+
+    if (isPortaled && overlay?.container) {
+      return createPortal(
+        <div
+          data-export-ignore="true"
+          className="absolute z-[60]"
+          style={{
+            left: screenX,
+            top: screenY,
+            width: 'max-content',
+            pointerEvents: isBindingOpen ? 'none' : 'auto',
+          }}
+        >
+          {textboxToolbarContent}
+        </div>,
+        overlay.container
+      )
+    }
+
+    return (
+      <foreignObject
+        data-export-ignore="true"
+        x={foX}
+        y={foY}
+        width={toolbarWidth / zoom}
+        height={85 / zoom}
+        style={{ overflow: 'visible', pointerEvents: isBindingOpen ? 'none' : 'auto' }}
+      >
+        {textboxToolbarContent}
       </foreignObject>
     )
   }
 
   // Calculate colors for deco-svg or standard shapes (images don't have vector fill colors)
   const isImage = shape.type === 'deco-image'
+  const isCallout = shape.type === 'text-callout'
+  const isLineLikeShape = ['freehand', 'line', 'arrow', 'double-arrow', 'connected-lines', 'bezier-line', 'bspline-curve', 'cloud-line'].includes(shape.type)
+  const isColorBindable = !isImage && shape.type !== 'deco-svg' && !shape.type.startsWith('emoji-') && !['exclamation', 'question', 'pushpin'].includes(shape.type)
+  const supportsBinding = isImage || isCallout || isColorBindable
+  const hasColorBinding = Boolean(shape.fillColorBinding || shape.strokeColorBinding || shape.textColorBinding)
+  const hasActiveBinding = isImage
+    ? Boolean(shape.imageBinding)
+    : isCallout
+    ? (hasBindingTokens(shape.text) || hasColorBinding)
+    : Boolean(hasColorBinding || shape.progressBinding || shape.iconBinding)
   const svgColors = shape.type === 'deco-svg' ? extractSvgColors(shape.svgContent) : []
   const resolvedSvgColors = svgColors.map(color => {
     return color.startsWith('#')
@@ -249,32 +469,50 @@ export function DecorationToolbar({ shapeId, x, y, editingShapeId, onStartEditin
 
   // Has color button: 180px (single overlapping or single swatch button). Images: 140px.
   const hasColorButton = !isImage
-  const toolbarWidth = hasColorButton ? 180 : 140
+  const extraBindingButtons = (isImage ? 1 : 0) + (isCallout ? 1 : 0) + (!isCallout && isColorBindable ? 1 : 0) + (hasActiveBinding ? 1 : 0)
+  const toolbarWidth = (hasColorButton ? 180 : 140) + extraBindingButtons * 34
 
   // Constrain X position inside container if containerWidth is provided to prevent clipping/overflow
   const maxAllowedX = containerWidth ? (containerWidth * zoom - toolbarWidth - 10) / zoom : x
   const finalX = containerWidth ? Math.max(10 / zoom, Math.min(x, maxAllowedX)) : Math.max(0, x)
 
+  const foStdY = Math.max(10 / zoom, toolbarY)
+  const effectiveStdZoom = overlay?.scale ?? zoom
+  const stdScreenX = Math.round(finalX * effectiveStdZoom)
+  const stdScreenY = Math.round(foStdY * effectiveStdZoom)
+  const isStdPortaled = Boolean(overlay?.container)
+  const stdShapeAnchorStyle: React.CSSProperties = {
+    left: Math.round(shape.x * effectiveStdZoom) - stdScreenX,
+    top: Math.round(shape.y * effectiveStdZoom) - stdScreenY,
+    width: Math.round(Math.max(24, shape.width || 100) * effectiveStdZoom),
+    height: Math.round(Math.max(24, shape.height || 60) * effectiveStdZoom),
+  }
+
   // ── Standard toolbar for non-textbox shapes ──
-  return (
-    <foreignObject
-      data-export-ignore="true"
-      x={finalX}
-      y={Math.max(10 / zoom, toolbarY)}
-      width={(toolbarWidth + 24) / zoom}
-      height={48 / zoom}
-      style={{ overflow: 'visible' }}
-    >
+  const stdToolbarContent = (
       <div
-        className="flex flex-nowrap items-center gap-0.5 bg-white opacity-100 rounded-xl shadow-lg border border-slate-200 p-0.5 w-fit shrink-0"
+        className={
+          isBindingOpen
+            ? "relative flex flex-nowrap items-center gap-0.5 p-0.5 w-fit shrink-0 opacity-0 pointer-events-none"
+            : blueprintMode
+              ? "relative flex flex-nowrap items-center gap-0.5 bg-gray-950/95 opacity-100 rounded-xl shadow-xl border border-gray-700/90 p-0.5 w-fit shrink-0"
+              : "relative flex flex-nowrap items-center gap-0.5 bg-white opacity-100 rounded-xl shadow-lg border border-slate-200 p-0.5 w-fit shrink-0"
+        }
         onMouseDown={e => e.stopPropagation()}
         onTouchStart={e => e.stopPropagation()}
         onClick={e => e.stopPropagation()}
-        style={{
-          transform: `scale(${1 / zoom})`,
-          transformOrigin: 'top left',
-          width: toolbarWidth,
-        }}
+        style={
+          isStdPortaled
+            ? {
+                width: toolbarWidth,
+                pointerEvents: isBindingOpen ? 'none' : 'auto',
+              }
+            : {
+                transform: `scale(${1 / zoom})`,
+                transformOrigin: 'top left',
+                width: toolbarWidth,
+              }
+        }
       >
         {/* Color button: Horizontal overlapping circles button for multi-color SVGs, or single swatch for 1-color shapes */}
         {!isImage && (
@@ -284,7 +522,7 @@ export function DecorationToolbar({ shapeId, x, y, editingShapeId, onStartEditin
                 <PopoverTrigger asChild>
                   <button
                     type="button"
-                    className="relative flex items-center justify-center h-8 px-1.5 rounded-lg hover:bg-slate-100 shrink-0 transition-colors cursor-pointer"
+                    className={`relative flex items-center justify-center h-8 px-1.5 rounded-lg shrink-0 transition-colors cursor-pointer ${blueprintMode ? 'hover:bg-gray-800' : 'hover:bg-slate-100'}`}
                     title={`Graphic Colors (${svgColors.length}) - Click to edit individually`}
                   >
                     <OverlappingColorsIcon colors={resolvedSvgColors} />
@@ -330,7 +568,7 @@ export function DecorationToolbar({ shapeId, x, y, editingShapeId, onStartEditin
               </Popover>
             ) : (
               <div
-                className="relative flex items-center justify-center h-8 w-8 rounded-lg hover:bg-slate-100 p-1 shrink-0 cursor-pointer"
+                className={`relative flex items-center justify-center h-8 w-8 rounded-lg p-1 shrink-0 cursor-pointer ${blueprintMode ? 'hover:bg-gray-800' : 'hover:bg-slate-100'}`}
                 title={`Change color (${resolvedSvgColors[0] || '#0F172A'})`}
               >
                 <input
@@ -354,7 +592,7 @@ export function DecorationToolbar({ shapeId, x, y, editingShapeId, onStartEditin
               </div>
             )
           ) : (
-            <div className="relative flex items-center justify-center h-8 w-8 rounded-lg hover:bg-slate-100 p-1 shrink-0 cursor-pointer" title="Change Color">
+            <div className={`relative flex items-center justify-center h-8 w-8 rounded-lg p-1 shrink-0 cursor-pointer ${blueprintMode ? 'hover:bg-gray-800' : 'hover:bg-slate-100'}`} title="Change Color">
               <input
                 type="color"
                 value={shape.fillColor?.startsWith('#') ? shape.fillColor : (shape.strokeColor?.startsWith('#') ? shape.strokeColor : '#EAB308')}
@@ -368,10 +606,136 @@ export function DecorationToolbar({ shapeId, x, y, editingShapeId, onStartEditin
             </div>
           )
         )}
+        {isImage && (
+          <DataBindingPopover
+            mode="config"
+            targetKind="image"
+            blueprintMode={blueprintMode}
+            theme={blueprintMode ? "dark" : "light"}
+            initialConfig={shape.imageBinding}
+            initialMissingBehavior={shape.missingBehavior}
+            isBound={Boolean(shape.imageBinding)}
+            anchorStyle={stdShapeAnchorStyle}
+            onOpenChange={setIsBindingOpen}
+            side="right"
+            align="center"
+            sideOffset={14}
+            title="Bind image to dynamic chart data"
+            triggerClassName={
+              blueprintMode
+                ? Boolean(shape.imageBinding)
+                  ? "h-8 w-8 p-0 rounded-lg shrink-0 text-orange-400 bg-orange-500/20 hover:bg-orange-500/30 hover:text-orange-300"
+                  : "h-8 w-8 p-0 rounded-lg shrink-0 text-orange-400 hover:bg-orange-500/20 hover:text-orange-300"
+                : Boolean(shape.imageBinding)
+                  ? "h-8 w-8 p-0 rounded-lg shrink-0 text-blue-600 bg-blue-50 hover:bg-blue-100"
+                  : "h-8 w-8 p-0 rounded-lg shrink-0 text-slate-800 hover:bg-slate-100 hover:text-slate-950"
+            }
+            onApply={({ config, missingBehavior }) => {
+              updateShape(shapeId, {
+                imageBinding: config,
+                missingBehavior,
+              })
+            }}
+            onClear={() => {
+              updateShape(shapeId, { imageBinding: undefined })
+            }}
+          />
+        )}
+        {isCallout && (
+          <DataBindingPopover
+            mode="token"
+            allowAppend={!blueprintMode && Boolean(shape.text?.trim())}
+            targetKind="text"
+            blueprintMode={blueprintMode}
+            theme={blueprintMode ? "dark" : "light"}
+            initialConfig={expressionToConfig(shape.text || "")}
+            isBound={hasBindingTokens(shape.text)}
+            initialMissingBehavior={shape.missingBehavior}
+            anchorStyle={stdShapeAnchorStyle}
+            onOpenChange={setIsBindingOpen}
+            side="right"
+            align="center"
+            sideOffset={14}
+            title="Bind callout text to dynamic chart data"
+            triggerClassName={
+              blueprintMode
+                ? hasBindingTokens(shape.text)
+                  ? "h-8 w-8 p-0 rounded-lg shrink-0 text-orange-400 bg-orange-500/20 hover:bg-orange-500/30 hover:text-orange-300"
+                  : "h-8 w-8 p-0 rounded-lg shrink-0 text-orange-400 hover:bg-orange-500/20 hover:text-orange-300"
+                : hasBindingTokens(shape.text)
+                  ? "h-8 w-8 p-0 rounded-lg shrink-0 text-blue-600 bg-blue-50 hover:bg-blue-100"
+                  : "h-8 w-8 p-0 rounded-lg shrink-0 text-slate-800 hover:bg-slate-100 hover:text-slate-950"
+            }
+            onApply={({ expression, missingBehavior, action }) => {
+              updateShape(shapeId, {
+                text: action === "append" ? appendBindingToken(shape.text, expression) : expression,
+                missingBehavior,
+              })
+            }}
+            onClear={() => {
+              updateShape(shapeId, { text: detachBoundText(shape.text) })
+            }}
+          />
+        )}
+        {!isCallout && isColorBindable && (
+          <DataBindingPopover
+            mode="config"
+            targetKind="color"
+            blueprintMode={blueprintMode}
+            theme={blueprintMode ? "dark" : "light"}
+            initialConfig={isLineLikeShape ? shape.strokeColorBinding : (shape.fillColorBinding || shape.strokeColorBinding)}
+            initialMissingBehavior={shape.missingBehavior}
+            isBound={hasColorBinding}
+            anchorStyle={stdShapeAnchorStyle}
+            onOpenChange={setIsBindingOpen}
+            side="right"
+            align="center"
+            sideOffset={14}
+            title={isLineLikeShape ? "Bind line color to chart data" : "Bind shape color to chart data"}
+            triggerClassName={
+              blueprintMode
+                ? hasColorBinding
+                  ? "h-8 w-8 p-0 rounded-lg shrink-0 text-orange-400 bg-orange-500/20 hover:bg-orange-500/30 hover:text-orange-300"
+                  : "h-8 w-8 p-0 rounded-lg shrink-0 text-orange-400 hover:bg-orange-500/20 hover:text-orange-300"
+                : hasColorBinding
+                  ? "h-8 w-8 p-0 rounded-lg shrink-0 text-blue-600 bg-blue-50 hover:bg-blue-100"
+                  : "h-8 w-8 p-0 rounded-lg shrink-0 text-slate-800 hover:bg-slate-100 hover:text-slate-950"
+            }
+            onApply={({ config, missingBehavior }) => {
+              if (isLineLikeShape) {
+                updateShape(shapeId, { strokeColorBinding: config, missingBehavior })
+              } else {
+                updateShape(shapeId, { fillColorBinding: config, strokeColorBinding: config, missingBehavior })
+              }
+            }}
+            onClear={() => {
+              updateShape(shapeId, { fillColorBinding: undefined, strokeColorBinding: undefined })
+            }}
+          />
+        )}
+        {hasActiveBinding && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className={
+              blueprintMode
+                ? "h-8 w-8 p-0 rounded-lg hover:bg-sky-500/20 text-sky-400 shrink-0"
+                : "h-8 w-8 p-0 rounded-lg hover:bg-blue-50 text-blue-600 shrink-0"
+            }
+            onClick={() => duplicateShapeIncrementRank(shapeId)}
+            title="Duplicate & Increment Rank (+1)"
+          >
+            <CopyPlus className="w-3.5 h-3.5" />
+          </Button>
+        )}
         <Button
           variant="ghost"
           size="sm"
-          className="h-8 w-8 p-0 rounded-lg hover:bg-slate-100 text-slate-700 shrink-0"
+          className={
+            blueprintMode
+              ? "h-8 w-8 p-0 rounded-lg hover:bg-gray-800 text-gray-200 hover:text-white shrink-0"
+              : "h-8 w-8 p-0 rounded-lg hover:bg-slate-100 text-slate-800 shrink-0"
+          }
           onClick={() => toggleLock(shapeId)}
           title={shape.locked ? "Unlock" : "Lock"}
         >
@@ -380,7 +744,11 @@ export function DecorationToolbar({ shapeId, x, y, editingShapeId, onStartEditin
         <Button
           variant="ghost"
           size="sm"
-          className="h-8 w-8 p-0 rounded-lg hover:bg-slate-100 text-slate-700 shrink-0"
+          className={
+            blueprintMode
+              ? "h-8 w-8 p-0 rounded-lg hover:bg-gray-800 text-gray-200 hover:text-white shrink-0"
+              : "h-8 w-8 p-0 rounded-lg hover:bg-slate-100 text-slate-800 shrink-0"
+          }
           onClick={() => duplicateShape(shapeId)}
           title="Duplicate"
         >
@@ -389,28 +757,48 @@ export function DecorationToolbar({ shapeId, x, y, editingShapeId, onStartEditin
         <Button
           variant="ghost"
           size="sm"
-          className="h-8 w-8 p-0 rounded-lg hover:bg-slate-100 hover:text-red-600 text-slate-700 shrink-0"
+          className={
+            blueprintMode
+              ? "h-8 w-8 p-0 rounded-lg hover:bg-red-500/20 text-gray-200 hover:text-red-400 shrink-0"
+              : "h-8 w-8 p-0 rounded-lg hover:bg-slate-100 hover:text-red-600 text-slate-800 shrink-0"
+          }
           onClick={() => removeShape(shapeId)}
           title="Delete"
         >
           <Trash2 className="w-3.5 h-3.5" />
         </Button>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="sm" className="h-8 w-8 p-0 rounded-lg hover:bg-slate-100 text-slate-700 shrink-0" title="More">
-              <MoreHorizontal className="w-3.5 h-3.5" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" side={popoverSide} className="rounded-xl">
-            <DropdownMenuItem onClick={() => bringToFront(shapeId)}>
-              <ArrowUpToLine className="h-4 w-4 mr-2" /> Bring to Front
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => sendToBack(shapeId)}>
-              <ArrowDownToLine className="h-4 w-4 mr-2" /> Send to Back
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        {renderLayerDropdown()}
       </div>
+  )
+
+  if (isStdPortaled && overlay?.container) {
+    return createPortal(
+      <div
+        data-export-ignore="true"
+        className="absolute z-[60]"
+        style={{
+          left: stdScreenX,
+          top: stdScreenY,
+          width: 'max-content',
+          pointerEvents: isBindingOpen ? 'none' : 'auto',
+        }}
+      >
+        {stdToolbarContent}
+      </div>,
+      overlay.container
+    )
+  }
+
+  return (
+    <foreignObject
+      data-export-ignore="true"
+      x={finalX}
+      y={foStdY}
+      width={(toolbarWidth + 24) / zoom}
+      height={48 / zoom}
+      style={{ overflow: 'visible', pointerEvents: isBindingOpen ? 'none' : 'auto' }}
+    >
+      {stdToolbarContent}
     </foreignObject>
   )
 }

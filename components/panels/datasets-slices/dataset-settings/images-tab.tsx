@@ -414,7 +414,7 @@ export function ImagesTab({
                                             <Switch
                                                 checked={activeDataset?.pointImageConfig?.[0]?.arrowLine !== false}
                                                 onCheckedChange={(checked) => handleGlobalImageConfigChange('arrowLine', checked)}
-                                                className="scale-75"
+                                                size="sm"
                                             />
                                             <Label className="text-xs font-medium text-slate-700">Arrow Line</Label>
                                         </div>
@@ -423,7 +423,7 @@ export function ImagesTab({
                                                 checked={activeDataset?.pointImageConfig?.[0]?.arrowHead !== false}
                                                 onCheckedChange={(checked) => handleGlobalImageConfigChange('arrowHead', checked)}
                                                 disabled={activeDataset?.pointImageConfig?.[0]?.arrowLine === false}
-                                                className="scale-75"
+                                                size="sm"
                                             />
                                             <Label className="text-xs font-medium text-slate-700">Arrow Head</Label>
                                         </div>
@@ -473,7 +473,8 @@ export function ImagesTab({
                                                 // Update BOTH properties atomically to prevent race condition
                                                 handleGlobalImageConfigChange({ fillSlice: checked, fillBar: checked })
                                             }}
-                                            className="scale-75 data-[state=checked]:bg-blue-600"
+                                            size="sm"
+                      className="data-[state=checked]:bg-blue-600"
                                         />
                                     </div>
 

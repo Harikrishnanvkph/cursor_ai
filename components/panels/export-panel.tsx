@@ -109,21 +109,24 @@ export function ExportPanel({ onTabChange }: ExportPanelProps) {
 
   // Handle export mode change and update editor mode
   const handleExportModeChange = (value: "chart" | "template") => {
-    setExportMode(value)
     // Switch preview mode based on export mode
     if (value === "chart") {
+      setExportMode(value)
       setEditorMode("chart")
     } else {
-      setEditorMode("template")
-      // When switching to template mode, force Auto (Responsive) dimension
-      setDimensionMode("auto")
-      updateChartConfig({
-        ...chartConfig,
-        responsive: true,
-        manualDimensions: false,
-        dynamicDimension: false
+      useTemplateStore.getState().requestTemplateTransition(() => {
+        setExportMode("template")
+        useTemplateStore.getState().performEditorModeChange("template")
+        // When switching to template mode, force Auto (Responsive) dimension
+        setDimensionMode("auto")
+        updateChartConfig({
+          ...chartConfig,
+          responsive: true,
+          manualDimensions: false,
+          dynamicDimension: false
+        })
+        console.log('Export: Template mode → Forced Auto (Responsive) in Layout and Dimensions')
       })
-      console.log('Export: Template mode → Forced Auto (Responsive) in Layout and Dimensions')
     }
   }
 

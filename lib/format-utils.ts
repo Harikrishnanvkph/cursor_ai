@@ -13,9 +13,17 @@ import type {
   FormatZone,
   TextZone,
   StatZone,
+  ImageZone,
   ChartZone,
   FormatColorPalette,
 } from './format-types'
+import type { CustomAiOutputType, DataBindingConfig } from './data-binding/binding-types'
+import {
+  computeCustomAiSlotKey,
+  extractBindingTokens,
+  hasBindingTokens,
+  parseBindingExpression,
+} from './data-binding/expression-parser'
 
 // ========================================
 // FORMAT STRUCTURE METADATA — Sent to AI
@@ -41,6 +49,17 @@ export interface FormatThemeMetadata {
   fontFamily: string        // Dominant font from zones
 }
 
+/** Custom AI prompt slot extracted from {{ai.prompt("...")}} bindings */
+export interface CustomAiSlotMetadata {
+  key: string
+  prompt: string
+  maxCharacters: number
+  maxLines: number
+  outputType?: CustomAiOutputType
+  sourceZoneId?: string
+  userNote?: string
+}
+
 /** Complete format structure sent to the AI backend */
 export interface FormatStructureMetadata {
   formatName: string
@@ -54,6 +73,30 @@ export interface FormatStructureMetadata {
   }
   theme: FormatThemeMetadata
   zones: FormatZoneMetadata[]
+  /** Custom per-slot AI instructions from {{ai.prompt("...")}} bindings on zones or decorations */
+  customAiSlots?: CustomAiSlotMetadata[]
+  /** True when any zone or decoration in the format uses a dynamic image binding */
+  needsPointImages?: boolean
+}
+
+/** Determine whether a format zone is dynamically bound to chart data rather than AI-authored */
+export function isZoneDataBound(zone: FormatZone): boolean {
+  if (zone.contentMode === 'bound') return true
+  if (zone.type === 'text') {
+    const content = (zone as TextZone & { content?: string }).content || ''
+    if (hasBindingTokens(content)) return true
+  }
+  if (zone.type === 'stat') {
+    const statZone = zone as StatZone
+    if (statZone.valueBinding || statZone.labelBinding) return true
+    const content = (statZone as StatZone & { content?: string }).content || ''
+    if (hasBindingTokens(content)) return true
+  }
+  if (zone.type === 'image') {
+    const imageZone = zone as ImageZone
+    if (imageZone.imageBinding) return true
+  }
+  return false
 }
 
 // ========================================
@@ -66,17 +109,31 @@ export interface FormatStructureMetadata {
  * This converts the raw format skeleton into a clean, AI-digestible
  * structure with calculated character limits per zone, theme info,
  * and zone-level instructions.
+ *
+ * Dynamically data-bound zones (contentMode === 'bound' or containing binding
+ * expressions/configs) are excluded so the AI never wastes tokens or overwrites them.
  */
 export function extractFormatStructure(
   format: FormatBlueprintRow,
   zoneNotes?: Record<string, string>
 ): FormatStructureMetadata {
   const skeleton = format.skeleton as unknown as FormatSkeleton
+  const allZones = skeleton.zones || []
+  const allDecorations = (skeleton as any).decorations || []
 
-  // Only include content zones (text, chart, stat) — skip background, decoration
-  const contentZones = (skeleton.zones || []).filter(
-    z => ['text', 'chart', 'stat'].includes(z.type)
+  // Only include AI-fillable content zones (text, chart, stat) — skip background, decoration, and data-bound zones
+  const contentZones = allZones.filter(
+    z => ['text', 'chart', 'stat'].includes(z.type) && !isZoneDataBound(z)
   )
+
+  const hasZoneImageBinding = allZones.some(
+    z => z.type === 'image' && Boolean((z as ImageZone).imageBinding)
+  )
+  const hasDecoImageBinding = Array.isArray(allDecorations) && allDecorations.some(
+    (d: any) => Boolean(d?.imageBinding)
+  )
+
+  const customAiSlots = extractCustomAiSlots(allZones, allDecorations, zoneNotes)
 
   return {
     formatName: skeleton.name,
@@ -85,7 +142,125 @@ export function extractFormatStructure(
     dimensions: skeleton.dimensions,
     theme: extractTheme(skeleton),
     zones: contentZones.map(z => extractZoneMetadata(z, zoneNotes)),
+    ...(customAiSlots.length > 0 ? { customAiSlots } : {}),
+    ...(hasZoneImageBinding || hasDecoImageBinding ? { needsPointImages: true } : {}),
   }
+}
+
+function estimateBoxTextLimits(
+  width: number | undefined,
+  height: number | undefined,
+  fontSize = 16,
+  lineHeight = 1.4
+): { maxChars: number; maxLines: number } {
+  if (!width || !height || width <= 20 || height <= 16) {
+    return { maxChars: 200, maxLines: 4 }
+  }
+  const padding = 16
+  const effectiveWidth = Math.max(24, width - padding)
+  const effectiveHeight = Math.max(16, height - padding)
+  const avgCharWidth = Math.max(6, fontSize * 0.55)
+  const charsPerLine = Math.max(8, Math.floor(effectiveWidth / avgCharWidth))
+  const lineHeightPx = Math.max(12, fontSize * lineHeight)
+  const maxLines = Math.max(1, Math.floor(effectiveHeight / lineHeightPx))
+  return { maxChars: Math.max(16, charsPerLine * maxLines), maxLines }
+}
+
+function extractCustomAiSlots(
+  zones: FormatZone[],
+  decorations: any[],
+  zoneNotes?: Record<string, string>
+): CustomAiSlotMetadata[] {
+  const slotMap = new Map<string, CustomAiSlotMetadata>()
+
+  const registerPrompt = (
+    promptText: string | undefined,
+    outputType: CustomAiOutputType | undefined,
+    maxChars: number,
+    maxLines: number,
+    sourceId?: string
+  ) => {
+    const cleanPrompt = typeof promptText === 'string' ? promptText.trim() : ''
+    if (!cleanPrompt) return
+    const key = computeCustomAiSlotKey(cleanPrompt)
+    const userNote = sourceId && zoneNotes?.[sourceId] ? zoneNotes[sourceId] : undefined
+    const existing = slotMap.get(key)
+    if (existing) {
+      existing.maxCharacters = Math.min(existing.maxCharacters, maxChars)
+      existing.maxLines = Math.min(existing.maxLines, maxLines)
+      if (!existing.outputType && outputType && outputType !== 'auto') {
+        existing.outputType = outputType
+      }
+      if (!existing.userNote && userNote) {
+        existing.userNote = userNote
+      }
+      return
+    }
+    slotMap.set(key, {
+      key,
+      prompt: cleanPrompt,
+      maxCharacters: maxChars,
+      maxLines,
+      ...(outputType && outputType !== 'auto' ? { outputType } : {}),
+      ...(sourceId ? { sourceZoneId: sourceId } : {}),
+      ...(userNote ? { userNote } : {}),
+    })
+  }
+
+  const scanTextTokens = (text: string | undefined, maxChars: number, maxLines: number, sourceId?: string) => {
+    if (!text || !hasBindingTokens(text)) return
+    const tokens = extractBindingTokens(text)
+    for (const tok of tokens) {
+      const parsed = parseBindingExpression(tok.inner)
+      if (parsed.valid && parsed.ast?.selector.domain === 'ai' && parsed.ast.selector.promptText) {
+        registerPrompt(
+          parsed.ast.selector.promptText,
+          parsed.ast.selector.outputType,
+          maxChars,
+          maxLines,
+          sourceId
+        )
+      }
+    }
+  }
+
+  const scanBindingConfig = (cfg: DataBindingConfig | undefined, maxChars: number, maxLines: number, sourceId?: string) => {
+    if (!cfg || cfg.selector?.domain !== 'ai' || !cfg.selector.promptText) return
+    registerPrompt(cfg.selector.promptText, cfg.selector.outputType, maxChars, maxLines, sourceId)
+  }
+
+  for (const zone of zones) {
+    if (!zone || zone.visible === false) continue
+    if (zone.type === 'text') {
+      const tz = zone as TextZone
+      const limits = calculateTextLimits(tz)
+      const maxChars = Math.max(16, tz.maxLength || limits.maxChars)
+      scanTextTokens(tz.content, maxChars, limits.maxLines, tz.id)
+    } else if (zone.type === 'stat') {
+      const sz = zone as StatZone
+      const valLimits = estimateBoxTextLimits(sz.position?.width, sz.position?.height, sz.style?.valueSize || 36, 1.2)
+      scanBindingConfig(sz.valueBinding, Math.min(40, valLimits.maxChars), 1, sz.id)
+      scanBindingConfig(sz.labelBinding, 60, 2, sz.id)
+      scanTextTokens((sz as any).content, 60, 2, sz.id)
+    }
+  }
+
+  if (Array.isArray(decorations)) {
+    for (const deco of decorations) {
+      if (!deco || deco.visible === false) continue
+      if (typeof deco.text === 'string' && hasBindingTokens(deco.text)) {
+        const limits = estimateBoxTextLimits(
+          deco.width,
+          deco.height,
+          deco.fontSize || 18,
+          deco.lineHeight || 1.35
+        )
+        scanTextTokens(deco.text, limits.maxChars, limits.maxLines, deco.id)
+      }
+    }
+  }
+
+  return Array.from(slotMap.values())
 }
 
 /**

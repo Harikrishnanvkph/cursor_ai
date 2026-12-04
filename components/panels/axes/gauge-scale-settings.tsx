@@ -92,7 +92,8 @@ export function GaugeScaleSettings({ options, onUpdate }: GaugeScaleSettingsProp
                             <Switch
                                 checked={showZeroMarker}
                                 onCheckedChange={(checked) => onUpdate('plugins.gauge.showZeroMarker', checked)}
-                                className="scale-75 data-[state=checked]:bg-blue-600"
+                                size="sm"
+                            className="data-[state=checked]:bg-blue-600"
                             />
                         </div>
                     </div>

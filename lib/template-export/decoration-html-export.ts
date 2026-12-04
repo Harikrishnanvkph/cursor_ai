@@ -1,6 +1,16 @@
 "use client"
 
-import type { DecorationShape } from "@/lib/stores/decoration-store"
+import {
+  DECORATION_LAYER_Z_INDEX,
+  getShapeLayer,
+  type DecorationLayer,
+  type DecorationShape,
+} from "@/lib/stores/decoration-store"
+import type { NormalizedBindingContext } from "@/lib/data-binding/binding-types"
+import { hasBindingTokens } from "@/lib/data-binding/expression-parser"
+import { resolveBindingConfig, resolveRecordMonogram, resolveTemplateString } from "@/lib/data-binding/binding-resolver"
+import { resolveSemanticIconSvg } from "@/lib/elements/semantic-icons"
+import { sanitizeHTML, sanitizeSVG } from "@/lib/utils/sanitize"
 
 // ═══════════════════════════════════════════════════════
 // SVG Path Generators (mirrored from DecorationShapeRenderer)
@@ -225,34 +235,193 @@ function getShapeBounds(shape: DecorationShape): { x: number; y: number; width: 
 // ═══════════════════════════════════════════════════════
 
 function escapeHtml(str: string): string {
-  return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+/** Allow only safe http/https, relative, or data:image/* URLs; escape for HTML attribute interpolation. */
+function sanitizeSafeUrl(url?: string): string {
+  if (!url || typeof url !== 'string') return ''
+  const trimmed = url.trim()
+  if (!trimmed) return ''
+  const compact = trimmed.replace(/[\x00-\x20]/g, '').toLowerCase()
+  if (compact.startsWith('data:')) {
+    return /^data:image\/(?:png|jpeg|jpg|webp|gif|svg\+xml);/i.test(compact)
+      ? escapeHtml(trimmed)
+      : ''
+  }
+  if (/^(?:https?:)?\/\//i.test(trimmed) || trimmed.startsWith('/')) {
+    return escapeHtml(trimmed)
+  }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(compact)) {
+    return ''
+  }
+  return escapeHtml(trimmed)
+}
+
+function resolveShapeForExport(
+  shape: DecorationShape,
+  bindingContext?: NormalizedBindingContext | null
+): DecorationShape | null {
+  if (!bindingContext) return shape
+
+  let nextShape: DecorationShape = shape
+  let colorMissing = false
+
+  if (shape.fillColorBinding) {
+    const res = resolveBindingConfig(shape.fillColorBinding, bindingContext)
+    if (res.found && res.formatted) {
+      nextShape = { ...nextShape, fillColor: res.formatted }
+    } else if (res.missingRecord) {
+      colorMissing = true
+    }
+  }
+  if (shape.strokeColorBinding) {
+    const res = resolveBindingConfig(shape.strokeColorBinding, bindingContext)
+    if (res.found && res.formatted) {
+      nextShape = { ...nextShape, strokeColor: res.formatted }
+    } else if (res.missingRecord) {
+      colorMissing = true
+    }
+  }
+  if (shape.textColorBinding) {
+    const res = resolveBindingConfig(shape.textColorBinding, bindingContext)
+    if (res.found && res.formatted) {
+      nextShape = { ...nextShape, textColor: res.formatted }
+    } else if (res.missingRecord) {
+      colorMissing = true
+    }
+  }
+
+  if (nextShape.type === 'text-callout' || nextShape.type === 'textbox' || nextShape.type === 'textbox-auto') {
+    const rawText = nextShape.text || ''
+    if (hasBindingTokens(rawText)) {
+      const hasHtml = /<[a-z][\s\S]*>/i.test(rawText)
+      const res = resolveTemplateString(rawText, bindingContext, { escapeHtmlValues: hasHtml })
+      if (res.allRecordsMissing && nextShape.missingBehavior === 'hide') {
+        return null
+      }
+      return { ...nextShape, text: res.text }
+    }
+    if (colorMissing && nextShape.missingBehavior === 'hide') return null
+    return nextShape
+  }
+
+  if (nextShape.type === 'rectangle' && nextShape.progressBinding) {
+    const res = resolveBindingConfig(nextShape.progressBinding, bindingContext)
+    const effectiveMissing = nextShape.missingBehavior || nextShape.progressBinding.missingBehavior
+    if (res.missingRecord && effectiveMissing === 'hide') {
+      return null
+    }
+    let pct = 0
+    if (res.found) {
+      const num = typeof res.raw === 'number' ? res.raw : parseFloat(String(res.formatted || '0'))
+      pct = Number.isFinite(num) ? Math.max(0, Math.min(100, num)) : 0
+    }
+    return { ...nextShape, __resolvedProgressPct: pct } as DecorationShape
+  }
+
+  if (nextShape.type === 'deco-svg') {
+    if (nextShape.iconBinding) {
+      const res = resolveBindingConfig(nextShape.iconBinding, bindingContext)
+      const effectiveMissing = nextShape.missingBehavior || nextShape.iconBinding.missingBehavior
+      if (res.missingRecord && effectiveMissing === 'hide') {
+        return null
+      }
+      const nextSvg =
+        (res.found && res.formatted ? resolveSemanticIconSvg(res.formatted) : null) ||
+        resolveSemanticIconSvg(nextShape.iconName) ||
+        nextShape.svgContent
+      return { ...nextShape, svgContent: nextSvg }
+    }
+    if (!nextShape.svgContent && nextShape.iconName) {
+      const nextSvg = resolveSemanticIconSvg(nextShape.iconName)
+      if (nextSvg) return { ...nextShape, svgContent: nextSvg }
+    }
+  }
+
+  if (nextShape.type === 'deco-image' && nextShape.imageBinding) {
+    const res = resolveBindingConfig(nextShape.imageBinding, bindingContext)
+    let resolvedUrl = ''
+    if (res.found && res.formatted) {
+      resolvedUrl = res.formatted
+    } else if (nextShape.imageBinding.fallbackImageUrl) {
+      resolvedUrl = nextShape.imageBinding.fallbackImageUrl
+    }
+    const effectiveMissing = nextShape.missingBehavior || nextShape.imageBinding.missingBehavior
+    if (res.missingRecord && !resolvedUrl && effectiveMissing === 'hide') {
+      return null
+    }
+    if (!res.missingRecord && !resolvedUrl) {
+      if (nextShape.emptyImageBehavior === 'hide') {
+        return null
+      }
+      if (nextShape.emptyImageBehavior === 'monogram') {
+        const mono = resolveRecordMonogram(nextShape.imageBinding, bindingContext)
+        return {
+          ...nextShape,
+          imageUrl: undefined,
+          ...(mono ? { __resolvedMonogram: mono } : {}),
+        } as DecorationShape
+      }
+    }
+    return { ...nextShape, imageUrl: resolvedUrl || undefined }
+  }
+
+  if (colorMissing && nextShape.missingBehavior === 'hide') return null
+  return nextShape
 }
 
 function shapeSVGContent(shape: DecorationShape): string {
   const { x, y, width: w, height: h, fillColor, fillOpacity, strokeColor, strokeWidth, strokeStyle, rotation, type } = shape
-  const fill = isLineLike(type) ? 'none' : fillColor
+  const safeFill = escapeHtml(isLineLike(type) ? 'none' : (fillColor || 'none'))
+  const fill = safeFill
+  const safeStrokeColor = escapeHtml(strokeColor || 'none')
   const opacity = fillOpacity / 100
   const dash = getStrokeDasharray(strokeStyle, shape.strokeDashPattern)
+  const safeDash = dash ? escapeHtml(dash) : ''
   const bounds = getShapeBounds(shape)
   const transform = rotation ? `rotate(${rotation} ${bounds.x + bounds.width / 2} ${bounds.y + bounds.height / 2})` : ''
-  const dashAttr = dash ? ` stroke-dasharray="${dash}"` : ''
-  const commonAttrs = `stroke="${strokeColor}" stroke-width="${strokeWidth}"${dashAttr} stroke-linecap="round" stroke-linejoin="round"${transform ? ` transform="${transform}"` : ''}`
+  const dashAttr = safeDash ? ` stroke-dasharray="${safeDash}"` : ''
+  const commonAttrs = `stroke="${safeStrokeColor}" stroke-width="${strokeWidth}"${dashAttr} stroke-linecap="round" stroke-linejoin="round"${transform ? ` transform="${transform}"` : ''}`
 
   // Stamp content (emojis, numbers)
   const stampText = getStampContent(type)
   if (stampText) {
     const tAttr = transform ? ` transform="${transform}"` : ''
     const isBold = type.startsWith('num-')
-    const fillAttr = isBold ? (fillColor !== 'transparent' ? fillColor : strokeColor) : ''
+    const fillAttr = isBold ? (fillColor !== 'transparent' ? safeFill : safeStrokeColor) : ''
     return `<g${tAttr}>
       <rect x="${x}" y="${y}" width="${w}" height="${h}" fill="transparent"/>
-      <text x="${x + w / 2}" y="${y + h / 2 + Math.min(w, h) * 0.05}" font-size="${Math.min(w, h) * 0.8}" font-family="sans-serif" font-weight="${isBold ? 'bold' : 'normal'}" text-anchor="middle" dominant-baseline="middle"${fillAttr ? ` fill="${fillAttr}"` : ''} style="user-select:none;pointer-events:none">${stampText}</text>
+      <text x="${x + w / 2}" y="${y + h / 2 + Math.min(w, h) * 0.05}" font-size="${Math.min(w, h) * 0.8}" font-family="sans-serif" font-weight="${isBold ? 'bold' : 'normal'}" text-anchor="middle" dominant-baseline="middle"${fillAttr ? ` fill="${fillAttr}"` : ''} style="user-select:none;pointer-events:none">${escapeHtml(stampText)}</text>
     </g>`
   }
 
   switch (type) {
-    case 'rectangle':
-      return `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}" fill-opacity="${opacity}" rx="2" ${commonAttrs}/>`
+    case 'rectangle': {
+      const rx = shape.borderRadius ?? 2
+      const progressPct = typeof (shape as any).__resolvedProgressPct === 'number'
+        ? (shape as any).__resolvedProgressPct
+        : null
+      if (progressPct !== null) {
+        const clipId = escapeHtml(`clip-progress-export-${shape.id || Math.random().toString(36).slice(2, 9)}`)
+        const fillWidth = Math.max(0, (w * progressPct) / 100)
+        const trackFill = escapeHtml(shape.trackColor || 'rgba(148, 163, 184, 0.22)')
+        const activeBarFill = fillColor === 'transparent' ? '#3b82f6' : safeFill
+        const tAttr = transform ? ` transform="${transform}"` : ''
+        return `<g${tAttr}>
+          <defs><clipPath id="${clipId}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}"/></clipPath></defs>
+          <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="${trackFill}" stroke="none"/>
+          ${fillWidth > 0 ? `<rect x="${x}" y="${y}" width="${fillWidth}" height="${h}" rx="${rx}" fill="${activeBarFill}" fill-opacity="${opacity}" clip-path="url(#${clipId})" stroke="none"/>` : ''}
+          <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="none" stroke="${safeStrokeColor}" stroke-width="${strokeWidth}"${dashAttr} stroke-linecap="round" stroke-linejoin="round"/>
+        </g>`
+      }
+      return `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}" fill-opacity="${opacity}" rx="${rx}" ${commonAttrs}/>`
+    }
 
     case 'circle':
       return `<ellipse cx="${x + w / 2}" cy="${y + h / 2}" rx="${w / 2}" ry="${h / 2}" fill="${fill}" fill-opacity="${opacity}" ${commonAttrs}/>`
@@ -282,7 +451,7 @@ function shapeSVGContent(shape: DecorationShape): string {
       </g>`
 
     case 'dot':
-      return `<circle cx="${x + w / 2}" cy="${y + h / 2}" r="${Math.min(w, h) / 2 * 0.8}" fill="${strokeColor}"/>`
+      return `<circle cx="${x + w / 2}" cy="${y + h / 2}" r="${Math.min(w, h) / 2 * 0.8}" fill="${safeStrokeColor}"/>`
 
     case 'line': {
       const pts = shape.points
@@ -290,7 +459,7 @@ function shapeSVGContent(shape: DecorationShape): string {
         const [p1, p2] = pts
         const tAttr = transform ? ` transform="${transform}"` : ''
         return `<g${tAttr}>
-          <line x1="${p1.x}" y1="${p1.y}" x2="${p2.x}" y2="${p2.y}" stroke="${strokeColor}" stroke-width="${strokeWidth}"${dashAttr} stroke-linecap="round" stroke-linejoin="round"/>
+          <line x1="${p1.x}" y1="${p1.y}" x2="${p2.x}" y2="${p2.y}" stroke="${safeStrokeColor}" stroke-width="${strokeWidth}"${dashAttr} stroke-linecap="round" stroke-linejoin="round"/>
         </g>`
       }
       return `<line x1="${x}" y1="${y}" x2="${x + w}" y2="${y + h}" ${commonAttrs}/>`
@@ -304,8 +473,8 @@ function shapeSVGContent(shape: DecorationShape): string {
         const dx = p2.x - p1.x, dy = p2.y - p1.y
         const angle = Math.atan2(dy, dx)
         const arrowSize = Math.max(10, Math.min(Math.sqrt(dx * dx + dy * dy) * 0.12, 18))
-        const lineAttrs = `stroke="${strokeColor}" stroke-width="${strokeWidth}"${dashAttr} stroke-linecap="round" stroke-linejoin="round"`
-        const solidLineAttrs = `stroke="${strokeColor}" stroke-width="${strokeWidth}" stroke-dasharray="none" stroke-linecap="round" stroke-linejoin="round"`
+        const lineAttrs = `stroke="${safeStrokeColor}" stroke-width="${strokeWidth}"${dashAttr} stroke-linecap="round" stroke-linejoin="round"`
+        const solidLineAttrs = `stroke="${safeStrokeColor}" stroke-width="${strokeWidth}" stroke-dasharray="none" stroke-linecap="round" stroke-linejoin="round"`
         const tAttr = transform ? ` transform="${transform}"` : ''
         let svg = `<g${tAttr}>
           <line x1="${p1.x}" y1="${p1.y}" x2="${p2.x}" y2="${p2.y}" ${lineAttrs}/>
@@ -363,7 +532,7 @@ function shapeSVGContent(shape: DecorationShape): string {
 
     case 'info': {
       const tAttr = transform ? ` transform="${transform}"` : ''
-      return `<g${tAttr} stroke="${strokeColor}" stroke-width="${strokeWidth}"${dashAttr} stroke-linecap="round" stroke-linejoin="round">
+      return `<g${tAttr} stroke="${safeStrokeColor}" stroke-width="${strokeWidth}"${dashAttr} stroke-linecap="round" stroke-linejoin="round">
         <circle cx="${x + w / 2}" cy="${y + h / 2}" r="${Math.min(w, h) / 2 * 0.9}" fill="${fill}" fill-opacity="${opacity}"/>
         <line x1="${x + w / 2}" y1="${y + h * 0.45}" x2="${x + w / 2}" y2="${y + h * 0.75}" stroke-linecap="round"/>
         <line x1="${x + w / 2}" y1="${y + h * 0.25}" x2="${x + w / 2}" y2="${y + h * 0.25}" stroke-linecap="round" stroke-width="${Math.max(2, strokeWidth * 1.5)}"/>
@@ -374,10 +543,12 @@ function shapeSVGContent(shape: DecorationShape): string {
       const tailH = Math.min(20, h * 0.3)
       const boxH = h - tailH
       const tAttr = transform ? ` transform="${transform}"` : ''
+      const calloutText = shape.text || ''
+      const calloutHasHtml = /<[a-z][\s\S]*>/i.test(calloutText)
       return `<g${tAttr}>
-        <rect x="${x}" y="${y}" width="${w}" height="${boxH}" fill="${fill}" fill-opacity="${opacity}" rx="6" stroke="${strokeColor}" stroke-width="${strokeWidth}"${dashAttr}/>
-        <polygon points="${x + w * 0.3},${y + boxH} ${x + w * 0.5},${y + h} ${x + w * 0.5},${y + boxH}" fill="${fill}" fill-opacity="${opacity}" stroke="${strokeColor}" stroke-width="${strokeWidth}"/>
-        ${shape.text ? `<foreignObject x="${x + 6}" y="${y + 4}" width="${w - 12}" height="${boxH - 8}"><div xmlns="http://www.w3.org/1999/xhtml" style="font-size:12px;color:${strokeColor};word-break:break-word;line-height:1.3">${shape.text}</div></foreignObject>` : ''}
+        <rect x="${x}" y="${y}" width="${w}" height="${boxH}" fill="${fill}" fill-opacity="${opacity}" rx="6" stroke="${safeStrokeColor}" stroke-width="${strokeWidth}"${dashAttr}/>
+        <polygon points="${x + w * 0.3},${y + boxH} ${x + w * 0.5},${y + h} ${x + w * 0.5},${y + boxH}" fill="${fill}" fill-opacity="${opacity}" stroke="${safeStrokeColor}" stroke-width="${strokeWidth}"/>
+        ${calloutText ? `<foreignObject x="${x + 6}" y="${y + 4}" width="${w - 12}" height="${boxH - 8}"><div xmlns="http://www.w3.org/1999/xhtml" style="font-size:12px;color:${safeStrokeColor};word-break:break-word;line-height:1.3">${calloutHasHtml ? sanitizeHTML(calloutText) : escapeHtml(calloutText)}</div></foreignObject>` : ''}
       </g>`
     }
 
@@ -387,10 +558,13 @@ function shapeSVGContent(shape: DecorationShape): string {
       const tAttr = transform ? ` transform="${transform}"` : ''
       const hasHtml = shape.text ? /<[a-z][\s\S]*>/i.test(shape.text) : false
       const textContent = shape.text || ''
+      const tbRx = shape.borderRadius ?? 4
+      const safeFontFamily = escapeHtml(shape.fontFamily || 'Arial')
+      const safeTextColor = escapeHtml(shape.textColor || strokeColor || '#000000')
       return `<g${tAttr}>
-        <rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}" fill-opacity="${opacity}" rx="4" stroke="${strokeColor}" stroke-width="${strokeWidth}"${dashAttr}/>
+        <rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}" fill-opacity="${opacity}" rx="${tbRx}" stroke="${safeStrokeColor}" stroke-width="${strokeWidth}"${dashAttr}/>
         ${textContent ? `<foreignObject x="${x + 4}" y="${y + 4}" width="${Math.max(0, w - 8)}" height="${Math.max(0, h - 8)}">
-          <div xmlns="http://www.w3.org/1999/xhtml" class="deco-textbox-export" style="width:100%;height:100%;font-size:${fSize}px;font-family:${shape.fontFamily || 'Arial'};font-weight:${shape.fontWeight || 'normal'};font-style:${shape.fontStyle || 'normal'};text-decoration:${shape.textDecoration || 'none'};text-transform:${shape.textTransform || 'none'};${typeof shape.letterSpacing === 'number' && shape.letterSpacing !== 0 ? `letter-spacing:${shape.letterSpacing}px;` : ''}text-align:${shape.textAlign || 'left'};color:${shape.textColor || strokeColor};line-height:${shape.lineHeight || 1.4};word-break:break-word;white-space:pre-wrap;user-select:none;pointer-events:none">${hasHtml ? textContent : escapeHtml(textContent)}</div>
+          <div xmlns="http://www.w3.org/1999/xhtml" class="deco-textbox-export" style="width:100%;height:100%;font-size:${fSize}px;font-family:${safeFontFamily};font-weight:${escapeHtml(String(shape.fontWeight || 'normal'))};font-style:${escapeHtml(String(shape.fontStyle || 'normal'))};text-decoration:${escapeHtml(String(shape.textDecoration || 'none'))};text-transform:${escapeHtml(String(shape.textTransform || 'none'))};${typeof shape.letterSpacing === 'number' && shape.letterSpacing !== 0 ? `letter-spacing:${shape.letterSpacing}px;` : ''}text-align:${escapeHtml(String(shape.textAlign || 'left'))};color:${safeTextColor};line-height:${shape.lineHeight || 1.4};word-break:break-word;white-space:pre-wrap;user-select:none;pointer-events:none">${hasHtml ? sanitizeHTML(textContent) : escapeHtml(textContent)}</div>
         </foreignObject>` : ''}
       </g>`
     }
@@ -400,14 +574,20 @@ function shapeSVGContent(shape: DecorationShape): string {
       const pmap: Record<string, string> = { fill: 'none', cover: 'xMidYMid slice', contain: 'xMidYMid meet' }
       const par = shape.imageFit ? pmap[shape.imageFit] : 'xMidYMid slice'
       const rx = shape.borderRadius || 0
-      const clipId = `clip-export-${shape.id || Math.random().toString(36).substr(2, 9)}`
+      const clipId = escapeHtml(`clip-export-${shape.id || Math.random().toString(36).substr(2, 9)}`)
+      const mono = (shape as any).__resolvedMonogram
+      const safeImgUrl = sanitizeSafeUrl(shape.imageUrl)
       let svg = `<g${tAttr}>
-        <rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}" fill-opacity="${opacity}" rx="${rx}" stroke="${strokeColor}" stroke-width="${strokeWidth}"${dashAttr}/>`
-      if (shape.imageUrl) {
+        <rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}" fill-opacity="${opacity}" rx="${rx}" stroke="${safeStrokeColor}" stroke-width="${strokeWidth}"${dashAttr}/>`
+      if (safeImgUrl) {
         if (rx > 0) {
           svg += `<defs><clipPath id="${clipId}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}"/></clipPath></defs>`
         }
-        svg += `<image x="${x}" y="${y}" width="${w}" height="${h}" href="${shape.imageUrl}" preserveAspectRatio="${par}"${rx > 0 ? ` clip-path="url(#${clipId})"` : ''} style="pointer-events:none"/>`
+        svg += `<image x="${x}" y="${y}" width="${w}" height="${h}" href="${safeImgUrl}" preserveAspectRatio="${par}"${rx > 0 ? ` clip-path="url(#${clipId})"` : ''} style="pointer-events:none"/>`
+      } else if (mono) {
+        const fontSize = Math.max(10, Math.round(Math.min(w, h) * 0.38))
+        svg += `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="${escapeHtml(mono.bgTint)}" stroke="${escapeHtml(mono.borderTint)}" stroke-width="${Math.max(1.5, strokeWidth)}"/>`
+        svg += `<text x="${x + w / 2}" y="${y + h / 2}" font-size="${fontSize}" font-family="Inter, Arial, sans-serif" font-weight="700" fill="${escapeHtml(mono.color)}" text-anchor="middle" dominant-baseline="central">${escapeHtml(mono.initials)}</text>`
       }
       svg += '</g>'
       return svg
@@ -415,9 +595,23 @@ function shapeSVGContent(shape: DecorationShape): string {
 
     case 'deco-svg': {
       const tAttr = transform ? ` transform="${transform}"` : ''
-      return `<g${tAttr}>
+      const activeColor = (fillColor && fillColor !== 'original' && fillColor !== 'transparent' && fillColor !== 'none')
+        ? fillColor
+        : (strokeColor && strokeColor !== 'original' && strokeColor !== 'transparent' && strokeColor !== 'none'
+            ? strokeColor
+            : null)
+      const safeActiveColor = activeColor ? escapeHtml(activeColor) : null
+      const svgOpacity = (fillOpacity !== undefined ? fillOpacity : 100) / 100
+      let rawSvg = shape.svgContent || (!shape.svgContent && shape.iconName ? resolveSemanticIconSvg(shape.iconName) || '' : '')
+      if (rawSvg) {
+        rawSvg = sanitizeSVG(rawSvg)
+      }
+      if (rawSvg && safeActiveColor) {
+        rawSvg = rawSvg.replace(/\bcurrentColor\b/gi, safeActiveColor)
+      }
+      return `<g${tAttr} opacity="${svgOpacity}">
         <rect x="${x}" y="${y}" width="${w}" height="${h}" fill="transparent" stroke="none"/>
-        ${shape.svgContent ? `<foreignObject x="${x}" y="${y}" width="${w}" height="${h}"><div xmlns="http://www.w3.org/1999/xhtml" style="width:100%;height:100%;pointer-events:none;display:flex;align-items:center;justify-content:center">${shape.svgContent}</div></foreignObject>` : ''}
+        ${rawSvg ? `<foreignObject x="${x}" y="${y}" width="${w}" height="${h}"><div xmlns="http://www.w3.org/1999/xhtml" style="width:100%;height:100%;pointer-events:none;display:flex;align-items:center;justify-content:center;${safeActiveColor ? `color:${safeActiveColor};` : ''}">${rawSvg}</div></foreignObject>` : ''}
       </g>`
     }
 
@@ -445,40 +639,108 @@ function shapeSVGContent(shape: DecorationShape): string {
 // Public API: Generate decoration layer HTML
 // ═══════════════════════════════════════════════════════
 
+export interface DecorationSVGOptions {
+  layer?: DecorationLayer
+  zIndex?: number
+  className?: string
+}
+
+export interface LayeredDecorationsSVGResult {
+  behindChart: string
+  behindLabels: string
+  behindTitle: string
+  front: string
+  hasBehindLabels: boolean
+  hasBehindTitle: boolean
+}
+
 /**
- * Generate an SVG element containing all decoration shapes.
+ * Generate an SVG element containing all decoration shapes (optionally filtered to a single layer).
  * Returns a complete SVG string that can be placed inside the template container.
  */
 export function generateDecorationsSVG(
   shapes: DecorationShape[],
   containerWidth: number,
-  containerHeight: number
+  containerHeight: number,
+  bindingContext?: NormalizedBindingContext | null,
+  options?: DecorationSVGOptions
 ): string {
+  const targetLayer = options?.layer
   const visibleShapes = shapes
-    .filter(s => s.visible)
+    .filter(s => s.visible && (!targetLayer || getShapeLayer(s) === targetLayer))
     .sort((a, b) => a.zIndex - b.zIndex)
+    .map(s => resolveShapeForExport(s, bindingContext))
+    .filter((s): s is DecorationShape => s !== null)
 
   if (visibleShapes.length === 0) return ''
 
   const svgContent = visibleShapes.map(shape => shapeSVGContent(shape)).join('\n    ')
+  const zIndex = options?.zIndex ?? (targetLayer ? DECORATION_LAYER_Z_INDEX[targetLayer] : 20)
+  const cls = options?.className || 'decorations-layer'
+  const layerAttr = targetLayer ? ` data-deco-layer="${targetLayer}"` : ''
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" class="decorations-layer" width="${containerWidth}" height="${containerHeight}" viewBox="0 0 ${containerWidth} ${containerHeight}" style="position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:20;overflow:visible">
+  return `<svg xmlns="http://www.w3.org/2000/svg" class="${cls}"${layerAttr} width="${containerWidth}" height="${containerHeight}" viewBox="0 0 ${containerWidth} ${containerHeight}" style="position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:${zIndex};overflow:visible">
     ${svgContent}
   </svg>`
 }
 
 /**
- * Async version of generateDecorationsSVG that converts shape images (deco-image) to base64
+ * Generate separate SVG layers for all 4 decoration bands (`behind-chart`, `behind-labels`, `behind-title`, `front`).
+ */
+export function generateLayeredDecorationsSVG(
+  shapes: DecorationShape[],
+  containerWidth: number,
+  containerHeight: number,
+  bindingContext?: NormalizedBindingContext | null
+): LayeredDecorationsSVGResult {
+  const behindChart = generateDecorationsSVG(shapes, containerWidth, containerHeight, bindingContext, {
+    layer: 'behind-chart',
+    zIndex: DECORATION_LAYER_Z_INDEX['behind-chart'],
+    className: 'decorations-layer decorations-layer-behind-chart',
+  })
+  const behindLabels = generateDecorationsSVG(shapes, containerWidth, containerHeight, bindingContext, {
+    layer: 'behind-labels',
+    zIndex: DECORATION_LAYER_Z_INDEX['behind-labels'],
+    className: 'decorations-layer decorations-layer-behind-labels',
+  })
+  const behindTitle = generateDecorationsSVG(shapes, containerWidth, containerHeight, bindingContext, {
+    layer: 'behind-title',
+    zIndex: DECORATION_LAYER_Z_INDEX['behind-title'],
+    className: 'decorations-layer decorations-layer-behind-title',
+  })
+  const front = generateDecorationsSVG(shapes, containerWidth, containerHeight, bindingContext, {
+    layer: 'front',
+    zIndex: DECORATION_LAYER_Z_INDEX['front'],
+    className: 'decorations-layer decorations-layer-front',
+  })
+  return {
+    behindChart,
+    behindLabels,
+    behindTitle,
+    front,
+    hasBehindLabels: behindLabels.length > 0,
+    hasBehindTitle: behindTitle.length > 0,
+  }
+}
+
+/**
+ * Async version of generateDecorationsSVG that resolves dynamic bindings and converts
+ * shape images (deco-image, including bound portraits/logos/flags) to base64
  * for offline standalone HTML compatibility.
  */
 export async function generateDecorationsSVGAsync(
   shapes: DecorationShape[],
   containerWidth: number,
-  containerHeight: number
+  containerHeight: number,
+  bindingContext?: NormalizedBindingContext | null,
+  options?: DecorationSVGOptions
 ): Promise<string> {
+  const targetLayer = options?.layer
   const visibleShapes = shapes
-    .filter(s => s.visible)
+    .filter(s => s.visible && (!targetLayer || getShapeLayer(s) === targetLayer))
     .sort((a, b) => a.zIndex - b.zIndex)
+    .map(s => resolveShapeForExport(s, bindingContext))
+    .filter((s): s is DecorationShape => s !== null)
 
   if (visibleShapes.length === 0) return ''
 
@@ -500,10 +762,54 @@ export async function generateDecorationsSVGAsync(
   )
 
   const svgContent = processedShapes.map(shape => shapeSVGContent(shape)).join('\n    ')
+  const zIndex = options?.zIndex ?? (targetLayer ? DECORATION_LAYER_Z_INDEX[targetLayer] : 20)
+  const cls = options?.className || 'decorations-layer'
+  const layerAttr = targetLayer ? ` data-deco-layer="${targetLayer}"` : ''
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" class="decorations-layer" width="${containerWidth}" height="${containerHeight}" viewBox="0 0 ${containerWidth} ${containerHeight}" style="position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:20;overflow:visible">
+  return `<svg xmlns="http://www.w3.org/2000/svg" class="${cls}"${layerAttr} width="${containerWidth}" height="${containerHeight}" viewBox="0 0 ${containerWidth} ${containerHeight}" style="position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:${zIndex};overflow:visible">
     ${svgContent}
   </svg>`
+}
+
+/**
+ * Async version of generateLayeredDecorationsSVG with base64 image embedding.
+ */
+export async function generateLayeredDecorationsSVGAsync(
+  shapes: DecorationShape[],
+  containerWidth: number,
+  containerHeight: number,
+  bindingContext?: NormalizedBindingContext | null
+): Promise<LayeredDecorationsSVGResult> {
+  const [behindChart, behindLabels, behindTitle, front] = await Promise.all([
+    generateDecorationsSVGAsync(shapes, containerWidth, containerHeight, bindingContext, {
+      layer: 'behind-chart',
+      zIndex: DECORATION_LAYER_Z_INDEX['behind-chart'],
+      className: 'decorations-layer decorations-layer-behind-chart',
+    }),
+    generateDecorationsSVGAsync(shapes, containerWidth, containerHeight, bindingContext, {
+      layer: 'behind-labels',
+      zIndex: DECORATION_LAYER_Z_INDEX['behind-labels'],
+      className: 'decorations-layer decorations-layer-behind-labels',
+    }),
+    generateDecorationsSVGAsync(shapes, containerWidth, containerHeight, bindingContext, {
+      layer: 'behind-title',
+      zIndex: DECORATION_LAYER_Z_INDEX['behind-title'],
+      className: 'decorations-layer decorations-layer-behind-title',
+    }),
+    generateDecorationsSVGAsync(shapes, containerWidth, containerHeight, bindingContext, {
+      layer: 'front',
+      zIndex: DECORATION_LAYER_Z_INDEX['front'],
+      className: 'decorations-layer decorations-layer-front',
+    }),
+  ])
+  return {
+    behindChart,
+    behindLabels,
+    behindTitle,
+    front,
+    hasBehindLabels: behindLabels.length > 0,
+    hasBehindTitle: behindTitle.length > 0,
+  }
 }
 
 /**
@@ -511,7 +817,7 @@ export async function generateDecorationsSVGAsync(
  */
 export function generateDecorationsCSS(): string {
   return `
-    .decorations-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 20; overflow: visible; }
+    .decorations-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
     .deco-textbox-export p, .deco-textbox-export div { margin: 0; padding: 0; }
     .deco-textbox-export ul { list-style-type: disc; padding-left: 16px; margin: 2px 0; }
     .deco-textbox-export ol { list-style-type: decimal; padding-left: 16px; margin: 2px 0; }

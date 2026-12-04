@@ -38,6 +38,7 @@ import { watermarkPlugin } from "./plugins/watermark-plugin"
 import { gaugePlugin } from "./plugins/gauge-plugin"
 import { funnelPlugin } from "./plugins/funnel-plugin"
 import { waterfallPlugin } from "./plugins/waterfall-plugin"
+import { chartLayerOverlayPlugin } from "./plugins/chart-layer-overlay"
 
 // Date adapter for time scales - auto-registers with Chart.js
 import 'chartjs-adapter-date-fns'
@@ -77,6 +78,7 @@ ChartJS.register(
   gaugePlugin,
   funnelPlugin,
   waterfallPlugin,
+  chartLayerOverlayPlugin,
   Tooltip
 )
 

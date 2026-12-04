@@ -86,6 +86,22 @@ export function BackgroundZoneStyles({ showContentControls = true }: { showConte
               </p>
             </div>
           )}
+          <label className="flex items-start gap-2 rounded-lg border border-purple-500/20 bg-purple-500/5 px-2.5 py-2 cursor-pointer hover:border-purple-500/35 transition-colors">
+            <input
+              type="checkbox"
+              checked={Boolean((selectedZone as any).contextual)}
+              onChange={(e) => updateZone(selectedZone.id, { contextual: e.target.checked } as any)}
+              className="mt-0.5 rounded border-gray-600 bg-gray-900 text-purple-500 focus:ring-purple-500"
+            />
+            <span className="flex-1 min-w-0">
+              <span className="block text-[10px] font-medium text-purple-200">
+                Auto Contextual Photo (AI)
+              </span>
+              <span className="block text-[9px] text-gray-400 leading-tight mt-0.5">
+                Fetches topic-matched photo via AI when template runs
+              </span>
+            </span>
+          </label>
           <div>
             <label className="text-[10px] text-gray-500 block">Fit</label>
             <select value={s.imageFit || 'cover'} onChange={e => update({ imageFit: e.target.value })} className="w-full h-6 text-[10px] bg-gray-900 border border-gray-700 rounded text-white">

@@ -63,14 +63,16 @@ const ModeAndTypeSection = memo(({
                 >Chart</button>
                 <button
                     onClick={() => {
-                        const templateStore = useTemplateStore.getState()
-                        const formatStore = useFormatGalleryStore.getState()
-                        if (!formatStore.selectedFormatId) {
-                            ensureDefaultFormatSelected(chartType || 'bar')
-                            useUIStore.getState().setActiveSidebarTab('templates')
-                        }
-                        templateStore.setGenerateMode('format')
-                        setEditorMode('template')
+                        useTemplateStore.getState().requestTemplateTransition(() => {
+                            const templateStore = useTemplateStore.getState()
+                            const formatStore = useFormatGalleryStore.getState()
+                            if (!formatStore.selectedFormatId) {
+                                ensureDefaultFormatSelected(chartType || 'bar')
+                                useUIStore.getState().setActiveSidebarTab('templates')
+                            }
+                            templateStore.setGenerateMode('format')
+                            templateStore.performEditorModeChange('template')
+                        })
                     }}
                     className={`${btnClassName} font-medium rounded-full transition-all ${editorMode === 'template' ? 'bg-blue-500 text-white shadow-sm' : 'bg-transparent text-gray-500 hover:text-gray-700'}`}
                 >Template</button>

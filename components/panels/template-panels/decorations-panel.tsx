@@ -12,14 +12,30 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   Pencil, Minus, ArrowRight, ArrowRightLeft, Square, CircleIcon, MessageSquare,
-  Triangle, Star, Hexagon, Cloud, CloudLightning, GitBranch, ChevronDown, Trash2, Copy,
-  Lock, Unlock, Eye, EyeOff, ArrowUpToLine, ArrowDownToLine,
+  Triangle, Star, Hexagon, Cloud, CloudLightning, GitBranch, ChevronDown, Trash2, Copy, CopyPlus,
+  Lock, Unlock, Eye, EyeOff, ArrowUpToLine, ArrowDownToLine, ArrowUp, ArrowDown, Layers, Check,
   Pentagon, Diamond, Heart, MousePointer2, SquareDashedMousePointer,
   Type, Image as ImageIcon, FileCode, Upload,
   AlignLeft, AlignCenter, AlignRight, Spline, Octagon, Undo2, Redo2, Blend,
-  Sparkles, Paintbrush, Droplets, Highlighter, Search, Globe, Loader2
+  Sparkles, Paintbrush, Droplets, Highlighter, Search, Globe, Loader2, Database, X
 } from "lucide-react"
-import { useDecorationStore, type DecorationShapeType, type DrawingMode } from "@/lib/stores/decoration-store"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import {
+  useDecorationStore,
+  getShapeLayer,
+  type DecorationLayer,
+  type DecorationShapeType,
+  type DrawingMode,
+} from "@/lib/stores/decoration-store"
+import { DataBindingPopover } from "@/components/data-binding"
+import { hasBindingTokens, configToExpression, expressionToConfig, resolveTemplateString, useLiveChartBindingContext } from "@/lib/data-binding"
 import { decorationFileRegistry } from "@/lib/stores/decoration-file-registry"
 import { isMulticolorSvg, extractSvgColors, replaceSvgColor } from "@/lib/elements/elements-registry"
 import { IconifySearchTab } from "./IconifySearchTab"
@@ -112,23 +128,51 @@ const SECTION_TYPES: Record<string, { label: string; icon: React.ElementType }> 
 // Shape List Item (shared between tabs)
 // ═══════════════════════════════════════════════════════
 
-function ShapeListItem({ shape, isSelected, onSelect, onUpdate, onRemove, onDuplicate, onToggleLock, onBringFront, onSendBack }: {
+function ShapeListItem({ shape, isSelected, onSelect, onUpdate, onRemove, onDuplicate, onDuplicateIncrementRank, onToggleLock, onBringFront, onSendBack, onBringForward, onSendBackward, onSetLayer }: {
   shape: any
   isSelected: boolean
   onSelect: () => void
   onUpdate: (updates: any) => void
   onRemove: () => void
   onDuplicate: () => void
+  onDuplicateIncrementRank: () => void
   onToggleLock: () => void
   onBringFront: () => void
   onSendBack: () => void
+  onBringForward: () => void
+  onSendBackward: () => void
+  onSetLayer: (layer: DecorationLayer) => void
 }) {
+  const liveBindingContext = useLiveChartBindingContext()
+  const activeMode = useDecorationStore((s) => s.activeMode)
+  const isCustomFormat = activeMode === 'custom-format'
+  const currentLayer = getShapeLayer(shape)
+  const layerBadgeLabel: Record<DecorationLayer, string> = {
+    'front': 'Front',
+    'behind-title': activeMode === 'chart' ? 'Behind Title' : 'Behind Title & Text',
+    'behind-labels': 'Behind Labels',
+    'behind-chart': 'Behind Chart',
+  }
   const isTextbox = shape.type === 'textbox' || shape.type === 'textbox-auto'
   const isImage = shape.type === 'deco-image'
+  const isCallout = shape.type === 'text-callout'
   const isSvg = shape.type === 'deco-svg'
   const isNumber = shape.type.startsWith('num-')
   const isSection = isTextbox || isImage || isSvg
   const useBorderLabels = isTextbox || isNumber || isImage
+  const hasColorBinding = Boolean(shape.fillColorBinding || shape.strokeColorBinding || shape.textColorBinding)
+  const isTextBound = (isTextbox || isCallout) && hasBindingTokens(shape.text)
+  const hasActiveBinding = isImage
+    ? Boolean(shape.imageBinding)
+    : (isTextbox || isCallout)
+    ? (isTextBound || hasColorBinding)
+    : Boolean(hasColorBinding || shape.progressBinding || shape.iconBinding)
+
+  const handleUnbindText = () => {
+    const raw = shape.text || ''
+    const detached = hasBindingTokens(raw) ? resolveTemplateString(raw, liveBindingContext).text : raw
+    onUpdate({ text: detached })
+  }
 
   const sectionInfo = SECTION_TYPES[shape.type]
   const ShapeIcon = sectionInfo?.icon || SHAPE_GROUPS.flatMap(g => g.shapes).find(s => s.type === shape.type)?.icon || Square
@@ -152,9 +196,27 @@ function ShapeListItem({ shape, isSelected, onSelect, onUpdate, onRemove, onDupl
         }}>
           <ShapeIcon className="w-2.5 h-2.5 text-white mix-blend-difference" />
         </div>
-        <span className="text-xs font-medium flex-1 truncate capitalize">
-          {sectionInfo?.label || shape.type.replace(/-/g, ' ')}
-          {isTextbox && shape.text ? `: ${shape.text.slice(0, 15)}${shape.text.length > 15 ? '…' : ''}` : ''}
+        <span className="text-xs font-medium flex-1 truncate capitalize flex items-center gap-1">
+          <span className="truncate">
+            {sectionInfo?.label || shape.type.replace(/-/g, ' ')}
+            {isTextbox && shape.text ? `: ${shape.text.slice(0, 15)}${shape.text.length > 15 ? '…' : ''}` : ''}
+          </span>
+          {hasActiveBinding && (
+            <span
+              className="inline-flex items-center px-1 py-0.5 rounded bg-blue-50 text-blue-600 border border-blue-200/80 shrink-0"
+              title="Bound to dynamic chart data"
+            >
+              <Database className="w-2.5 h-2.5" />
+            </span>
+          )}
+          {currentLayer !== 'front' && (
+            <span
+              className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200/80 text-[9px] font-medium normal-case shrink-0"
+              title={`Layer: ${layerBadgeLabel[currentLayer]}`}
+            >
+              {currentLayer === 'behind-title' ? 'Behind Title' : layerBadgeLabel[currentLayer]}
+            </span>
+          )}
         </span>
         <div className="flex items-center gap-0.5">
           <Button variant="ghost" size="sm" className="h-5 w-5 p-0" onClick={(e) => { e.stopPropagation(); onUpdate({ visible: !shape.visible }) }}>
@@ -170,7 +232,7 @@ function ShapeListItem({ shape, isSelected, onSelect, onUpdate, onRemove, onDupl
       {isSelected && (
         <CardContent className="space-y-5 pt-1 pb-4 border-t border-slate-100" onClick={(e) => e.stopPropagation()}>
           {/* Quick actions */}
-          <div className="grid grid-cols-4 gap-1.5 pt-2">
+          <div className="grid grid-cols-3 gap-1.5 pt-2">
             <Button
               variant="outline"
               size="sm"
@@ -193,38 +255,127 @@ function ShapeListItem({ shape, isSelected, onSelect, onUpdate, onRemove, onDupl
                 <Unlock className="h-3.5 w-3.5 text-slate-700" />
               )}
             </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 p-0 flex items-center justify-center hover:bg-slate-50"
-              onClick={onBringFront}
-              title="Bring to Front"
-            >
-              <ArrowUpToLine className="h-3.5 w-3.5 text-slate-700" />
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 p-0 flex items-center justify-center hover:bg-slate-50"
-              onClick={onSendBack}
-              title="Send to Back"
-            >
-              <ArrowDownToLine className="h-3.5 w-3.5 text-slate-700" />
-            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className={cn(
+                    "h-8 px-2 flex items-center justify-center gap-1 text-[11px] font-medium hover:bg-slate-50",
+                    currentLayer !== 'front' && "border-blue-200 bg-blue-50/70 text-blue-700 hover:bg-blue-100/70"
+                  )}
+                  title="Layer"
+                >
+                  <Layers className="h-3.5 w-3.5" />
+                  <span>Layer</span>
+                  <ChevronDown className="h-3 w-3 opacity-70" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-48 rounded-xl z-[9999]">
+                <DropdownMenuLabel className="text-[10px] uppercase tracking-wider text-slate-400 py-1">
+                  Order
+                </DropdownMenuLabel>
+                <DropdownMenuItem onClick={onBringFront}>
+                  <ArrowUpToLine className="h-3.5 w-3.5 mr-2" /> Bring to Front
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={onBringForward}>
+                  <ArrowUp className="h-3.5 w-3.5 mr-2" /> Bring Forward
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={onSendBackward}>
+                  <ArrowDown className="h-3.5 w-3.5 mr-2" /> Send Backward
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={onSendBack}>
+                  <ArrowDownToLine className="h-3.5 w-3.5 mr-2" /> Send to Back
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuLabel className="text-[10px] uppercase tracking-wider text-slate-400 py-1">
+                  Layer
+                </DropdownMenuLabel>
+                {(['front', 'behind-title', 'behind-labels', 'behind-chart'] as DecorationLayer[]).map((layerVal) => (
+                  <DropdownMenuItem
+                    key={layerVal}
+                    onClick={() => onSetLayer(layerVal)}
+                    className="flex items-center justify-between"
+                  >
+                    <span>{layerVal === 'front' ? 'Above Everything' : layerBadgeLabel[layerVal]}</span>
+                    {currentLayer === layerVal && <Check className="h-3.5 w-3.5 text-blue-600 ml-2" />}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
+
+          {hasActiveBinding && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="w-full h-7 text-[11px] gap-1.5 text-blue-700 border-blue-200 bg-blue-50/60 hover:bg-blue-100/70"
+              onClick={onDuplicateIncrementRank}
+              title="Duplicate this bound element and advance its rank/index by +1"
+            >
+              <CopyPlus className="h-3.5 w-3.5" />
+              Duplicate &amp; Next Rank (+1)
+            </Button>
+          )}
 
           {/* ── Textbox-specific controls ────────────── */}
           {isTextbox && (
             <>
               <div>
-                <Label className="text-[10px] uppercase text-slate-400 font-bold tracking-wider block mb-2">Text Content</Label>
-                <Textarea
-                  value={shape.text || ''}
-                  onChange={e => onUpdate({ text: e.target.value })}
-                  placeholder="Enter text..."
-                  className="min-h-[60px] text-xs resize-none"
-                  rows={3}
-                />
+                <div className="flex items-center justify-between mb-1.5">
+                  <Label className="text-[10px] uppercase text-slate-400 font-bold tracking-wider">Text Content</Label>
+                  <DataBindingPopover
+                    theme={isCustomFormat ? "dark" : "light"}
+                    blueprintMode={isCustomFormat}
+                    mode="token"
+                    allowAppend={Boolean(shape.text?.trim())}
+                    targetKind="text"
+                    initialConfig={expressionToConfig(shape.text || '')}
+                    isBound={hasBindingTokens(shape.text)}
+                    initialMissingBehavior={shape.missingBehavior}
+                    triggerLabel="Bind Data"
+                    side={isCustomFormat ? "left" : "right"}
+                    align="center"
+                    triggerClassName="h-6 px-2 text-[10px] border border-blue-200/80"
+                    onApply={({ expression, missingBehavior, action }) => {
+                      const base = shape.text || ''
+                      onUpdate({
+                        text: action === 'append' && base.trim() ? `${base} ${expression}` : expression,
+                        missingBehavior,
+                      })
+                    }}
+                    onClear={handleUnbindText}
+                  />
+                </div>
+                {isTextBound ? (
+                  <div className="rounded-md border border-blue-200 bg-blue-50/70 p-2 space-y-1.5">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-blue-700">
+                        <Lock className="w-3 h-3 shrink-0" />
+                        Locked by Data Binding
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleUnbindText}
+                        className="text-[10px] font-medium text-red-600 hover:text-red-700 hover:underline"
+                      >
+                        Unbind to edit
+                      </button>
+                    </div>
+                    <code className="block font-mono text-[10px] text-blue-800 bg-white/80 border border-blue-200/70 rounded px-1.5 py-1 truncate" title={shape.text}>
+                      {shape.text}
+                    </code>
+                  </div>
+                ) : (
+                  <Textarea
+                    value={shape.text || ''}
+                    onChange={e => onUpdate({ text: e.target.value })}
+                    placeholder="Enter text..."
+                    className="min-h-[60px] text-xs resize-none"
+                    rows={3}
+                  />
+                )}
               </div>
               <FontSettingSection
                 idPrefix="deco-textbox"
@@ -391,8 +542,31 @@ function ShapeListItem({ shape, isSelected, onSelect, onUpdate, onRemove, onDupl
               <Label className="text-[10px] uppercase text-slate-400 font-bold tracking-wider block mb-2">Style</Label>
               <div className="grid grid-cols-2 gap-3">
                 {!['freehand', 'line', 'arrow', 'double-arrow', 'connected-lines', 'bezier-line', 'bspline-curve', 'cloud-line'].includes(shape.type) && (
-                  <div>
-                    <Label className="text-[10px] text-slate-500 block mb-1">{isNumber ? 'Color' : 'Fill'}</Label>
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <Label className="text-[10px] text-slate-500">{isNumber ? 'Color' : 'Fill'}</Label>
+                      <DataBindingPopover
+                        theme={isCustomFormat ? "dark" : "light"}
+                        blueprintMode={isCustomFormat}
+                        mode="config"
+                        targetKind="color"
+                        initialConfig={shape.fillColorBinding}
+                        initialMissingBehavior={shape.missingBehavior}
+                        isBound={Boolean(shape.fillColorBinding)}
+                        side={isCustomFormat ? "left" : "right"}
+                        align="center"
+                        title="Bind fill color to chart data"
+                        triggerClassName="h-5 w-5 p-0 rounded"
+                        onApply={({ config, missingBehavior }) => onUpdate({ fillColorBinding: config, missingBehavior })}
+                        onClear={() => onUpdate({ fillColorBinding: undefined })}
+                      />
+                    </div>
+                    {shape.fillColorBinding && (
+                      <div className="flex items-center justify-between gap-1 px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-[9px] font-mono text-blue-700">
+                        <span className="truncate">{configToExpression(shape.fillColorBinding)}</span>
+                        <button type="button" onClick={() => onUpdate({ fillColorBinding: undefined })} className="text-blue-400 hover:text-red-500 shrink-0"><X className="w-2.5 h-2.5" /></button>
+                      </div>
+                    )}
                     <div className="relative flex items-center gap-2">
                       <Input type="color" value={shape.fillColor.startsWith('#') ? shape.fillColor : '#3b82f6'} onChange={e => onUpdate({ fillColor: e.target.value })} className="h-8 w-8 p-0 border opacity-0 absolute z-10 cursor-pointer" />
                       <div className="h-8 w-8 rounded border border-slate-200 flex-shrink-0" style={{ backgroundColor: shape.fillColor.startsWith('#') ? shape.fillColor : '#3b82f6' }} />
@@ -400,8 +574,31 @@ function ShapeListItem({ shape, isSelected, onSelect, onUpdate, onRemove, onDupl
                     </div>
                   </div>
                 )}
-                <div>
-                  <Label className="text-[10px] text-slate-500 block mb-1">{useBorderLabels ? 'Border Color' : 'Stroke'}</Label>
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-1">
+                    <Label className="text-[10px] text-slate-500">{useBorderLabels ? 'Border Color' : 'Stroke'}</Label>
+                    <DataBindingPopover
+                      theme={isCustomFormat ? "dark" : "light"}
+                      blueprintMode={isCustomFormat}
+                      mode="config"
+                      targetKind="color"
+                      initialConfig={shape.strokeColorBinding}
+                      initialMissingBehavior={shape.missingBehavior}
+                      isBound={Boolean(shape.strokeColorBinding)}
+                      side={isCustomFormat ? "left" : "right"}
+                      align="center"
+                      title="Bind border/stroke color to chart data"
+                      triggerClassName="h-5 w-5 p-0 rounded"
+                      onApply={({ config, missingBehavior }) => onUpdate({ strokeColorBinding: config, missingBehavior })}
+                      onClear={() => onUpdate({ strokeColorBinding: undefined })}
+                    />
+                  </div>
+                  {shape.strokeColorBinding && (
+                    <div className="flex items-center justify-between gap-1 px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-[9px] font-mono text-blue-700">
+                      <span className="truncate">{configToExpression(shape.strokeColorBinding)}</span>
+                      <button type="button" onClick={() => onUpdate({ strokeColorBinding: undefined })} className="text-blue-400 hover:text-red-500 shrink-0"><X className="w-2.5 h-2.5" /></button>
+                    </div>
+                  )}
                   <div className="relative flex items-center gap-2">
                     <Input type="color" value={shape.strokeColor.startsWith('#') ? shape.strokeColor : '#1e40af'} onChange={e => onUpdate({ strokeColor: e.target.value })} className="h-8 w-8 p-0 border opacity-0 absolute z-10 cursor-pointer" />
                     <div className="h-8 w-8 rounded border border-slate-200 flex-shrink-0" style={{ backgroundColor: shape.strokeColor.startsWith('#') ? shape.strokeColor : '#1e40af' }} />
@@ -490,13 +687,58 @@ function ShapeListItem({ shape, isSelected, onSelect, onUpdate, onRemove, onDupl
           {/* Text for text-callout */}
           {shape.type === 'text-callout' && (
             <div>
-              <Label className="text-[10px] text-slate-500 block mb-1.5">Callout Text</Label>
-              <Input
-                value={shape.text || ''}
-                onChange={e => onUpdate({ text: e.target.value })}
-                placeholder="Enter text..."
-                className="h-8 text-xs"
-              />
+              <div className="flex items-center justify-between mb-1.5">
+                <Label className="text-[10px] text-slate-500">Callout Text</Label>
+                <DataBindingPopover
+                  theme={isCustomFormat ? "dark" : "light"}
+                  blueprintMode={isCustomFormat}
+                  mode="token"
+                  allowAppend={Boolean(shape.text?.trim())}
+                  targetKind="text"
+                  initialConfig={expressionToConfig(shape.text || '')}
+                  isBound={hasBindingTokens(shape.text)}
+                  initialMissingBehavior={shape.missingBehavior}
+                  triggerLabel="Bind Data"
+                  side={isCustomFormat ? "left" : "right"}
+                  align="center"
+                  triggerClassName="h-6 px-2 text-[10px] border border-blue-200/80"
+                  onApply={({ expression, missingBehavior, action }) => {
+                    const base = shape.text || ''
+                    onUpdate({
+                      text: action === 'append' && base.trim() ? `${base} ${expression}` : expression,
+                      missingBehavior,
+                    })
+                  }}
+                  onClear={handleUnbindText}
+                />
+              </div>
+              {isTextBound ? (
+                <div className="rounded-md border border-blue-200 bg-blue-50/70 p-2 space-y-1">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-blue-700">
+                      <Lock className="w-3 h-3 shrink-0" />
+                      Locked by Data Binding
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleUnbindText}
+                      className="text-[10px] font-medium text-red-600 hover:text-red-700 hover:underline"
+                    >
+                      Unbind
+                    </button>
+                  </div>
+                  <code className="block font-mono text-[10px] text-blue-800 bg-white/80 border border-blue-200/70 rounded px-1.5 py-0.5 truncate" title={shape.text}>
+                    {shape.text}
+                  </code>
+                </div>
+              ) : (
+                <Input
+                  value={shape.text || ''}
+                  onChange={e => onUpdate({ text: e.target.value })}
+                  placeholder="Enter text..."
+                  className="h-8 text-xs"
+                />
+              )}
             </div>
           )}
         </CardContent>
@@ -511,8 +753,49 @@ function ShapeListItem({ shape, isSelected, onSelect, onUpdate, onRemove, onDupl
 // ═══════════════════════════════════════════════════════
 
 function ImagePropertyEditor({ shape, onUpdate }: { shape: any, onUpdate: (u: any) => void }) {
+  const isCustomFormat = useDecorationStore((s) => s.activeMode === 'custom-format')
   return (
     <>
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <Label className="text-[10px] uppercase text-slate-400 font-bold tracking-wider flex items-center gap-1">
+            <Database className="h-3 w-3 text-blue-600" />
+            Dynamic Image
+          </Label>
+          <DataBindingPopover
+            theme={isCustomFormat ? "dark" : "light"}
+            blueprintMode={isCustomFormat}
+            mode="config"
+            targetKind="image"
+            initialConfig={shape.imageBinding}
+            initialMissingBehavior={shape.missingBehavior}
+            isBound={Boolean(shape.imageBinding)}
+            triggerLabel={shape.imageBinding ? "Change" : "Bind Image"}
+            side={isCustomFormat ? "left" : "right"}
+            align="center"
+            triggerClassName="h-6 px-2 text-[10px] border border-blue-200/80"
+            onApply={({ config, missingBehavior }) => {
+              onUpdate({ imageBinding: config, missingBehavior })
+            }}
+            onClear={() => {
+              onUpdate({ imageBinding: undefined })
+            }}
+          />
+        </div>
+        {shape.imageBinding && (
+          <div className="flex items-center justify-between gap-1.5 px-2 py-1 rounded-md bg-blue-50 border border-blue-200 text-[10px] font-mono text-blue-700">
+            <span className="truncate">{configToExpression(shape.imageBinding)}</span>
+            <button
+              type="button"
+              onClick={() => onUpdate({ imageBinding: undefined })}
+              className="text-blue-400 hover:text-red-500 shrink-0"
+              title="Unbind dynamic image"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        )}
+      </div>
       <div>
         <Label className="text-[10px] text-slate-500">Image Fit</Label>
         <div className="flex gap-1 mt-1.5">
@@ -592,7 +875,7 @@ function ImagePropertyEditor({ shape, onUpdate }: { shape: any, onUpdate: (u: an
 const GRAPHICS_ALLOWED_MODES: ("elements" | "emojis")[] = ["elements", "emojis"]
 const SHAPE_ICON_ALLOWED_MODES: ("icons")[] = ["icons"]
 
-export function DecorationsPanel() {
+export function DecorationsPanel({ hideTopBar = false }: { hideTopBar?: boolean } = {}) {
   const {
     shapes,
     selectedShapeId,
@@ -606,11 +889,15 @@ export function DecorationsPanel() {
     clearShapes,
     addShape,
     duplicateShape,
+    duplicateShapeIncrementRank,
     globalShapeSettings,
     setGlobalShapeSettings,
     toggleLock,
     bringToFront,
     sendToBack,
+    bringForward,
+    sendBackward,
+    setShapeLayer,
     canUndo,
     canRedo,
     undoShapeAction,
@@ -635,6 +922,7 @@ export function DecorationsPanel() {
   const handleAddQuickText = (preset: 'heading' | 'subheading' | 'body') => {
     const fontSize = preset === 'heading' ? 24 : preset === 'subheading' ? 18 : 13
     const text = preset === 'heading' ? 'Add Heading' : preset === 'subheading' ? 'Add Subheading' : 'Add body text'
+    const isCustomFormat = useDecorationStore.getState().activeMode === 'custom-format'
     const newId = addShape({
       type: 'textbox-auto',
       x: 100,
@@ -653,7 +941,7 @@ export function DecorationsPanel() {
       text,
       fontSize,
       fontFamily: "'Inter', sans-serif",
-      textColor: '#0F172A',
+      textColor: isCustomFormat ? '#f8fafc' : '#0F172A',
       fontWeight: preset === 'heading' ? 'bold' : preset === 'subheading' ? '600' : 'normal',
       autoSize: true,
     })
@@ -712,7 +1000,9 @@ export function DecorationsPanel() {
       } catch (err) {
         console.error('Failed to compress decoration image:', err)
       }
-      decorationFileRegistry.set(finalUrl, result.file)
+      if (finalUrl.startsWith('blob:') && result.file) {
+        decorationFileRegistry.set(finalUrl, result.file)
+      }
     }
 
     let width = 150
@@ -850,9 +1140,13 @@ export function DecorationsPanel() {
               onUpdate={(updates) => updateShape(shape.id, updates)}
               onRemove={() => removeShape(shape.id)}
               onDuplicate={() => duplicateShape(shape.id)}
+              onDuplicateIncrementRank={() => duplicateShapeIncrementRank(shape.id)}
               onToggleLock={() => toggleLock(shape.id)}
               onBringFront={() => bringToFront(shape.id)}
               onSendBack={() => sendToBack(shape.id)}
+              onBringForward={() => bringForward(shape.id)}
+              onSendBackward={() => sendBackward(shape.id)}
+              onSetLayer={(layer) => setShapeLayer(shape.id, layer)}
             />
           ))
         }
@@ -862,68 +1156,70 @@ export function DecorationsPanel() {
 
   return (
     <div className="space-y-2.5">
-      <div className="flex w-full items-center justify-between pb-2 mb-1 border-b border-slate-100">
-        <div className="flex items-center gap-1.5">
-          <div className="flex items-center p-0.5 bg-slate-100/90 rounded-lg border border-slate-200/70">
+      {!hideTopBar && (
+        <div className="flex w-full items-center justify-between pb-2 mb-1 border-b border-slate-100">
+          <div className="flex items-center gap-1.5">
+            <div className="flex items-center p-0.5 bg-slate-100/90 rounded-lg border border-slate-200/70">
+              <Button
+                variant="ghost"
+                size="sm"
+                className={`h-6.5 w-7 p-0 rounded-md transition-all cursor-pointer ${
+                  drawingMode === null
+                    ? 'bg-white text-slate-900 shadow-2xs'
+                    : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/50'
+                }`}
+                onClick={() => handleSelectTool('select')}
+                title="Select Tool"
+              >
+                <MousePointer2 className="h-3.5 w-3.5" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className={`h-6.5 w-7 p-0 rounded-md transition-all cursor-pointer ${
+                  drawingMode === 'marquee-select'
+                    ? 'bg-white text-slate-900 shadow-2xs'
+                    : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/50'
+                }`}
+                onClick={() => handleSelectTool('marquee-select')}
+                title="Marquee Select"
+              >
+                <SquareDashedMousePointer className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+            <button
+              type="button"
+              onClick={handleScrollToHistory}
+              title="Scroll to canvas elements list"
+              className="inline-flex items-center justify-center bg-slate-100 hover:bg-blue-100 text-slate-600 hover:text-blue-700 text-[11px] font-medium px-2 py-0.5 rounded-full min-w-[20px] h-[20px] transition-colors cursor-pointer"
+            >
+              {activeCount}
+            </button>
+          </div>
+          <div className="flex gap-1 items-center">
             <Button
               variant="ghost"
               size="sm"
-              className={`h-6.5 w-7 p-0 rounded-md transition-all cursor-pointer ${
-                drawingMode === null
-                  ? 'bg-white text-slate-900 shadow-2xs'
-                  : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/50'
-              }`}
-              onClick={() => handleSelectTool('select')}
-              title="Select Tool"
+              className="h-7 w-7 p-0 rounded-lg hover:bg-slate-100 text-slate-500 disabled:opacity-30"
+              disabled={!canUndo()}
+              onClick={() => undoShapeAction()}
+              title="Undo (Ctrl+Z)"
             >
-              <MousePointer2 className="h-3.5 w-3.5" />
+              <Undo2 className="h-3.5 w-3.5" />
             </Button>
             <Button
               variant="ghost"
               size="sm"
-              className={`h-6.5 w-7 p-0 rounded-md transition-all cursor-pointer ${
-                drawingMode === 'marquee-select'
-                  ? 'bg-white text-slate-900 shadow-2xs'
-                  : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/50'
-              }`}
-              onClick={() => handleSelectTool('marquee-select')}
-              title="Marquee Select"
+              className="h-7 w-7 p-0 rounded-lg hover:bg-slate-100 text-slate-500 disabled:opacity-30"
+              disabled={!canRedo()}
+              onClick={() => redoShapeAction()}
+              title="Redo (Ctrl+Shift+Z)"
             >
-              <SquareDashedMousePointer className="h-3.5 w-3.5" />
+              <Redo2 className="h-3.5 w-3.5" />
             </Button>
           </div>
-          <button
-            type="button"
-            onClick={handleScrollToHistory}
-            title="Scroll to canvas elements list"
-            className="inline-flex items-center justify-center bg-slate-100 hover:bg-blue-100 text-slate-600 hover:text-blue-700 text-[11px] font-medium px-2 py-0.5 rounded-full min-w-[20px] h-[20px] transition-colors cursor-pointer"
-          >
-            {activeCount}
-          </button>
         </div>
-        <div className="flex gap-1 items-center">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-7 w-7 p-0 rounded-lg hover:bg-slate-100 text-slate-500 disabled:opacity-30"
-            disabled={!canUndo()}
-            onClick={() => undoShapeAction()}
-            title="Undo (Ctrl+Z)"
-          >
-            <Undo2 className="h-3.5 w-3.5" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-7 w-7 p-0 rounded-lg hover:bg-slate-100 text-slate-500 disabled:opacity-30"
-            disabled={!canRedo()}
-            onClick={() => redoShapeAction()}
-            title="Redo (Ctrl+Shift+Z)"
-          >
-            <Redo2 className="h-3.5 w-3.5" />
-          </Button>
-        </div>
-      </div>
+      )}
       <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as 'graphics' | 'shapes' | 'section' | 'images')} className="w-full">
         <TabsList
           className={

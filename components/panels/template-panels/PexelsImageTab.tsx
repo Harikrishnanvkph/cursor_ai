@@ -86,6 +86,7 @@ export function PexelsImageTab({ renderElementList, imagesListRef }: PexelsImage
     provider,
     pixabayType,
     query,
+    committedQuery,
     hasSearched,
     photos,
     page,
@@ -96,6 +97,7 @@ export function PexelsImageTab({ renderElementList, imagesListRef }: PexelsImage
     setQuery,
     setProvider,
     setPixabayType,
+    clearSearch,
     searchStock,
   } = useStockImageStore()
 
@@ -105,7 +107,7 @@ export function PexelsImageTab({ renderElementList, imagesListRef }: PexelsImage
   // ── "Add Image" Modal State ───────────────────────────────────
   const [isAddModalOpen, setIsAddModalOpen] = useState(false)
 
-  // Fetch photos via shared cache-backed store
+  // Fetch photos via shared cache-backed store (never fires on empty query)
   const fetchPhotos = useCallback(async (
     targetProvider: StockProvider,
     targetQuery: string,
@@ -113,6 +115,7 @@ export function PexelsImageTab({ renderElementList, imagesListRef }: PexelsImage
     append: boolean = false,
     targetPixabayType: PixabayImageType = 'all'
   ) => {
+    if (!targetQuery.trim()) return
     await searchStock({
       provider: targetProvider,
       query: targetQuery,
@@ -123,52 +126,51 @@ export function PexelsImageTab({ renderElementList, imagesListRef }: PexelsImage
     })
   }, [searchStock])
 
-  // Initial load on mount only if no cached/active results exist yet
+  // Clean up any pending search debounce on unmount (never auto-fetch on open)
   useEffect(() => {
-    const state = useStockImageStore.getState()
-    if (!state.hasSearched && state.photos.length === 0) {
-      fetchPhotos(state.provider, state.query, 1, false, state.pixabayType)
-    }
     return () => {
       if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current)
     }
-  }, [fetchPhotos])
+  }, [])
 
-  // Handle Provider switch (uses cache when available, otherwise fetches)
+  // Handle Provider switch (only fetches if user already entered a keyword)
   const handleProviderSwitch = (newProvider: StockProvider) => {
     if (newProvider === provider) return
     if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current)
-    const restored = setProvider(newProvider, { restoreEmptyCache: true })
-    if (!restored) {
-      const currentQuery = useStockImageStore.getState().query
+    const currentQuery = useStockImageStore.getState().query
+    const restored = setProvider(newProvider, { restoreEmptyCache: false })
+    if (!restored && currentQuery.trim()) {
       fetchPhotos(newProvider, currentQuery, 1, false, pixabayType)
     }
   }
 
-  // Handle Pixabay type switch (uses cache when available, otherwise fetches)
+  // Handle Pixabay type switch (only fetches if user already entered a keyword)
   const handlePixabayTypeSwitch = (nextType: PixabayImageType) => {
     if (nextType === pixabayType) return
+    const currentQuery = useStockImageStore.getState().query
     const restored = setPixabayType(nextType)
-    if (!restored) {
-      const currentQuery = useStockImageStore.getState().query
+    if (!restored && currentQuery.trim()) {
       fetchPhotos('pixabay', currentQuery, 1, false, nextType)
     }
   }
 
-  // Handle Search input change with debounce
+  // Handle Search input change with debounce (clears cleanly when input is emptied)
   const handleQueryChange = (val: string) => {
     setQuery(val)
     if (searchDebounceRef.current) {
       clearTimeout(searchDebounceRef.current)
     }
 
-    if (val.trim()) {
-      const safety = checkContentSafety(val)
-      if (safety.isDisallowed) {
-        toast.warning("Search restricted: Adult or explicit terms are not permitted.")
-        fetchPhotos(provider, val, 1, false, pixabayType)
-        return
-      }
+    if (!val.trim()) {
+      clearSearch()
+      return
+    }
+
+    const safety = checkContentSafety(val)
+    if (safety.isDisallowed) {
+      toast.warning("Search restricted: Adult or explicit terms are not permitted.")
+      fetchPhotos(provider, val, 1, false, pixabayType)
+      return
     }
 
     searchDebounceRef.current = setTimeout(() => {
@@ -382,7 +384,7 @@ export function PexelsImageTab({ renderElementList, imagesListRef }: PexelsImage
             value={query}
             onChange={(e) => handleQueryChange(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') {
+              if (e.key === 'Enter' && query.trim()) {
                 if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current)
                 fetchPhotos(provider, query, 1, false, pixabayType)
               }
@@ -394,8 +396,7 @@ export function PexelsImageTab({ renderElementList, imagesListRef }: PexelsImage
               type="button"
               onClick={() => {
                 if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current)
-                setQuery("")
-                fetchPhotos(provider, "", 1, false, pixabayType)
+                clearSearch()
               }}
               className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 rounded cursor-pointer"
             >
@@ -444,7 +445,36 @@ export function PexelsImageTab({ renderElementList, imagesListRef }: PexelsImage
       </div>
 
       {/* ── 5. Photos Grid / States ──────────────────────────────── */}
-      {isLoading ? (
+      {!hasSearched || !committedQuery.trim() ? (
+        <div className="text-center py-7 px-3 bg-slate-50/70 border border-dashed border-slate-200 rounded-xl space-y-2.5">
+          <div className="w-9 h-9 rounded-full bg-white border border-slate-200 shadow-2xs flex items-center justify-center mx-auto">
+            <Search className="h-4 w-4 text-slate-400" />
+          </div>
+          <div className="space-y-1">
+            <p className="text-xs font-semibold text-slate-700">
+              Search {PROVIDER_META[provider].label} images
+            </p>
+            <p className="text-[11px] text-slate-500 leading-relaxed">
+              Type a keyword above to search free stock images, or click <strong className="text-slate-700">Add Image</strong> to upload your own.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
+            {["Business", "Abstract", "Nature", "Technology"].map((tag) => (
+              <button
+                key={tag}
+                type="button"
+                onClick={() => {
+                  setQuery(tag)
+                  fetchPhotos(provider, tag, 1, false, pixabayType)
+                }}
+                className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-white border border-slate-200 text-slate-600 hover:border-blue-300 hover:text-blue-600 hover:bg-blue-50/50 transition-colors cursor-pointer"
+              >
+                {tag}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : isLoading ? (
         <div className="grid grid-cols-2 gap-2">
           {Array.from({ length: 6 }).map((_, i) => (
             <div

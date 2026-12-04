@@ -4,6 +4,8 @@ import type { TemplateLayout } from "@/lib/template-store"
 import type { TemplateExportOptions } from "./template-export-types"
 import { renderBackgroundOnCanvas, renderHTMLToCanvas, drawPlainText } from "./canvas-utils"
 import { clampExportScale } from "./export-scale"
+import { useChartStore } from "@/lib/chart-store"
+import { buildBindingContext, hasBindingTokens, resolveTemplateString } from "@/lib/data-binding"
 
 /**
  * Get a high-quality chart canvas for export
@@ -137,6 +139,29 @@ export const exportTemplateAsImage = async (
                 template.chartArea.width,
                 template.chartArea.height
             )
+
+            // Composite any attached label/title overlay canvases onto the chart area
+            const chartInst = (chartCanvas as any)?.chart
+            const overlayCanvases: HTMLCanvasElement[] = [
+                chartInst?.$labelOverlayCanvas,
+                chartInst?.$titleOverlayCanvas,
+            ].filter((c: any): c is HTMLCanvasElement => Boolean(c && c.width > 0 && c.height > 0))
+
+            for (const ov of overlayCanvases) {
+                const hqOv = await getHighQualityChartCanvas(
+                    ov,
+                    template.chartArea.width,
+                    template.chartArea.height,
+                    chartScale
+                )
+                ctx.drawImage(
+                    hqOv,
+                    template.chartArea.x,
+                    template.chartArea.y,
+                    template.chartArea.width,
+                    template.chartArea.height
+                )
+            }
         } catch (error) {
             console.warn('Failed to create high-quality chart canvas, falling back to original:', error)
 
@@ -185,9 +210,40 @@ export const exportTemplateAsImage = async (
                     template.chartArea.width,
                     template.chartArea.height
                 )
+
+                const fallbackInst = (chartCanvas as any)?.chart
+                for (const ov of [fallbackInst?.$labelOverlayCanvas, fallbackInst?.$titleOverlayCanvas]) {
+                    if (ov && ov.width > 0 && ov.height > 0) {
+                        ctx.drawImage(
+                            ov,
+                            0, 0, ov.width, ov.height,
+                            template.chartArea.x,
+                            template.chartArea.y,
+                            template.chartArea.width,
+                            template.chartArea.height
+                        )
+                    }
+                }
             }
         }
     }
+
+    // Build deterministic BindingContext for resolving {{...}} tokens in template text areas
+    const storeState = useChartStore.getState()
+    const htmlOpts = options.htmlOptions || {}
+    const hasOverride = Boolean(htmlOpts.chartDataOverride || htmlOpts.chartConfigOverride || htmlOpts.chartTypeOverride)
+    const bindingChartData = htmlOpts.chartDataOverride ?? storeState.chartData
+    const bindingContext = buildBindingContext({
+        chartType: htmlOpts.chartTypeOverride ?? storeState.chartType,
+        chartData: bindingChartData,
+        chartConfig: chartConfig ?? htmlOpts.chartConfigOverride ?? storeState.chartConfig,
+        chartMode: htmlOpts.chartModeOverride ?? (hasOverride ? ((bindingChartData?.datasets?.length || 0) > 1 ? 'grouped' : 'single') : storeState.chartMode),
+        activeDatasetIndex: hasOverride ? 0 : storeState.activeDatasetIndex,
+        activeGroupId: hasOverride ? 'default' : storeState.activeGroupId,
+        chartTitle: hasOverride ? template.name : storeState.chartTitle,
+        legendFilter: hasOverride ? { datasets: {}, slices: {} } : storeState.legendFilter,
+        contentPackage: htmlOpts.contentPackageOverride ?? null,
+    })
 
     // Draw text areas with high quality (matching HTML rendering exactly)
     // Process text areas - use different methods for HTML vs plain text
@@ -196,19 +252,29 @@ export const exportTemplateAsImage = async (
 
         const { x, y, width, height } = textArea.position
         const style = textArea.style
-        const isHTML = textArea.contentType === 'html' || /<[a-z][\s\S]*>/i.test(textArea.content || '')
+        const rawContent = textArea.content || ''
+        const isHTML = textArea.contentType === 'html' || /<[a-z][\s\S]*>/i.test(rawContent)
         const padding = 8
+
+        let resolvedContent = rawContent
+        if (hasBindingTokens(rawContent)) {
+            const res = resolveTemplateString(rawContent, bindingContext, { escapeHtmlValues: isHTML })
+            if (res.allRecordsMissing && textArea.missingBehavior === 'hide') {
+                continue
+            }
+            resolvedContent = res.text
+        }
 
         // Draw text area background first (new feature)
         if (textArea.background) {
             await renderBackgroundOnCanvas(ctx, x, y, width, height, textArea.background)
         }
 
-        if (isHTML && textArea.content) {
+        if (isHTML && resolvedContent) {
             // For HTML content, use html2canvas for pixel-perfect rendering
             try {
                 const htmlCanvas = await renderHTMLToCanvas(
-                    textArea.content,
+                    resolvedContent,
                     width,
                     height,
                     style,
@@ -222,11 +288,11 @@ export const exportTemplateAsImage = async (
             } catch (error) {
                 console.warn('Failed to render HTML content, falling back to plain text:', error)
                 // Fallback to plain text rendering
-                drawPlainText(ctx, textArea.content, x, y, width, height, style, padding)
+                drawPlainText(ctx, resolvedContent, x, y, width, height, style, padding)
             }
         } else {
             // For plain text, use canvas text rendering
-            drawPlainText(ctx, textArea.content, x, y, width, height, style, padding)
+            drawPlainText(ctx, resolvedContent, x, y, width, height, style, padding)
         }
     }
 

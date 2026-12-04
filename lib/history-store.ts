@@ -27,6 +27,11 @@ export type Conversation = {
   height?: string;
 };
 
+export interface RestoreConversationOptions {
+  skipModeConfirm?: boolean;
+  onRestored?: () => void;
+}
+
 interface HistoryStore {
   conversations: Conversation[];
   snapshotCache: Record<string, ChartSnapshot>;
@@ -34,7 +39,7 @@ interface HistoryStore {
   lastSyncedAt: number | null;
   addConversation: (conv: Omit<Conversation, "id" | "timestamp">) => string;
   deleteConversation: (id: string) => Promise<void>;
-  restoreConversation: (id: string) => Promise<void>;
+  restoreConversation: (id: string, options?: RestoreConversationOptions) => Promise<void>;
   clearAllConversations: () => Promise<void>;
   updateConversation: (id: string, updates: Partial<Omit<Conversation, 'id' | 'timestamp'>>) => void;
   setCachedSnapshot: (conversationId: string, snapshot: ChartSnapshot) => void;
@@ -178,7 +183,11 @@ export const useHistoryStore = create<HistoryStore>()(
           console.error('Error deleting conversation from backend:', error);
         }
       },
-      restoreConversation: async (id) => {
+      restoreConversation: async (id, options) => {
+        if (!options?.skipModeConfirm && useTemplateStore.getState().showModeChangeConfirm) {
+          return;
+        }
+
         // Try to find conversation in local store first
         let conv = get().conversations.find((c) => c.id === id);
 
@@ -280,318 +289,360 @@ export const useHistoryStore = create<HistoryStore>()(
           return;
         }
 
-        // Close any open galleries so restored conversation is immediately visible
-        try {
-          useChartStyleStore.getState().closeGallery();
-        } catch (e) {}
+        if (!options?.skipModeConfirm && useTemplateStore.getState().showModeChangeConfirm) {
+          return;
+        }
 
-        // Restore chat messages and sync conversation IDs
-        const chatStore = useChatStore.getState();
-        chatStore.setMessages(conv.messages);
+        const resolvedConv = conv;
+        const snapshotChartConfig = resolvedConv.snapshot?.chartConfig as any;
+        const isTemplateTarget = Boolean(
+          resolvedConv.snapshot &&
+          (snapshotChartConfig?.formatData ||
+            resolvedConv.snapshot.template_structure ||
+            resolvedConv.snapshot.is_template_mode)
+        );
 
-        // Set backend and current conversation ID so follow-up modifications and Save button
-        // link to this loaded conversation rather than an unlinked temporary ID
-        useChatStore.setState({
-          currentConversationId: conv.id,
-          backendConversationId: conv.id
-        });
+        const applyRestore = () => {
+          // Close any open galleries so restored conversation is immediately visible
+          try {
+            useChartStyleStore.getState().closeGallery();
+            useFormatGalleryStore.getState().closeGallery();
+          } catch (e) {}
 
-        if (conv.snapshot) {
-          const chartStore = useChartStore.getState();
-          const templateStore = useTemplateStore.getState();
-          const snapshotId = conv.snapshot.id;
+          // Restore chat messages and sync conversation IDs
+          const chatStore = useChatStore.getState();
+          chatStore.setMessages(resolvedConv.messages);
 
-          // Helper for template & format restoration
-          const restoreTemplateOrFormat = () => {
-            const chartConfig = conv.snapshot?.chartConfig as any;
-            if (chartConfig?.formatData) {
-              const { formatId, contentPackage, contextualImageUrl, formatSnapshot } = chartConfig.formatData;
-              const store = useFormatGalleryStore.getState();
-              
-              // Use saved formatSnapshot if present; otherwise fall back to lookup from loaded formats
-              const restoredSnapshot = formatSnapshot || [...store.formats, ...store.userFormats].find(f => f.id === formatId) || null;
+          // Set backend and current conversation ID so follow-up modifications and Save button
+          // link to this loaded conversation rather than an unlinked temporary ID
+          useChatStore.setState({
+            currentConversationId: resolvedConv.id,
+            backendConversationId: resolvedConv.id
+          });
 
-              useFormatGalleryStore.setState({
-                selectedFormatId: formatId,
-                selectedChartType: conv.snapshot!.chartType,
-                selectedFormatSnapshot: restoredSnapshot,
-                contentPackage: contentPackage || store.contentPackage,
-                contextualImageUrl: contextualImageUrl || store.contextualImageUrl,
-                isGalleryOpen: false,
-              });
-              
-              templateStore.clearAllTemplateState(); // Clear standard templates
-              templateStore.setEditorMode('template'); // Set to template mode for format rendering
-              templateStore.setGenerateMode('format'); // Set to format mode so Browse Formats button remains
-              templateStore.setTemplateSavedToCloud(true);
-              return;
-            }
+          if (resolvedConv.snapshot) {
+            const chartStore = useChartStore.getState();
+            const templateStore = useTemplateStore.getState();
+            const snapshotId = resolvedConv.snapshot.id;
 
-            if (conv.snapshot?.template_structure || conv.snapshot?.is_template_mode) {
-              if (conv.snapshot.template_structure) {
-                const cloudTemplate = {
-                  ...conv.snapshot.template_structure,
-                  id: 'current-cloud-template',
-                  name: 'Current Cloud Template',
-                  description: 'Original template structure from backend snapshot',
-                  isCustom: false,
-                  isCloudTemplate: true
-                };
+            // Helper for template & format restoration
+            const restoreTemplateOrFormat = () => {
+              const chartConfig = resolvedConv.snapshot?.chartConfig as any;
+              const savedDecorations = chartConfig?.decorationShapes || resolvedConv.snapshot?.template_structure?.decorations || [];
+              if (chartConfig?.formatData) {
+                const { formatId, contentPackage, contextualImageUrl, formatSnapshot } = chartConfig.formatData;
+                const store = useFormatGalleryStore.getState();
 
-                if (conv.snapshot.template_content) {
-                  const template = conv.snapshot.template_structure;
-                  const content = conv.snapshot.template_content;
-
-                  const updatedTextAreas = template.textAreas.map((area: any) => {
-                    const areaContent = content[area.type];
-                    if (areaContent !== undefined) {
-                      if (Array.isArray(areaContent)) {
-                        const sameTypeAreas = template.textAreas.filter((ta: any) => ta.type === area.type);
-                        const index = sameTypeAreas.indexOf(area);
-                        return {
-                          ...area,
-                          content: areaContent[index] || areaContent[0] || area.content
-                        };
-                      } else {
-                        return { ...area, content: areaContent };
-                      }
-                    }
-                    return area;
-                  });
-
-                  cloudTemplate.textAreas = updatedTextAreas;
+                // Use saved formatSnapshot if present; otherwise fall back to lookup from loaded formats
+                const baseSnapshot = formatSnapshot || [...store.formats, ...store.userFormats].find(f => f.id === formatId) || null;
+                const restoredSnapshot = baseSnapshot ? JSON.parse(JSON.stringify(baseSnapshot)) : null;
+                if (restoredSnapshot?.skeleton) {
+                  restoredSnapshot.skeleton.decorations = JSON.parse(JSON.stringify(savedDecorations));
                 }
 
-                templateStore.setOriginalCloudTemplateContent(cloudTemplate);
-                templateStore.setCurrentTemplate(cloudTemplate);
-                templateStore.setEditorMode('template');
-                templateStore.setGenerateMode('template');
+                useFormatGalleryStore.setState({
+                  selectedFormatId: formatId,
+                  selectedChartType: resolvedConv.snapshot!.chartType,
+                  selectedFormatSnapshot: restoredSnapshot,
+                  contentPackage: contentPackage || store.contentPackage,
+                  contextualImageUrl: contextualImageUrl || store.contextualImageUrl,
+                  isGalleryOpen: false,
+                });
+
+                templateStore.clearAllTemplateState(); // Clear standard templates
+                templateStore.performEditorModeChange('template'); // Set to template mode for format rendering (confirmation already handled)
+                templateStore.setGenerateMode('format'); // Set to format mode so Browse Formats button remains
                 templateStore.setTemplateSavedToCloud(true);
-                templateStore.clearUnusedContents();
-                
+                return;
+              }
+
+              if (resolvedConv.snapshot?.template_structure || resolvedConv.snapshot?.is_template_mode) {
+                if (resolvedConv.snapshot.template_structure) {
+                  const cloudTemplate = {
+                    ...resolvedConv.snapshot.template_structure,
+                    decorations: JSON.parse(JSON.stringify(savedDecorations)),
+                    id: 'current-cloud-template',
+                    name: 'Current Cloud Template',
+                    description: 'Original template structure from backend snapshot',
+                    isCustom: false,
+                    isCloudTemplate: true
+                  };
+
+                  if (resolvedConv.snapshot.template_content) {
+                    const template = resolvedConv.snapshot.template_structure;
+                    const content = resolvedConv.snapshot.template_content;
+
+                    const updatedTextAreas = template.textAreas.map((area: any) => {
+                      const areaContent = content[area.type];
+                      if (areaContent !== undefined) {
+                        if (Array.isArray(areaContent)) {
+                          const sameTypeAreas = template.textAreas.filter((ta: any) => ta.type === area.type);
+                          const index = sameTypeAreas.indexOf(area);
+                          return {
+                            ...area,
+                            content: areaContent[index] || areaContent[0] || area.content
+                          };
+                        } else {
+                          return { ...area, content: areaContent };
+                        }
+                      }
+                      return area;
+                    });
+
+                    cloudTemplate.textAreas = updatedTextAreas;
+                  }
+
+                  templateStore.setOriginalCloudTemplateContent(cloudTemplate);
+                  templateStore.setCurrentTemplate(cloudTemplate);
+                  templateStore.performEditorModeChange('template');
+                  templateStore.setGenerateMode('template');
+                  templateStore.setTemplateSavedToCloud(true);
+                  templateStore.clearUnusedContents();
+
+                  const formatStore = useFormatGalleryStore.getState();
+                  formatStore.setSelectedFormat(null, resolvedConv.snapshot.chartType || 'bar');
+                  formatStore.setContentPackage(null);
+                  formatStore.setContextualImageUrl(null);
+                } else {
+                  templateStore.performEditorModeChange('template');
+                }
+              } else {
+                // Chart-only: park existing template safely in background without clearing user edits
+                templateStore.parkTemplateInBackground();
+
                 const formatStore = useFormatGalleryStore.getState();
-                formatStore.setSelectedFormat(null, conv.snapshot.chartType || 'bar');
+                formatStore.setSelectedFormat(null, 'bar');
                 formatStore.setContentPackage(null);
                 formatStore.setContextualImageUrl(null);
               }
-            } else {
-              // Chart-only: park existing template safely in background without clearing user edits
-              templateStore.parkTemplateInBackground();
-              
-              const formatStore = useFormatGalleryStore.getState();
-              formatStore.setSelectedFormat(null, 'bar');
-              formatStore.setContentPackage(null);
-              formatStore.setContextualImageUrl(null);
-            }
-          };
+            };
 
-          // Helper for decorations & cloud dimensions
-          const restoreDecorationsAndDims = () => {
-            const chartConfig = conv.snapshot?.chartConfig as any;
-            const isTemplateMode = !!(conv.snapshot?.template_structure || conv.snapshot?.is_template_mode || chartConfig?.formatData);
-            const targetMode = isTemplateMode ? 'template' : 'chart';
+            // Helper for decorations & cloud dimensions
+            const restoreDecorationsAndDims = () => {
+              const chartConfig = resolvedConv.snapshot?.chartConfig as any;
+              const isTemplateMode = !!(resolvedConv.snapshot?.template_structure || resolvedConv.snapshot?.is_template_mode || chartConfig?.formatData);
+              const targetMode = isTemplateMode ? 'template' : 'chart';
 
-            const decorationsToLoad = chartConfig?.decorationShapes || conv.snapshot?.template_structure?.decorations || [];
-            if (decorationsToLoad.length > 0) {
-              useDecorationStore.getState().setShapes(decorationsToLoad, targetMode);
-            } else {
-              useDecorationStore.getState().clearShapes?.();
-            }
+              const decorationsToLoad = chartConfig?.decorationShapes || resolvedConv.snapshot?.template_structure?.decorations || [];
+              const decoStore = useDecorationStore.getState();
+              decoStore.setActiveMode(targetMode);
+              decoStore.setShapes(JSON.parse(JSON.stringify(decorationsToLoad)), targetMode);
+              decoStore.clearShapeHistory();
 
-            if (chartConfig) {
-              const width = chartConfig.width ? String(chartConfig.width) : '800';
-              const height = chartConfig.height ? String(chartConfig.height) : '600';
+              if (chartConfig) {
+                const width = chartConfig.width ? String(chartConfig.width) : '800';
+                const height = chartConfig.height ? String(chartConfig.height) : '600';
 
-              chartStore.setOriginalCloudDimensions({
-                width: width.includes('px') ? width : (width.includes('%') ? width : `${width}px`),
-                height: height.includes('px') ? height : (height.includes('%') ? height : `${height}px`)
-              });
-            }
-          };
-
-          // 1. Determine target chart mode (single vs grouped)
-          const targetChartMode: 'single' | 'grouped' = conv.chart_mode || ((conv.snapshot.chartData?.datasets?.length || 0) > 1 ? 'grouped' : 'single');
-          if (chartStore.chartMode !== targetChartMode) {
-            chartStore.setChartMode(targetChartMode);
-          }
-
-          const currentStore = useChartStore.getState();
-
-          // 2. Check if this cloud chart is already loaded in the workspace
-          let existingDatasetIndex = -1;
-          let existingGroupId: string | null = null;
-
-          if (targetChartMode === 'single' && currentStore.chartData?.datasets) {
-            existingDatasetIndex = currentStore.chartData.datasets.findIndex(
-              (ds: any) => ds.sourceId === conv.id
-            );
-          } else if (targetChartMode === 'grouped' && currentStore.groups) {
-            const matchingGroup = currentStore.groups.find(
-              (g: any) => g.sourceId === conv.id || g.id === conv.id
-            );
-            if (matchingGroup) {
-              existingGroupId = matchingGroup.id;
-            }
-          }
-
-          const isAlreadyActive = chatStore.backendConversationId === conv.id;
-          if (existingDatasetIndex === -1 && existingGroupId === null && isAlreadyActive) {
-            if (targetChartMode === 'single') {
-              existingDatasetIndex = currentStore.activeDatasetIndex;
-            } else {
-              existingGroupId = currentStore.activeGroupId;
-            }
-          }
-
-          const isExistingInWorkspace = existingDatasetIndex !== -1 || existingGroupId !== null;
-
-          if (isExistingInWorkspace) {
-            // Already present in workspace: switch active tab directly without appending duplicates
-            if (existingDatasetIndex !== -1) {
-              if (existingDatasetIndex !== currentStore.activeDatasetIndex) {
-                currentStore.setActiveDatasetIndex(existingDatasetIndex);
-              }
-              // Refresh dataset in-place with latest cloud snapshot
-              const snapDs = conv.snapshot.chartData?.datasets?.[0];
-              if (snapDs) {
-                const refreshedDatasets = currentStore.chartData.datasets.map((ds: any, idx: number) => {
-                  if (idx === existingDatasetIndex) {
-                    return {
-                      ...ds,
-                      ...snapDs,
-                      sourceId: conv.id,
-                      sourceSnapshotId: snapshotId || ds.sourceSnapshotId,
-                      sourceTitle: conv.title,
-                      chartConfig: conv.snapshot!.chartConfig ? JSON.parse(JSON.stringify(conv.snapshot!.chartConfig)) : ds.chartConfig,
-                      sliceLabels: conv.snapshot!.chartData?.labels ? [...conv.snapshot!.chartData.labels] : ds.sliceLabels
-                    };
-                  }
-                  return ds;
+                chartStore.setOriginalCloudDimensions({
+                  width: width.includes('px') ? width : (width.includes('%') ? width : `${width}px`),
+                  height: height.includes('px') ? height : (height.includes('%') ? height : `${height}px`)
                 });
+              }
+            };
+
+            // 1. Determine target chart mode (single vs grouped)
+            const targetChartMode: 'single' | 'grouped' = resolvedConv.chart_mode || ((resolvedConv.snapshot.chartData?.datasets?.length || 0) > 1 ? 'grouped' : 'single');
+            if (chartStore.chartMode !== targetChartMode) {
+              chartStore.setChartMode(targetChartMode);
+            }
+
+            const currentStore = useChartStore.getState();
+
+            // 2. Check if this cloud chart is already loaded in the workspace
+            let existingDatasetIndex = -1;
+            let existingGroupId: string | null = null;
+
+            if (targetChartMode === 'single' && currentStore.chartData?.datasets) {
+              existingDatasetIndex = currentStore.chartData.datasets.findIndex(
+                (ds: any) => ds.sourceId === resolvedConv.id
+              );
+            } else if (targetChartMode === 'grouped' && currentStore.groups) {
+              const matchingGroup = currentStore.groups.find(
+                (g: any) => g.sourceId === resolvedConv.id || g.id === resolvedConv.id
+              );
+              if (matchingGroup) {
+                existingGroupId = matchingGroup.id;
+              }
+            }
+
+            const isAlreadyActive = chatStore.backendConversationId === resolvedConv.id;
+            if (existingDatasetIndex === -1 && existingGroupId === null && isAlreadyActive) {
+              if (targetChartMode === 'single') {
+                existingDatasetIndex = currentStore.activeDatasetIndex;
+              } else {
+                existingGroupId = currentStore.activeGroupId;
+              }
+            }
+
+            const isExistingInWorkspace = existingDatasetIndex !== -1 || existingGroupId !== null;
+
+            if (isExistingInWorkspace) {
+              // Already present in workspace: switch active tab directly without appending duplicates
+              if (existingDatasetIndex !== -1) {
+                if (existingDatasetIndex !== currentStore.activeDatasetIndex) {
+                  currentStore.setActiveDatasetIndex(existingDatasetIndex);
+                }
+                // Refresh dataset in-place with latest cloud snapshot
+                const snapDs = resolvedConv.snapshot.chartData?.datasets?.[0];
+                if (snapDs) {
+                  const refreshedDatasets = currentStore.chartData.datasets.map((ds: any, idx: number) => {
+                    if (idx === existingDatasetIndex) {
+                      return {
+                        ...ds,
+                        ...snapDs,
+                        sourceId: resolvedConv.id,
+                        sourceSnapshotId: snapshotId || ds.sourceSnapshotId,
+                        sourceTitle: resolvedConv.title,
+                        chartConfig: resolvedConv.snapshot!.chartConfig ? JSON.parse(JSON.stringify(resolvedConv.snapshot!.chartConfig)) : ds.chartConfig,
+                        sliceLabels: resolvedConv.snapshot!.chartData?.labels ? [...resolvedConv.snapshot!.chartData.labels] : ds.sliceLabels
+                      };
+                    }
+                    return ds;
+                  });
+                  const updatedChartData = {
+                    ...currentStore.chartData,
+                    labels: resolvedConv.snapshot.chartData?.labels ? [...resolvedConv.snapshot.chartData.labels] : currentStore.chartData.labels,
+                    datasets: refreshedDatasets
+                  };
+                  useChartStore.setState({
+                    chartData: updatedChartData,
+                    chartConfig: resolvedConv.snapshot.chartConfig ? JSON.parse(JSON.stringify(resolvedConv.snapshot.chartConfig)) : currentStore.chartConfig,
+                    chartType: resolvedConv.snapshot.chartType || currentStore.chartType,
+                    chartTitle: resolvedConv.title || currentStore.chartTitle,
+                    singleModeData: currentStore.chartMode === 'single' ? updatedChartData : currentStore.singleModeData
+                  });
+                }
+              } else if (existingGroupId) {
+                if (existingGroupId !== currentStore.activeGroupId) {
+                  currentStore.setActiveGroupId(existingGroupId);
+                }
+
+                const snapDatasets = resolvedConv.snapshot.chartData?.datasets || [];
+                let updatedDatasets = [...currentStore.chartData.datasets];
+                if (snapDatasets.length > 0) {
+                  // Filter out existing datasets for this group and replace with snapshot datasets
+                  updatedDatasets = updatedDatasets.filter((ds: any) =>
+                    !(ds.groupId === existingGroupId || (!ds.groupId && existingGroupId === 'default'))
+                  );
+                  const groupSnapDatasets = snapDatasets.map((ds: any) => ({
+                    ...ds,
+                    groupId: existingGroupId,
+                    sourceId: resolvedConv.id,
+                    sourceSnapshotId: snapshotId || ds.sourceSnapshotId,
+                    sourceTitle: resolvedConv.title
+                  }));
+                  updatedDatasets = [...updatedDatasets, ...groupSnapDatasets];
+                }
+
+                const updatedGroups = (currentStore.groups || []).map((g: any) =>
+                  g.id === existingGroupId
+                    ? {
+                        ...g,
+                        name: resolvedConv.title || g.name,
+                        sourceId: resolvedConv.id,
+                        sourceSnapshotId: snapshotId || g.sourceSnapshotId,
+                        sourceTitle: resolvedConv.title,
+                        chartConfig: resolvedConv.snapshot!.chartConfig ? JSON.parse(JSON.stringify(resolvedConv.snapshot!.chartConfig)) : g.chartConfig
+                      }
+                    : g
+                );
+
                 const updatedChartData = {
                   ...currentStore.chartData,
-                  labels: conv.snapshot.chartData?.labels ? [...conv.snapshot.chartData.labels] : currentStore.chartData.labels,
-                  datasets: refreshedDatasets
+                  labels: resolvedConv.snapshot.chartData?.labels || currentStore.chartData.labels,
+                  datasets: updatedDatasets
                 };
+
                 useChartStore.setState({
                   chartData: updatedChartData,
-                  chartConfig: conv.snapshot.chartConfig ? JSON.parse(JSON.stringify(conv.snapshot.chartConfig)) : currentStore.chartConfig,
-                  chartType: conv.snapshot.chartType || currentStore.chartType,
-                  chartTitle: conv.title || currentStore.chartTitle,
-                  singleModeData: currentStore.chartMode === 'single' ? updatedChartData : currentStore.singleModeData
+                  groupedModeData: updatedChartData,
+                  groups: updatedGroups,
+                  chartConfig: resolvedConv.snapshot.chartConfig ? JSON.parse(JSON.stringify(resolvedConv.snapshot.chartConfig)) : currentStore.chartConfig,
+                  chartType: resolvedConv.snapshot.chartType || currentStore.chartType,
+                  chartTitle: resolvedConv.title || currentStore.chartTitle
                 });
               }
-            } else if (existingGroupId) {
-              if (existingGroupId !== currentStore.activeGroupId) {
-                currentStore.setActiveGroupId(existingGroupId);
+
+              if (snapshotId) {
+                currentStore.setCurrentSnapshotId(snapshotId);
               }
+              currentStore.setHasJSON(true);
+              try { (useChartStore as any).temporal?.getState()?.clear(); } catch (e) {}
 
-              const snapDatasets = conv.snapshot.chartData?.datasets || [];
-              let updatedDatasets = [...currentStore.chartData.datasets];
-              if (snapDatasets.length > 0) {
-                // Filter out existing datasets for this group and replace with snapshot datasets
-                updatedDatasets = updatedDatasets.filter((ds: any) =>
-                  !(ds.groupId === existingGroupId || (!ds.groupId && existingGroupId === 'default'))
-                );
-                const groupSnapDatasets = snapDatasets.map((ds: any) => ({
-                  ...ds,
-                  groupId: existingGroupId,
-                  sourceId: conv.id,
-                  sourceSnapshotId: snapshotId || ds.sourceSnapshotId,
-                  sourceTitle: conv.title
-                }));
-                updatedDatasets = [...updatedDatasets, ...groupSnapDatasets];
-              }
-
-              const updatedGroups = (currentStore.groups || []).map((g: any) =>
-                g.id === existingGroupId
-                  ? { ...g, name: conv.title || g.name, sourceId: conv.id, sourceSnapshotId: snapshotId || g.sourceSnapshotId, sourceTitle: conv.title }
-                  : g
-              );
-
-              const updatedChartData = {
-                ...currentStore.chartData,
-                labels: conv.snapshot.chartData?.labels || currentStore.chartData.labels,
-                datasets: updatedDatasets
-              };
-
-              useChartStore.setState({
-                chartData: updatedChartData,
-                groupedModeData: updatedChartData,
-                groups: updatedGroups,
-                chartConfig: conv.snapshot.chartConfig ? JSON.parse(JSON.stringify(conv.snapshot.chartConfig)) : currentStore.chartConfig,
-                chartType: conv.snapshot.chartType || currentStore.chartType,
-                chartTitle: conv.title || currentStore.chartTitle
+              chatStore.updateChartState({
+                chartType: resolvedConv.snapshot.chartType,
+                chartData: resolvedConv.snapshot.chartData,
+                chartConfig: resolvedConv.snapshot.chartConfig
               });
+
+              restoreTemplateOrFormat();
+              restoreDecorationsAndDims();
+
+              // Snap State: Preserve original baseline if already loaded, or establish baseline
+              const snapStore = useSnapStateStore.getState();
+              if (snapStore.chartSnaps[resolvedConv.id]) {
+                snapStore.setSnapState(snapStore.chartSnaps[resolvedConv.id]);
+              } else {
+                snapStore.captureFromSnapshot(resolvedConv.snapshot, 'cloud', resolvedConv.id, {
+                  chartMode: targetChartMode,
+                  title: resolvedConv.title,
+                  formatData: (resolvedConv.snapshot.chartConfig as any)?.formatData,
+                });
+              }
+
+              options?.onRestored?.();
+              return;
             }
 
+            // 3. Not in workspace: check if current workspace is just the initial starter sample
+            const datasets = currentStore.chartData?.datasets || [];
+            const isStarterSample = datasets.length <= 1 && !currentStore.hasJSON && (!datasets[0]?.sourceId || datasets[0]?.label === 'Sample Dataset');
+
+            currentStore.setFullChart({
+              ...resolvedConv.snapshot,
+              id: snapshotId || undefined,
+              name: resolvedConv.title,
+              conversationId: resolvedConv.id,
+              replaceMode: isStarterSample
+            });
+            currentStore.setHasJSON(true);
             if (snapshotId) {
               currentStore.setCurrentSnapshotId(snapshotId);
             }
-            currentStore.setHasJSON(true);
             try { (useChartStore as any).temporal?.getState()?.clear(); } catch (e) {}
 
             chatStore.updateChartState({
-              chartType: conv.snapshot.chartType,
-              chartData: conv.snapshot.chartData,
-              chartConfig: conv.snapshot.chartConfig
+              chartType: resolvedConv.snapshot.chartType,
+              chartData: resolvedConv.snapshot.chartData,
+              chartConfig: resolvedConv.snapshot.chartConfig
             });
 
-            restoreDecorationsAndDims();
             restoreTemplateOrFormat();
+            restoreDecorationsAndDims();
 
-            // Snap State: Preserve original baseline if already loaded, or establish baseline
-            const snapStore = useSnapStateStore.getState();
-            if (snapStore.chartSnaps[conv.id]) {
-              snapStore.setSnapState(snapStore.chartSnaps[conv.id]);
-            } else {
-              snapStore.captureFromSnapshot(conv.snapshot, 'cloud', conv.id, {
-                chartMode: targetChartMode,
-                title: conv.title,
-                formatData: (conv.snapshot.chartConfig as any)?.formatData,
-              });
-            }
-
-            return;
+            // Snap State: Capture initial cloud pull as baseline snap state
+            useSnapStateStore.getState().captureFromSnapshot(resolvedConv.snapshot, 'cloud', resolvedConv.id, {
+              chartMode: targetChartMode,
+              title: resolvedConv.title,
+              formatData: (resolvedConv.snapshot.chartConfig as any)?.formatData,
+              dimensions: resolvedConv.snapshot.chartConfig ? {
+                width: (resolvedConv.snapshot.chartConfig as any).width,
+                height: (resolvedConv.snapshot.chartConfig as any).height,
+              } : null,
+            });
+          } else {
+            try { (useChartStore as any).temporal?.getState()?.clear(); } catch (e) {}
           }
 
-          // 3. Not in workspace: check if current workspace is just the initial starter sample
-          const datasets = currentStore.chartData?.datasets || [];
-          const isStarterSample = datasets.length <= 1 && !currentStore.hasJSON && (!datasets[0]?.sourceId || datasets[0]?.label === 'Sample Dataset');
+          options?.onRestored?.();
+        };
 
-          currentStore.setFullChart({
-            ...conv.snapshot,
-            id: snapshotId || undefined,
-            name: conv.title,
-            conversationId: conv.id,
-            replaceMode: isStarterSample
-          });
-          currentStore.setHasJSON(true);
-          if (snapshotId) {
-            currentStore.setCurrentSnapshotId(snapshotId);
-          }
-          try { (useChartStore as any).temporal?.getState()?.clear(); } catch (e) {}
-
-          chatStore.updateChartState({
-            chartType: conv.snapshot.chartType,
-            chartData: conv.snapshot.chartData,
-            chartConfig: conv.snapshot.chartConfig
-          });
-
-          restoreDecorationsAndDims();
-          restoreTemplateOrFormat();
-
-          // Snap State: Capture initial cloud pull as baseline snap state
-          useSnapStateStore.getState().captureFromSnapshot(conv.snapshot, 'cloud', conv.id, {
-            chartMode: targetChartMode,
-            title: conv.title,
-            formatData: (conv.snapshot.chartConfig as any)?.formatData,
-            dimensions: conv.snapshot.chartConfig ? {
-              width: (conv.snapshot.chartConfig as any).width,
-              height: (conv.snapshot.chartConfig as any).height,
-            } : null,
-          });
+        if (!options?.skipModeConfirm && isTemplateTarget) {
+          useTemplateStore.getState().requestTemplateTransition(applyRestore);
+          return;
         }
+
+        applyRestore();
       },
       clearAllConversations: async () => {
         try {

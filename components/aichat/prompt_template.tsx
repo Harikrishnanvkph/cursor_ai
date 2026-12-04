@@ -56,7 +56,9 @@ export function PromptTemplate({
   // Format gallery store for format mode
   const {
     formats,
+    userFormats,
     selectedFormatId,
+    selectedFormatSnapshot,
     isLoadingFormats,
     clearSelection: clearFormatSelection,
     openGallery,
@@ -118,7 +120,11 @@ export function PromptTemplate({
     clearFormatSelection()
   }
 
-  const selectedFormat = selectedFormatId ? formats.find(f => f.id === selectedFormatId) : null
+  const selectedFormat = selectedFormatId
+    ? (selectedFormatSnapshot?.id === selectedFormatId
+        ? selectedFormatSnapshot
+        : [...formats, ...userFormats].find(f => f.id === selectedFormatId) || null)
+    : null
   const selectedPreset = selectedRatio ? FAMOUS_ASPECT_RATIOS.find(r => r.value === selectedRatio) : null
   const isCompact = size === 'compact'
 

@@ -1,5 +1,6 @@
 
 import { ChartData, ChartTypeRegistry, ChartOptions, ChartDataset, ChartType } from "chart.js"
+import type { NormalizedPointMeta } from "./data-binding/binding-types"
 
 // Define our custom dataset properties
 export interface PointImageConfig {
@@ -141,6 +142,8 @@ interface CustomDatasetProperties {
     mode?: ChartMode  // Track whether dataset belongs to single or grouped mode
     groupId?: string  // Associates dataset with a specific group in grouped mode
     sliceLabels?: string[] // Per-dataset slice names
+    pointIds?: string[] // Stable data point identities (persist across sort/filter/edit)
+    pointMetadata?: NormalizedPointMeta[] // Lightweight per-point structured metadata (AI/manual/CSV)
     chartType?: SupportedChartType // Chart type for this specific dataset (used in mixed mode)
     chartConfig?: ExtendedChartOptions // Per-dataset chart config (single mode: each dataset has its own settings)
     slicePatterns?: (PatternConfig | null)[]  // Per-slice pattern overlay configs
@@ -169,8 +172,27 @@ export type ExtendedChartDataset<T extends keyof ChartTypeRegistry = keyof Chart
 }
 
 // Define the chart data type with our extended dataset
+export interface ChartGroundingMeta {
+    timePeriod?: string
+    sources?: string[]
+    verifiedMetrics?: Array<{
+        entity?: string
+        value?: number
+        unit?: string
+        subtitle?: string
+        organization?: string
+        domain?: string
+        countryCode?: string
+        wikiTitle?: string
+        url?: string
+        logo?: string
+        [key: string]: any
+    }>
+}
+
 export interface ExtendedChartData extends Omit<ChartData, "datasets"> {
     datasets: ExtendedChartDataset[]
+    grounding?: ChartGroundingMeta
 }
 
 export interface VisualSettings {
@@ -321,11 +343,11 @@ export const defaultChartData = {
             borderWidth: 2,
             pointImages: [null, null, null, null, null],
             pointImageConfig: [
-                { type: "circle", size: 20, position: "center", arrow: false, borderWidth: 3, borderColor: "#ffffff" },
-                { type: "circle", size: 20, position: "center", arrow: false, borderWidth: 3, borderColor: "#ffffff" },
-                { type: "circle", size: 20, position: "center", arrow: false, borderWidth: 3, borderColor: "#ffffff" },
-                { type: "circle", size: 20, position: "center", arrow: false, borderWidth: 3, borderColor: "#ffffff" },
-                { type: "circle", size: 20, position: "center", arrow: false, borderWidth: 3, borderColor: "#ffffff" },
+                { type: "circle", size: 20, position: "center", arrow: false, borderWidth: 3, borderColor: "#ffffff", fillSlice: true, fillBar: true, imageFit: "contain" },
+                { type: "circle", size: 20, position: "center", arrow: false, borderWidth: 3, borderColor: "#ffffff", fillSlice: true, fillBar: true, imageFit: "contain" },
+                { type: "circle", size: 20, position: "center", arrow: false, borderWidth: 3, borderColor: "#ffffff", fillSlice: true, fillBar: true, imageFit: "contain" },
+                { type: "circle", size: 20, position: "center", arrow: false, borderWidth: 3, borderColor: "#ffffff", fillSlice: true, fillBar: true, imageFit: "contain" },
+                { type: "circle", size: 20, position: "center", arrow: false, borderWidth: 3, borderColor: "#ffffff", fillSlice: true, fillBar: true, imageFit: "contain" },
             ],
             chartType: "bar", // Store the chartType this dataset was created with
         },
@@ -385,7 +407,7 @@ export const getDefaultConfigForType = (type: SupportedChartType): ExtendedChart
             fillPoints: true,
             showBorder: true,
             showImages: true,
-            showLabels: false,
+            showLabels: true,
             uniformityMode: 'uniform'
         },
         layout: {
@@ -419,9 +441,9 @@ export const getDefaultConfigForType = (type: SupportedChartType): ExtendedChart
             },
             // @ts-ignore - datalabels is a valid plugin but not in Chart.js base types
             datalabels: {
-                display: false,
-                anchor: 'center',
-                align: 'center',
+                display: true,
+                anchor: 'end',
+                align: 'end',
                 offset: 0,
                 color: '#000',
                 font: {
@@ -435,6 +457,11 @@ export const getDefaultConfigForType = (type: SupportedChartType): ExtendedChart
                     }
                     return value
                 },
+            },
+            // @ts-ignore - customLabelsConfig is a custom plugin configuration
+            customLabelsConfig: {
+                display: true,
+                anchor: 'top',
             },
             // @ts-ignore - legendType is a custom property 
             legendType: 'dataset', // Default for axis charts
@@ -540,7 +567,9 @@ export const getDefaultConfigForType = (type: SupportedChartType): ExtendedChart
                 // @ts-ignore - legendType is a custom property
                 legendType: 'slice', // Override to slice for polar area
                 datalabels: { // Override datalabels specifically for polarArea
-                    display: false, // Default to false for polarArea
+                    display: true,
+                    anchor: 'end',
+                    align: 'end',
                     color: '#fff', // White color for better contrast on colored slices
                     formatter: (value: any) => value, // Show the actual value
                     // Add other polarArea specific datalabel defaults if needed
@@ -590,11 +619,11 @@ export const getDefaultConfigForType = (type: SupportedChartType): ExtendedChart
                     display: false, // Hide legend for funnel
                 },
                 datalabels: {
-                    display: false,
+                    display: true,
                     color: '#ffffff',
                     font: { weight: 'bold', size: 14 },
-                    anchor: 'center',
-                    align: 'center',
+                    anchor: 'end',
+                    align: 'end',
                 },
             },
             scales: {
@@ -656,11 +685,11 @@ export const getDefaultConfigForType = (type: SupportedChartType): ExtendedChart
                     display: false, // Hide legend for waterfall by default
                 },
                 datalabels: {
-                    display: false,
+                    display: true,
                     color: '#ffffff',
                     font: { weight: 'bold', size: 14 },
-                    anchor: 'center',
-                    align: 'center',
+                    anchor: 'end',
+                    align: 'end',
                     formatter: (value: any, context: any) => {
                         if (Array.isArray(value)) {
                             const delta = value[1] - value[0];
@@ -699,7 +728,7 @@ export const getDefaultConfigForType = (type: SupportedChartType): ExtendedChart
                 ...baseConfig.plugins,
                 legendType: 'slice', // Override to slice for pie/doughnut
                 datalabels: { // Ensure datalabels are configured for pie/doughnut
-                    display: false,
+                    display: true,
                     color: '#fff',
                     formatter: (value: any, context: any) => {
                         // Example: show percentage by default for pie/doughnut
@@ -713,8 +742,8 @@ export const getDefaultConfigForType = (type: SupportedChartType): ExtendedChart
                         weight: 'bold',
                         size: 14,
                     },
-                    anchor: 'center',
-                    align: 'center',
+                    anchor: 'end',
+                    align: 'end',
                 }
             }
         } as ExtendedChartOptions; // Use typeof processedType for correct typing
@@ -1028,6 +1057,16 @@ export const getDefaultConfigForType = (type: SupportedChartType): ExtendedChart
             },
             plugins: {
                 ...baseConfig.plugins,
+                // @ts-ignore - customLabelsConfig disabled on timeline for density/legibility
+                customLabelsConfig: {
+                    ...((baseConfig.plugins as any)?.customLabelsConfig || {}),
+                    display: false,
+                },
+                // @ts-ignore
+                datalabels: {
+                    ...((baseConfig.plugins as any)?.datalabels || {}),
+                    display: false,
+                },
                 decimation: {
                     enabled: true,
                     algorithm: 'lttb',

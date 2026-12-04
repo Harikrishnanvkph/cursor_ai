@@ -5,8 +5,31 @@ import { isMulticolorSvg } from "@/lib/elements/elements-registry"
 
 import React, { useRef, useCallback, useEffect, useState } from "react"
 import { useShallow } from "zustand/react/shallow"
-import { useDecorationStore, type DecorationShape, type DrawingState, type GlobalShapeSettings } from "@/lib/stores/decoration-store"
+import {
+  useDecorationStore,
+  getShapeLayer,
+  DECORATION_LAYER_Z_INDEX,
+  type DecorationShape,
+  type DrawingState,
+  type GlobalShapeSettings,
+} from "@/lib/stores/decoration-store"
 import { DecorationToolbar } from "./DecorationToolbar"
+import { MultiSelectContextMenu } from "@/components/shared/multi-select-context-menu"
+import { hasExceededDragThreshold } from "@/lib/format-image-shapes"
+import { getProxiedImageUrl, quantizeImageWidth } from "@/lib/utils/image-proxy-utils"
+import {
+  BindingContextProvider,
+  configToExpression,
+  expressionToConfig,
+  hasBindingTokens,
+  resolveBindingConfig,
+  resolveRecordMonogram,
+  resolveTemplateString,
+  useBindingContext,
+  type NormalizedBindingContext,
+} from "@/lib/data-binding"
+import { resolveSemanticIconSvg } from "@/lib/elements/semantic-icons"
+import { toast } from "sonner"
 import {
   ContextMenu,
   ContextMenuTrigger,
@@ -17,6 +40,14 @@ import {
 // ═══════════════════════════════════════════════════════
 // SVG Path Generators
 // ═══════════════════════════════════════════════════════
+
+function getPointerClientPos(e: React.MouseEvent | React.TouchEvent | MouseEvent | TouchEvent): { x: number; y: number } | null {
+  if ('touches' in e) {
+    const t = e.touches[0] ?? e.changedTouches[0]
+    return t ? { x: t.clientX, y: t.clientY } : null
+  }
+  return typeof e.clientX === 'number' && typeof e.clientY === 'number' ? { x: e.clientX, y: e.clientY } : null
+}
 
 const ROTATE_CURSOR = `url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyMCIgaGVpZ2h0PSIyMCIgdmlld0JveD0iMCAwIDI0IDI0IiBmaWxsPSJub25lIiBzdHJva2U9ImJsYWNrIiBzdHJva2Utd2lkdGg9IjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCI+PHBhdGggZD0iTTIxLjUgMnY2aC02TTIxLjM0IDE1LjU3YTEwIDEwIDAgMSAxLS45Mi0xMC4yNGwzLjA4IDIuNjciLz48L3N2Zz4=') 10 10, crosshair`
 
@@ -419,8 +450,58 @@ function getStampContent(type: string): string | null {
   return null;
 }
 
-const ShapeSVG = React.memo(function ShapeSVGComponent({ shape }: { shape: DecorationShape }) {
-  const { x, y, width: w, height: h, fillColor, fillOpacity, strokeColor, strokeWidth, strokeStyle, rotation, type } = shape
+function formatBlueprintTokenPreview(rawText: string): string {
+  if (!rawText || !hasBindingTokens(rawText)) return rawText
+  const cfg = expressionToConfig(rawText)
+  if (cfg?.selector.domain === 'ai' && cfg.selector.promptText) {
+    return `✨ AI: "${cfg.selector.promptText}"`
+  }
+  return rawText.replace(/\{\{([\s\S]+?)\}\}/g, (full) => {
+    const innerCfg = expressionToConfig(full)
+    if (innerCfg?.selector.domain === 'ai' && innerCfg.selector.promptText) {
+      return `✨ AI: "${innerCfg.selector.promptText}"`
+    }
+    return full
+  })
+}
+
+const ShapeSVG = React.memo(function ShapeSVGComponent({
+  shape,
+  readOnly = false,
+  blueprintMode = false,
+}: {
+  shape: DecorationShape
+  readOnly?: boolean
+  blueprintMode?: boolean
+}) {
+  const { x, y, width: w, height: h, fillColor: rawFillColor, fillOpacity, strokeColor: rawStrokeColor, strokeWidth, strokeStyle, rotation, type } = shape
+  const ctxFromProvider = useBindingContext()
+  const bindingContext = blueprintMode ? null : ctxFromProvider
+
+  // Resolve dynamic color bindings (disabled in blueprintMode so templates show clean authoring styles)
+  let fillColor = rawFillColor
+  let strokeColor = rawStrokeColor
+  let resolvedTextColor = shape.textColor
+  let isColorHiddenByMissing = false
+  if (bindingContext) {
+    if (shape.fillColorBinding) {
+      const res = resolveBindingConfig(shape.fillColorBinding, bindingContext)
+      if (res.found && res.formatted) fillColor = res.formatted
+      else if (res.missingRecord && shape.missingBehavior === 'hide') isColorHiddenByMissing = true
+    }
+    if (shape.strokeColorBinding) {
+      const res = resolveBindingConfig(shape.strokeColorBinding, bindingContext)
+      if (res.found && res.formatted) strokeColor = res.formatted
+      else if (res.missingRecord && shape.missingBehavior === 'hide') isColorHiddenByMissing = true
+    }
+    if (shape.textColorBinding) {
+      const res = resolveBindingConfig(shape.textColorBinding, bindingContext)
+      if (res.found && res.formatted) resolvedTextColor = res.formatted
+      else if (res.missingRecord && shape.missingBehavior === 'hide') isColorHiddenByMissing = true
+    }
+  }
+  if (isColorHiddenByMissing && readOnly) return null
+
   const fill = isLineLike(type) ? 'none' : fillColor
   const opacity = fillOpacity / 100
   const dash = getStrokeDasharray(strokeStyle, shape.strokeDashPattern)
@@ -483,8 +564,71 @@ const ShapeSVG = React.memo(function ShapeSVGComponent({ shape }: { shape: Decor
   }
 
   switch (type) {
-    case 'rectangle':
-      return <rect x={x} y={y} width={w} height={h} fill={fill} fillOpacity={opacity} rx={2} {...commonProps} />
+    case 'rectangle': {
+      const rx = shape.borderRadius ?? 2
+      if (shape.progressBinding) {
+        let pct = 68
+        let isProgressHidden = false
+        if (!blueprintMode && bindingContext) {
+          const res = resolveBindingConfig(shape.progressBinding, bindingContext)
+          const effectiveMissing = shape.missingBehavior || shape.progressBinding.missingBehavior
+          if (res.missingRecord && effectiveMissing === 'hide') {
+            isProgressHidden = true
+          } else if (res.found) {
+            const numericVal = typeof res.raw === 'number' ? res.raw : parseFloat(String(res.formatted || '0'))
+            pct = Number.isFinite(numericVal) ? Math.max(0, Math.min(100, numericVal)) : 0
+          } else {
+            pct = 0
+          }
+        }
+        if (isProgressHidden && readOnly) return null
+        const progressClipId = `clip-progress-${shape.id}`
+        const fillWidth = Math.max(0, (w * pct) / 100)
+        const trackFill = shape.trackColor || 'rgba(148, 163, 184, 0.22)'
+        const activeBarFill = fill === 'transparent' ? '#3b82f6' : fill
+        return (
+          <g
+            transform={transform}
+            opacity={isProgressHidden ? 0.35 : undefined}
+            data-export-ignore={isProgressHidden ? 'true' : undefined}
+          >
+            <defs>
+              <clipPath id={progressClipId}>
+                <rect x={x} y={y} width={w} height={h} rx={rx} />
+              </clipPath>
+            </defs>
+            <rect x={x} y={y} width={w} height={h} rx={rx} fill={trackFill} stroke="none" />
+            {fillWidth > 0 && (
+              <rect
+                x={x}
+                y={y}
+                width={fillWidth}
+                height={h}
+                rx={rx}
+                fill={activeBarFill}
+                fillOpacity={opacity}
+                clipPath={`url(#${progressClipId})`}
+                stroke="none"
+              />
+            )}
+            <rect
+              x={x}
+              y={y}
+              width={w}
+              height={h}
+              rx={rx}
+              fill="none"
+              stroke={strokeColor}
+              strokeWidth={strokeWidth}
+              strokeDasharray={dash === 'none' ? undefined : dash}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </g>
+        )
+      }
+      return <rect x={x} y={y} width={w} height={h} fill={fill} fillOpacity={opacity} rx={rx} {...commonProps} />
+    }
 
     case 'circle':
       return <ellipse cx={x + w / 2} cy={y + h / 2} rx={w / 2} ry={h / 2} fill={fill} fillOpacity={opacity} {...commonProps} />
@@ -610,8 +754,22 @@ const ShapeSVG = React.memo(function ShapeSVGComponent({ shape }: { shape: Decor
     case 'text-callout': {
       const tailH = Math.min(20, h * 0.3)
       const boxH = h - tailH
+      const rawText = shape.text || ''
+      const bindingRes = bindingContext && hasBindingTokens(rawText)
+        ? resolveTemplateString(rawText, bindingContext)
+        : null
+      const displayText = bindingRes
+        ? bindingRes.text
+        : (blueprintMode ? formatBlueprintTokenPreview(rawText) : rawText)
+      const isHiddenByMissing = Boolean(bindingRes?.allRecordsMissing && shape.missingBehavior === 'hide')
+      if (isHiddenByMissing && readOnly) return null
+
       return (
-        <g transform={transform}>
+        <g
+          transform={transform}
+          opacity={isHiddenByMissing ? 0.35 : undefined}
+          data-export-ignore={isHiddenByMissing ? 'true' : undefined}
+        >
           <rect x={x} y={y} width={w} height={boxH} fill={fill} fillOpacity={opacity} rx={6} stroke={strokeColor} strokeWidth={strokeWidth} strokeDasharray={dash === 'none' ? undefined : dash} />
           {/* Tail */}
           <polygon
@@ -622,10 +780,10 @@ const ShapeSVG = React.memo(function ShapeSVGComponent({ shape }: { shape: Decor
             strokeWidth={strokeWidth}
           />
           {/* Text */}
-          {shape.text && (
+          {displayText && (
             <foreignObject x={x + 6} y={y + 4} width={w - 12} height={boxH - 8}>
-              <div style={{ fontSize: '12px', color: strokeColor, wordBreak: 'break-word', lineHeight: 1.3 }}>
-                {shape.text}
+              <div style={{ fontSize: '12px', color: resolvedTextColor || strokeColor, wordBreak: 'break-word', lineHeight: 1.3 }}>
+                {displayText}
               </div>
             </foreignObject>
           )}
@@ -639,11 +797,27 @@ const ShapeSVG = React.memo(function ShapeSVGComponent({ shape }: { shape: Decor
       const fSize = type === 'textbox-auto' && !shape.autoSize
         ? Math.max(6, Math.min(w, h) * 0.18)
         : (shape.fontSize || 14)
-      const hasHtml = shape.text ? /<[a-z][\s\S]*>/i.test(shape.text) : false
+      const rawText = shape.text || ''
+      const rawHasHtml = rawText ? /<[a-z][\s\S]*>/i.test(rawText) : false
+      const bindingRes = bindingContext && hasBindingTokens(rawText)
+        ? resolveTemplateString(rawText, bindingContext, { escapeHtmlValues: rawHasHtml })
+        : null
+      const displayText = bindingRes
+        ? bindingRes.text
+        : (blueprintMode ? formatBlueprintTokenPreview(rawText) : rawText)
+      const isHiddenByMissing = Boolean(bindingRes?.allRecordsMissing && shape.missingBehavior === 'hide')
+      if (isHiddenByMissing && readOnly) return null
+
+      const hasHtml = displayText ? /<[a-z][\s\S]*>/i.test(displayText) : false
+      const tbRx = shape.borderRadius ?? 4
       return (
-        <g transform={transform}>
-          <rect x={x} y={y} width={w} height={h} fill={fill} fillOpacity={opacity} rx={4} {...commonProps} transform={undefined} />
-          {shape.text && (
+        <g
+          transform={transform}
+          opacity={isHiddenByMissing ? 0.35 : undefined}
+          data-export-ignore={isHiddenByMissing ? 'true' : undefined}
+        >
+          <rect x={x} y={y} width={w} height={h} fill={fill} fillOpacity={opacity} rx={tbRx} {...commonProps} transform={undefined} />
+          {displayText && (
             <foreignObject
               x={x + 4}
               y={y + 4}
@@ -672,16 +846,16 @@ const ShapeSVG = React.memo(function ShapeSVGComponent({ shape }: { shape: Decor
                   textTransform: (shape.textTransform || 'none') as any,
                   letterSpacing: typeof shape.letterSpacing === 'number' && shape.letterSpacing !== 0 ? `${shape.letterSpacing}px` : undefined,
                   textAlign: (shape.textAlign || 'left') as any,
-                  color: shape.textColor || strokeColor,
+                  color: resolvedTextColor || strokeColor,
                   lineHeight: shape.lineHeight ? `${shape.lineHeight}` : '1.4',
                   wordBreak: 'break-word' as const,
                   whiteSpace: 'pre-wrap',
                   userSelect: 'none' as const,
                   pointerEvents: 'none' as const,
                 }}
-                {...(hasHtml ? { dangerouslySetInnerHTML: { __html: sanitizeHTML(shape.text) } } : {})}
+                {...(hasHtml ? { dangerouslySetInnerHTML: { __html: sanitizeHTML(displayText) } } : {})}
               >
-                {hasHtml ? undefined : shape.text}
+                {hasHtml ? undefined : displayText}
               </div>
             </foreignObject>
           )}
@@ -694,10 +868,51 @@ const ShapeSVG = React.memo(function ShapeSVGComponent({ shape }: { shape: Decor
       const par = shape.imageFit ? pmap[shape.imageFit] : 'xMidYMid slice'
       const clipId = `clip-image-${shape.id}`
       const rx = shape.borderRadius || 0
+
+      let rawUrl = shape.imageUrl || ''
+      let isHiddenByMissing = false
+      let missingRecord = false
+      if (shape.imageBinding) {
+        const res = bindingContext ? resolveBindingConfig(shape.imageBinding, bindingContext) : null
+        missingRecord = Boolean(res?.missingRecord)
+        if (res?.found && res.formatted) {
+          rawUrl = res.formatted
+        } else if (shape.imageBinding.fallbackImageUrl) {
+          rawUrl = shape.imageBinding.fallbackImageUrl
+        } else {
+          rawUrl = ''
+        }
+        const effectiveMissing = shape.missingBehavior || shape.imageBinding.missingBehavior
+        if (res?.missingRecord && !rawUrl && effectiveMissing === 'hide') {
+          isHiddenByMissing = true
+        }
+        if (!res?.missingRecord && !rawUrl && !blueprintMode && shape.emptyImageBehavior === 'hide') {
+          isHiddenByMissing = true
+        }
+      }
+
+      if (isHiddenByMissing && readOnly) return null
+
+      const reqWidth = quantizeImageWidth(Math.max(16, Math.round(w)))
+      const resolvedHref = rawUrl ? getProxiedImageUrl(rawUrl, { width: reqWidth, format: 'webp' }) : ''
+      const monogram =
+        !resolvedHref &&
+        !blueprintMode &&
+        !missingRecord &&
+        shape.imageBinding &&
+        shape.emptyImageBehavior === 'monogram' &&
+        bindingContext
+          ? resolveRecordMonogram(shape.imageBinding, bindingContext)
+          : null
+
       return (
-        <g transform={transform}>
+        <g
+          transform={transform}
+          opacity={isHiddenByMissing ? 0.35 : undefined}
+          data-export-ignore={isHiddenByMissing ? 'true' : undefined}
+        >
           <rect x={x} y={y} width={w} height={h} fill={fill} fillOpacity={opacity} rx={rx} {...commonProps} transform={undefined} />
-          {shape.imageUrl && (
+          {resolvedHref ? (
             <>
               {rx > 0 && (
                 <defs>
@@ -708,29 +923,114 @@ const ShapeSVG = React.memo(function ShapeSVGComponent({ shape }: { shape: Decor
               )}
               <image
                 x={x} y={y} width={w} height={h}
-                href={shape.imageUrl}
+                href={resolvedHref}
+                crossOrigin="anonymous"
                 preserveAspectRatio={par}
                 clipPath={rx > 0 ? `url(#${clipId})` : undefined}
                 style={{ pointerEvents: 'none' }}
               />
             </>
-          )}
+          ) : monogram ? (
+            <>
+              <rect
+                x={x}
+                y={y}
+                width={w}
+                height={h}
+                rx={rx}
+                fill={monogram.bgTint}
+                stroke={monogram.borderTint}
+                strokeWidth={Math.max(1.5, strokeWidth)}
+              />
+              <text
+                x={x + w / 2}
+                y={y + h / 2}
+                fontSize={Math.max(10, Math.round(Math.min(w, h) * 0.38))}
+                fontFamily="Inter, Arial, sans-serif"
+                fontWeight="700"
+                fill={monogram.color}
+                textAnchor="middle"
+                dominantBaseline="central"
+                style={{ userSelect: 'none', pointerEvents: 'none' }}
+              >
+                {monogram.initials}
+              </text>
+            </>
+          ) : (blueprintMode && shape.imageBinding) ? (
+            <foreignObject x={x} y={y} width={Math.max(0, w)} height={Math.max(0, h)} style={{ pointerEvents: 'none' }}>
+              <div
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  background: 'rgba(15, 23, 42, 0.72)',
+                  border: '1.5px dashed rgba(56, 189, 248, 0.8)',
+                  borderRadius: `${rx}px`,
+                  padding: '4px',
+                  boxSizing: 'border-box',
+                  textAlign: 'center',
+                }}
+              >
+                <span
+                  style={{
+                    fontSize: '10px',
+                    fontFamily: 'monospace',
+                    fontWeight: 600,
+                    color: '#7dd3fc',
+                    wordBreak: 'break-all',
+                    lineHeight: 1.2,
+                  }}
+                >
+                  {configToExpression(shape.imageBinding)}
+                </span>
+              </div>
+            </foreignObject>
+          ) : null}
         </g>
       )
     }
 
     case 'deco-svg': {
-      const activeColor = (shape.fillColor && shape.fillColor !== 'original' && shape.fillColor !== 'transparent' && shape.fillColor !== 'none')
-        ? shape.fillColor
-        : (shape.strokeColor && shape.strokeColor !== 'original' && shape.strokeColor !== 'transparent' && shape.strokeColor !== 'none'
-            ? shape.strokeColor
+      const activeColor = (fillColor && fillColor !== 'original' && fillColor !== 'transparent' && fillColor !== 'none')
+        ? fillColor
+        : (strokeColor && strokeColor !== 'original' && strokeColor !== 'transparent' && strokeColor !== 'none'
+            ? strokeColor
             : null)
       const svgOpacity = (shape.fillOpacity !== undefined ? shape.fillOpacity : 100) / 100
 
+      let resolvedSvg = shape.svgContent || ''
+      let isIconHidden = false
+      if (shape.iconBinding) {
+        if (blueprintMode) {
+          resolvedSvg = resolvedSvg || resolveSemanticIconSvg(shape.iconName || 'sparkles') || ''
+        } else if (bindingContext) {
+          const iconRes = resolveBindingConfig(shape.iconBinding, bindingContext)
+          const effectiveMissing = shape.missingBehavior || shape.iconBinding.missingBehavior
+          if (iconRes.missingRecord && effectiveMissing === 'hide') {
+            isIconHidden = true
+          } else if (iconRes.found && iconRes.formatted) {
+            resolvedSvg = resolveSemanticIconSvg(iconRes.formatted) || resolvedSvg
+          } else {
+            resolvedSvg = resolvedSvg || resolveSemanticIconSvg(shape.iconName || 'sparkles') || ''
+          }
+        }
+      } else if (!resolvedSvg && shape.iconName) {
+        resolvedSvg = resolveSemanticIconSvg(shape.iconName) || ''
+      }
+
+      if (isIconHidden && readOnly) return null
+
       return (
-        <g transform={transform} opacity={svgOpacity}>
+        <g
+          transform={transform}
+          opacity={isIconHidden ? Math.min(svgOpacity, 0.35) : svgOpacity}
+          data-export-ignore={isIconHidden ? 'true' : undefined}
+        >
           <rect x={x} y={y} width={w} height={h} fill="transparent" stroke="none" />
-          {shape.svgContent && (
+          {resolvedSvg && (
             <foreignObject x={x} y={y} width={w} height={h}>
               <style>{`
                 .deco-svg-container-${shape.id} svg {
@@ -748,8 +1048,9 @@ const ShapeSVG = React.memo(function ShapeSVGComponent({ shape }: { shape: Decor
                   width: '100%', height: '100%',
                   pointerEvents: 'none' as const,
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  ...(activeColor ? { color: activeColor } : {}),
                 }}
-                dangerouslySetInnerHTML={{ __html: sanitizeSVG(shape.svgContent) }}
+                dangerouslySetInnerHTML={{ __html: sanitizeSVG(resolvedSvg) }}
               />
             </foreignObject>
           )}
@@ -1014,9 +1315,13 @@ interface DecorationShapeRendererProps {
   readOnly?: boolean
   shapes?: DecorationShape[]
   zoom?: number
+  /** Optional explicit BindingContext (isolates Board, Share, and Gallery views from global store) */
+  bindingContext?: NormalizedBindingContext | null
+  /** Blueprint authoring mode (FormatBuilder): displays raw {{...}} tokens instead of live chart data */
+  blueprintMode?: boolean
 }
 
-export const DecorationShapeRenderer = React.memo(function DecorationShapeRenderer({ containerWidth, containerHeight, panMode, gridSize = 0, readOnly = false, shapes: propsShapes, zoom = 1.0 }: DecorationShapeRendererProps) {
+export const DecorationShapeRenderer = React.memo(function DecorationShapeRenderer({ containerWidth, containerHeight, panMode, gridSize = 0, readOnly = false, shapes: propsShapes, zoom = 1.0, bindingContext: propBindingContext, blueprintMode = false }: DecorationShapeRendererProps) {
   const storeState = useDecorationStore(useShallow(s => ({
     shapes: s.shapes,
     selectedShapeId: s.selectedShapeId,
@@ -1045,6 +1350,7 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
   const svgRef = useRef<SVGSVGElement>(null)
   const [editingShapeId, setEditingShapeId] = useState<string | null>(null)
   const [cursorPos, setCursorPos] = useState<{ x: number; y: number } | null>(null)
+  const [multiContextMenu, setMultiContextMenu] = useState<{ x: number; y: number } | null>(null)
   const [snapGuides, setSnapGuides] = useState<{ x: number | null, y: number | null }>({ x: null, y: null })
   const [nodeSnapGuide, setNodeSnapGuide] = useState<{ x: number, y: number } | null>(null)
   const editRef = useRef<HTMLDivElement>(null)
@@ -1072,15 +1378,19 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
     snapTargets: { xs: number[]; ys: number[] } | null
     snapNodes: { x: number; y: number }[] | null
     rafId: number | null
-    pendingEvent: { clientX: number; clientY: number; altKey: boolean; shiftKey: boolean; preventDefault: () => void; stopPropagation: () => void } | null
+    pendingEvent: { clientX: number; clientY: number; altKey: boolean; shiftKey: boolean; ctrlKey?: boolean; preventDefault: () => void; stopPropagation: () => void } | null
     drag: typeof dragState
-  }>({ invCTM: null, snapTargets: null, snapNodes: null, rafId: null, pendingEvent: null, drag: null })
+    dragOrigin: { x: number; y: number } | null
+    hasMoved: boolean
+  }>({ invCTM: null, snapTargets: null, snapNodes: null, rafId: null, pendingEvent: null, drag: null, dragOrigin: null, hasMoved: false })
 
   const clearGestureCache = useCallback(() => {
     const g = gestureRef.current
     g.invCTM = null
     g.snapTargets = null
     g.snapNodes = null
+    g.dragOrigin = null
+    g.hasMoved = false
     if (g.rafId !== null) {
       cancelAnimationFrame(g.rafId)
       g.rafId = null
@@ -1090,9 +1400,8 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
 
   useEffect(() => clearGestureCache, [clearGestureCache])
 
-  const startDrag = useCallback((next: NonNullable<typeof dragState>) => {
+  const buildSnapCache = useCallback((next: NonNullable<typeof dragState>) => {
     const g = gestureRef.current
-    g.drag = next
     const ctm = svgRef.current?.getScreenCTM()
     g.invCTM = ctm ? ctm.inverse() : null
     if (next.type === 'move') {
@@ -1108,8 +1417,17 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
     } else if (next.type === 'resize' || next.type === 'endpoint') {
       g.snapNodes = getSnapNodes(shapes, next.shapeId)
     }
-    setDragState(next)
   }, [shapes, containerWidth, containerHeight])
+
+  const startDrag = useCallback((next: NonNullable<typeof dragState>, sourceEvent?: React.MouseEvent | React.TouchEvent) => {
+    const g = gestureRef.current
+    g.drag = next
+    const origin = sourceEvent ? getPointerClientPos(sourceEvent) : null
+    g.dragOrigin = origin
+    g.hasMoved = !origin
+    if (!origin) buildSnapCache(next)
+    setDragState(next)
+  }, [buildSnapCache])
 
   const patchDrag = useCallback((patch: Partial<NonNullable<typeof dragState>>) => {
     const cur = gestureRef.current.drag
@@ -1505,28 +1823,26 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
         if (h.includes('n')) { newY = oBounds.y + localDy; newH = oBounds.height - localDy }
         if (h.includes('s')) { newH = oBounds.height + localDy }
         const isPointText = orig.autoSize && orig.type === 'textbox-auto'
-        const forceAspect = isPointText || ('shiftKey' in e ? (e as React.MouseEvent).shiftKey : false)
+        const hasRatioModifier = ('shiftKey' in e && Boolean((e as React.MouseEvent).shiftKey)) || ('ctrlKey' in e && Boolean((e as React.MouseEvent).ctrlKey))
+        const forceAspect = isPointText || hasRatioModifier
 
         if (forceAspect && oBounds.width > 0 && oBounds.height > 0) {
           const ratio = oBounds.width / oBounds.height
           if (h === 'nw' || h === 'se' || h === 'sw' || h === 'ne') {
-            const wRatioScale = newW / oBounds.width
-            const hRatioScale = newH / oBounds.height
-            if (Math.abs(wRatioScale - 1) > Math.abs(hRatioScale - 1)) {
-              newH = newW / ratio
-              if (h.includes('n')) newY = oBounds.y + (oBounds.height - newH)
-            } else {
-              newW = newH * ratio
-              if (h.includes('w')) newX = oBounds.x + (oBounds.width - newW)
-            }
-          } else if (isPointText) {
-            // For edge handles on point text, force proportional scaling based on the dragged axis
+            // Smooth continuous normalized scale avoids jumps when dominant drag axis flips
+            const avgScale = ((newW / oBounds.width) + (newH / oBounds.height)) / 2
+            newW = oBounds.width * avgScale
+            newH = oBounds.height * avgScale
+            if (h.includes('w')) newX = oBounds.x + (oBounds.width - newW)
+            if (h.includes('n')) newY = oBounds.y + (oBounds.height - newH)
+          } else {
+            // For edge handles when holding Ctrl/Shift (or point text), scale proportionally around perpendicular center
             if (h === 'n' || h === 's') {
               newW = newH * ratio
-              newX = oBounds.x + (oBounds.width - newW) / 2 // keep centered horizontally
+              newX = oBounds.x + (oBounds.width - newW) / 2
             } else if (h === 'e' || h === 'w') {
               newH = newW / ratio
-              newY = oBounds.y + (oBounds.height - newH) / 2 // keep centered vertically
+              newY = oBounds.y + (oBounds.height - newH) / 2
             }
           }
         }
@@ -1606,15 +1922,20 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
     else if (drawingInProgress) { e.preventDefault() }
     if (drawingInProgress?.mode === 'freehand') { handleCanvasPointerMove(e); return }
 
-    const clientX = 'touches' in e ? (e as React.TouchEvent).touches[0]?.clientX ?? (e as React.TouchEvent).changedTouches[0]?.clientX : (e as React.MouseEvent).clientX
-    const clientY = 'touches' in e ? (e as React.TouchEvent).touches[0]?.clientY ?? (e as React.TouchEvent).changedTouches[0]?.clientY : (e as React.MouseEvent).clientY
-    if (clientX === undefined || clientY === undefined) return
+    const pos = getPointerClientPos(e)
+    if (!pos) return
 
     const g = gestureRef.current
+    if (g.drag && !g.hasMoved && g.dragOrigin) {
+      if (!hasExceededDragThreshold(g.dragOrigin.x, g.dragOrigin.y, pos.x, pos.y)) return
+      g.hasMoved = true
+      buildSnapCache(g.drag)
+    }
     g.pendingEvent = {
-      clientX, clientY,
+      clientX: pos.x, clientY: pos.y,
       altKey: 'altKey' in e ? Boolean((e as React.MouseEvent).altKey) : false,
       shiftKey: 'shiftKey' in e ? Boolean((e as React.MouseEvent).shiftKey) : false,
+      ctrlKey: 'ctrlKey' in e ? Boolean((e as React.MouseEvent).ctrlKey) : false,
       preventDefault: () => {}, stopPropagation: () => {}
     }
     if (g.rafId === null) {
@@ -1624,7 +1945,7 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
         if (ev) { g.pendingEvent = null; moveHandlerRef.current(ev as any) }
       })
     }
-  }, [handleCanvasPointerMove, dragState, marqueeState, drawingInProgress, drawingMode])
+  }, [handleCanvasPointerMove, dragState, marqueeState, drawingInProgress, drawingMode, buildSnapCache])
 
   const commitActiveDrag = useCallback(() => {
     flushPendingMove()
@@ -1737,7 +2058,12 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
     const w = Math.abs(endX - startX)
     const h = Math.abs(endY - startY)
 
-    // Must have minimum size
+    const isStampIconMode =
+      ['checkmark', 'crossmark', 'dot', 'pushpin', 'bullseye', 'exclamation', 'question', 'info'].includes(mode) ||
+      mode.startsWith('num-') ||
+      mode.startsWith('emoji-')
+
+    // Must have minimum size (click-to-place supported for point text and stamp icons/markers)
     if (mode === 'freehand') {
       if (points.length >= 3) {
         addShape({
@@ -1747,20 +2073,25 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
           visible: true, locked: false, zIndex: shapes.length + 1
         })
       }
-    } else if (w > 5 || h > 5 || mode === 'textbox-auto') {
+    } else if (w > 5 || h > 5 || mode === 'textbox-auto' || isStampIconMode) {
       const isLine = mode === 'line' || mode === 'arrow' || mode === 'double-arrow'
       const isTextbox = mode === 'textbox'
       const isAutoTextbox = mode === 'textbox-auto'
       const isDecoImage = mode === 'deco-image'
       const isDecoSvg = mode === 'deco-svg'
+      const isClickStamp = isStampIconMode && w <= 5 && h <= 5
+      const finalX = isClickStamp ? Math.max(0, startX - 24) : x
+      const finalY = isClickStamp ? Math.max(0, startY - 24) : y
+      const finalW = isClickStamp ? 48 : w
+      const finalH = isClickStamp ? 48 : h
 
       const dragFontSize = (w > 5 || h > 5) ? Math.max(6, h) : 14
 
       const shapeData: any = {
         type: mode as any,
-        x, y,
-        width: isAutoTextbox ? 8 : w,
-        height: isAutoTextbox ? dragFontSize * 1.4 + 8 : h,
+        x: finalX, y: finalY,
+        width: isAutoTextbox ? 8 : finalW,
+        height: isAutoTextbox ? dragFontSize * 1.4 + 8 : finalH,
         rotation: 0,
         points: isLine ? [{ x: startX, y: startY }, { x: endX, y: endY }] : undefined,
         fillColor: isLine ? 'transparent'
@@ -1786,7 +2117,7 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
         shapeData.fontStyle = 'normal'
         shapeData.textDecoration = 'none'
         shapeData.textAlign = 'left'
-        shapeData.textColor = '#1e293b'
+        shapeData.textColor = blueprintMode ? '#f8fafc' : '#1e293b'
         shapeData.lineHeight = 1.4
       }
 
@@ -1881,6 +2212,8 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
 
   const handleShapePointerDown = useCallback((e: React.MouseEvent | React.TouchEvent, shape: DecorationShape) => {
     if (panMode || drawingMode) return
+    if ('button' in e && e.button !== 0) return
+    setMultiContextMenu(null)
     e.preventDefault()
     e.stopPropagation()
 
@@ -1919,7 +2252,7 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
       moveDx: 0,
       moveDy: 0,
       movingIds: new Set(draggingShapes.map(s => s.id))
-    })
+    }, e)
   }, [panMode, drawingMode, getSVGPoint, setSelectedShapeId, toggleShapeSelection, selectedShapeIds, shapes, startDrag])
 
   const handleResizePointerDown = useCallback((e: React.MouseEvent | React.TouchEvent, shape: DecorationShape, handle: HandlePosition) => {
@@ -1935,7 +2268,7 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
       startY: pt.y,
       origShape: { ...shape },
       handle
-    })
+    }, e)
   }, [getSVGPoint, startDrag])
 
   // ── Click on background to deselect ────────────────
@@ -1968,6 +2301,10 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
     if (shape.type !== 'textbox' && shape.type !== 'textbox-auto') return
     e.preventDefault()
     e.stopPropagation()
+    if (hasBindingTokens(shape.text)) {
+      toast.info("This text is bound to dynamic data. Click Unbind to edit freely.")
+      return
+    }
     setEditingShapeId(shape.id)
   }, [panMode, drawingMode])
 
@@ -2076,6 +2413,8 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
   // ── Escape key to cancel drawing ──────────────────
 
   useEffect(() => {
+    if (readOnly) return
+
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
       // Do not intercept keystrokes if the user is typing in an input, textarea, or contentEditable element.
@@ -2085,9 +2424,13 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
       }
 
       const state = useDecorationStore.getState()
+      const hasShapeSelection = Boolean(state.selectedShapeId || state.selectedShapeIds.length > 0)
 
       // ── Undo / Redo ───────────────────────────────────
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
+        if (state.activeMode === 'custom-format' && !hasShapeSelection) {
+          return
+        }
         if (state.canUndo()) {
           e.preventDefault()
           state.undoShapeAction()
@@ -2096,6 +2439,9 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
       }
 
       if ((e.metaKey || e.ctrlKey) && ((e.shiftKey && e.key.toLowerCase() === 'z') || e.key.toLowerCase() === 'y')) {
+        if (state.activeMode === 'custom-format' && !hasShapeSelection) {
+          return
+        }
         if (state.canRedo()) {
           e.preventDefault()
           state.redoShapeAction()
@@ -2116,7 +2462,7 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
       if (e.key === 'Delete' || e.key === 'Backspace') {
         // Delete multi-selected shapes
         if (state.selectedShapeIds.length > 0) {
-          state.selectedShapeIds.forEach(id => state.removeShape(id))
+          state.removeShapes(state.selectedShapeIds)
           state.clearMultiSelect()
           return
         }
@@ -2128,7 +2474,7 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [setDrawingInProgress, clearGestureCache])
+  }, [readOnly, setDrawingInProgress, clearGestureCache])
 
   // Sync drawingMode -> clear drawingInProgress if cancelled externally
   useEffect(() => {
@@ -2136,6 +2482,12 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
       setDrawingInProgress(null)
     }
   }, [drawingMode, setDrawingInProgress])
+
+  useEffect(() => {
+    if (selectedShapeIds.length <= 1) {
+      setMultiContextMenu(null)
+    }
+  }, [selectedShapeIds.length])
 
   // ── Determine cursor ──────────────────────────────
 
@@ -2157,6 +2509,26 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
     return [...shapes].filter(s => s.visible).sort((a, b) => a.zIndex - b.zIndex)
   }, [shapes])
 
+  const { behindChartShapes, behindLabelsShapes, behindTitleShapes, frontShapes } = React.useMemo(() => {
+    const behindChart: DecorationShape[] = []
+    const behindLabels: DecorationShape[] = []
+    const behindTitle: DecorationShape[] = []
+    const front: DecorationShape[] = []
+    for (const s of baseSortedShapes) {
+      const layer = getShapeLayer(s)
+      if (layer === 'behind-chart') behindChart.push(s)
+      else if (layer === 'behind-labels') behindLabels.push(s)
+      else if (layer === 'behind-title') behindTitle.push(s)
+      else front.push(s)
+    }
+    return {
+      behindChartShapes: behindChart,
+      behindLabelsShapes: behindLabels,
+      behindTitleShapes: behindTitle,
+      frontShapes: front,
+    }
+  }, [baseSortedShapes])
+
   // Merge drag state overrides for selection frame, handles, and non-move gestures
   const activeShapes = React.useMemo(() => {
     if (!dragState) return shapes
@@ -2173,9 +2545,61 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
     return activeShapes.find(s => s.id === selectedShapeId)
   }, [activeShapes, selectedShapeId])
 
-  const svgElement = (
+  const renderShapeGroup = (baseShape: DecorationShape) => {
+    const isMoving = dragState?.type === 'move' && (dragState.movingIds ? dragState.movingIds.has(baseShape.id) : dragState.shapeId === baseShape.id)
+    const moveTransform = isMoving && (dragState.moveDx || dragState.moveDy)
+      ? `translate(${dragState.moveDx || 0} ${dragState.moveDy || 0})`
+      : undefined
+    const shape = (!isMoving && dragState && dragState.type !== 'move' && dragState.shapeId === baseShape.id && dragState.currentShape)
+      ? dragState.currentShape
+      : baseShape
+
+    return (
+      <g
+        key={shape.id}
+        transform={moveTransform}
+        style={{
+          opacity: shape.locked ? 0.8 : 1,
+          pointerEvents: readOnly ? 'none' : 'auto', // Important: shapes catch clicks even if SVG doesn't
+          cursor: readOnly ? 'default' : (drawingMode ? 'crosshair' : (shape.locked ? 'default' : 'move'))
+        }}
+        onMouseDown={!readOnly ? ((e) => handleShapePointerDown(e, shape)) : undefined}
+        onTouchStart={!readOnly ? ((e) => handleShapePointerDown(e, shape)) : undefined}
+        onMouseEnter={!readOnly ? (() => { if (!dragState) setHoveredShapeId(shape.id) }) : undefined}
+        onMouseLeave={!readOnly ? (() => { if (!dragState) setHoveredShapeId(null) }) : undefined}
+        onClick={!readOnly ? ((e) => e.stopPropagation()) : undefined}
+        onDoubleClick={!readOnly ? ((e) => handleTextboxDoubleClick(e, shape)) : undefined}
+        onContextMenu={!readOnly ? ((e) => {
+          if (selectedShapeIds.length > 1 && selectedShapeIds.includes(shape.id)) {
+            e.preventDefault()
+            e.stopPropagation()
+            setMultiContextMenu({ x: e.clientX, y: e.clientY })
+          }
+        }) : undefined}
+      >
+        <ShapeSVG shape={shape} readOnly={readOnly} blueprintMode={blueprintMode} />
+
+        {/* Hover highlight — uses computed bounds */}
+        {!readOnly && !dragState && hoveredShapeId === shape.id && selectedShapeId !== shape.id && (() => {
+          const hb = getShapeBounds(shape)
+          const effectiveZoom = zoom < 1.0 ? Math.max(0.01, Math.sqrt(zoom)) : zoom
+          return (
+            <rect
+              x={hb.x - 3 / effectiveZoom} y={hb.y - 3 / effectiveZoom}
+              width={hb.width + 6 / effectiveZoom} height={hb.height + 6 / effectiveZoom}
+              fill="none" stroke="#f59e0b" strokeWidth={2 / effectiveZoom} strokeDasharray={`${4 / effectiveZoom},${3 / effectiveZoom}`}
+              rx={3 / effectiveZoom} pointerEvents="none" opacity={0.7}
+            />
+          )
+        })()}
+      </g>
+    )
+  }
+
+  const frontSvgElement = (
     <svg
       ref={svgRef}
+      data-deco-layer="front"
       className={`absolute inset-0 w-full h-full ${(!readOnly && drawingMode) ? 'outline-none focus:outline-none' : ''}`}
       viewBox={`0 0 ${containerWidth} ${containerHeight}`}
       style={{
@@ -2183,7 +2607,7 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
         // Exclusive Focus Mode: If a shape is selected, or we are drawing/dragging, 
         // the SVG catches ALL clicks and blocks the underlying format zones.
         pointerEvents: (!readOnly && !panMode && (drawingMode || dragState || marqueeState || selectedShapeId || selectedShapeIds.length > 0 || editingShapeId)) ? 'auto' : 'none',
-        zIndex: 20
+        zIndex: DECORATION_LAYER_Z_INDEX['front']
       }}
       // These events will only fire on the SVG itself when drawingMode is true OR during drag
       onMouseDown={(!readOnly && (drawingMode || dragState || marqueeState)) ? (handleCanvasPointerDown as any) : undefined}
@@ -2210,50 +2634,38 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
           This tiny invisible text forces Chrome to keep full-res rendering. */}
       <text x="0" y="0" fontSize="1" fill="rgba(0,0,0,0.01)" style={{ pointerEvents: 'none' }} aria-hidden="true">.</text>
 
-      {/* Shapes */}
-      {baseSortedShapes.map(baseShape => {
-        const isMoving = dragState?.type === 'move' && (dragState.movingIds ? dragState.movingIds.has(baseShape.id) : dragState.shapeId === baseShape.id)
-        const moveTransform = isMoving && (dragState.moveDx || dragState.moveDy)
-          ? `translate(${dragState.moveDx || 0} ${dragState.moveDy || 0})`
-          : undefined
-        const shape = (!isMoving && dragState && dragState.type !== 'move' && dragState.shapeId === baseShape.id && dragState.currentShape)
-          ? dragState.currentShape
-          : baseShape
-
+      {/* Shapes (Front layer) */}
+      {!readOnly && !dragState && selectedShapeIds.length > 1 && (() => {
+        const selectedIdSet = new Set(selectedShapeIds)
+        let gMinX = Infinity, gMinY = Infinity, gMaxX = -Infinity, gMaxY = -Infinity, count = 0
+        for (const s of activeShapes) {
+          if (!s.visible || !selectedIdSet.has(s.id)) continue
+          const b = getShapeBounds(s)
+          if (b.x < gMinX) gMinX = b.x
+          if (b.y < gMinY) gMinY = b.y
+          if (b.x + b.width > gMaxX) gMaxX = b.x + b.width
+          if (b.y + b.height > gMaxY) gMaxY = b.y + b.height
+          count++
+        }
+        if (count < 2) return null
         return (
-          <g
-            key={shape.id}
-            transform={moveTransform}
-            style={{
-              opacity: shape.locked ? 0.8 : 1,
-              pointerEvents: readOnly ? 'none' : 'auto', // Important: shapes catch clicks even if SVG doesn't
-              cursor: readOnly ? 'default' : (drawingMode ? 'crosshair' : (shape.locked ? 'default' : 'move'))
+          <rect
+            data-export-ignore="true"
+            x={gMinX - 4}
+            y={gMinY - 4}
+            width={Math.max(1, gMaxX - gMinX + 8)}
+            height={Math.max(1, gMaxY - gMinY + 8)}
+            fill="transparent"
+            pointerEvents="auto"
+            onContextMenu={(e) => {
+              e.preventDefault()
+              e.stopPropagation()
+              setMultiContextMenu({ x: e.clientX, y: e.clientY })
             }}
-            onMouseDown={!readOnly ? ((e) => handleShapePointerDown(e, shape)) : undefined}
-            onTouchStart={!readOnly ? ((e) => handleShapePointerDown(e, shape)) : undefined}
-            onMouseEnter={!readOnly ? (() => { if (!dragState) setHoveredShapeId(shape.id) }) : undefined}
-            onMouseLeave={!readOnly ? (() => { if (!dragState) setHoveredShapeId(null) }) : undefined}
-            onClick={!readOnly ? ((e) => e.stopPropagation()) : undefined}
-            onDoubleClick={!readOnly ? ((e) => handleTextboxDoubleClick(e, shape)) : undefined}
-          >
-            <ShapeSVG shape={shape} />
-
-            {/* Hover highlight — uses computed bounds */}
-            {!readOnly && !dragState && hoveredShapeId === shape.id && selectedShapeId !== shape.id && (() => {
-              const hb = getShapeBounds(shape)
-              const effectiveZoom = zoom < 1.0 ? Math.max(0.01, Math.sqrt(zoom)) : zoom
-              return (
-                <rect
-                  x={hb.x - 3 / effectiveZoom} y={hb.y - 3 / effectiveZoom}
-                  width={hb.width + 6 / effectiveZoom} height={hb.height + 6 / effectiveZoom}
-                  fill="none" stroke="#f59e0b" strokeWidth={2 / effectiveZoom} strokeDasharray={`${4 / effectiveZoom},${3 / effectiveZoom}`}
-                  rx={3 / effectiveZoom} pointerEvents="none" opacity={0.7}
-                />
-              )
-            })()}
-          </g>
+          />
         )
-      })}
+      })()}
+      {frontShapes.map(renderShapeGroup)}
 
       {/* Multi-select highlights */}
       {!readOnly && selectedShapeIds.length > 1 && selectedShapeIds.map(sid => {
@@ -2341,10 +2753,18 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
                 x={toolbarXPosition}
                 y={toolbarYPosition}
                 editingShapeId={editingShapeId}
-                onStartEditing={(id) => setEditingShapeId(id)}
+                onStartEditing={(id) => {
+                  const target = shapes.find(s => s.id === id)
+                  if (target && hasBindingTokens(target.text)) {
+                    toast.info("This text is bound to dynamic data. Click Unbind to edit freely.")
+                    return
+                  }
+                  setEditingShapeId(id)
+                }}
                 zoom={effectiveZoom}
                 containerWidth={containerWidth}
                 placement={isBelow ? 'below' : 'above'}
+                blueprintMode={blueprintMode}
               />
             )}
 
@@ -2629,28 +3049,74 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
     </svg>
   )
 
-  if (!readOnly && drawingMode) {
+  const renderLayerSvg = (layerShapes: DecorationShape[], layerName: 'behind-chart' | 'behind-labels' | 'behind-title') => {
+    if (layerShapes.length === 0) return null
     return (
-      <ContextMenu>
-        <ContextMenuTrigger asChild>
-          {svgElement}
-        </ContextMenuTrigger>
-        <ContextMenuContent>
-          <ContextMenuItem
-            onClick={() => {
-              setDrawingMode(null)
-              setDrawingInProgress(null)
-            }}
-          >
-            Unselect Tool
-          </ContextMenuItem>
-          <ContextMenuItem>
-            Cancel
-          </ContextMenuItem>
-        </ContextMenuContent>
-      </ContextMenu>
+      <svg
+        data-deco-layer={layerName}
+        className="absolute inset-0 w-full h-full"
+        viewBox={`0 0 ${containerWidth} ${containerHeight}`}
+        style={{
+          pointerEvents: 'none',
+          zIndex: DECORATION_LAYER_Z_INDEX[layerName],
+        }}
+      >
+        <text x="0" y="0" fontSize="1" fill="rgba(0,0,0,0.01)" style={{ pointerEvents: 'none' }} aria-hidden="true">.</text>
+        {layerShapes.map(renderShapeGroup)}
+      </svg>
     )
   }
 
-  return svgElement
+  const wrappedFrontSvg = (!readOnly && drawingMode) ? (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        {frontSvgElement}
+      </ContextMenuTrigger>
+      <ContextMenuContent>
+        <ContextMenuItem
+          onClick={() => {
+            setDrawingMode(null)
+            setDrawingInProgress(null)
+          }}
+        >
+          Unselect Tool
+        </ContextMenuItem>
+        <ContextMenuItem>
+          Cancel
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
+  ) : frontSvgElement
+
+  const layeredElements = (
+    <>
+      {renderLayerSvg(behindChartShapes, 'behind-chart')}
+      {renderLayerSvg(behindLabelsShapes, 'behind-labels')}
+      {renderLayerSvg(behindTitleShapes, 'behind-title')}
+      {wrappedFrontSvg}
+      {!readOnly && multiContextMenu && selectedShapeIds.length > 1 && (
+        <MultiSelectContextMenu
+          x={multiContextMenu.x}
+          y={multiContextMenu.y}
+          onCopy={() => useDecorationStore.getState().duplicateShapes(selectedShapeIds)}
+          onDelete={() => {
+            const store = useDecorationStore.getState()
+            store.removeShapes(selectedShapeIds)
+            store.clearMultiSelect()
+          }}
+          onClose={() => setMultiContextMenu(null)}
+        />
+      )}
+    </>
+  )
+
+  if (propBindingContext !== undefined) {
+    return (
+      <BindingContextProvider value={propBindingContext}>
+        {layeredElements}
+      </BindingContextProvider>
+    )
+  }
+
+  return layeredElements
 })

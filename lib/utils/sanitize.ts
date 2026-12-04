@@ -41,16 +41,31 @@ export function sanitizeHTML(html: string): string {
   });
 }
 
+const SVG_SANITIZE_CONFIG = {
+  USE_PROFILES: { svg: true, svgFilters: true },
+  FORBID_TAGS: ['script', 'foreignObject', 'use', 'iframe', 'object', 'embed'],
+  ALLOW_DATA_ATTR: false,
+}
+
 /**
- * Sanitizes an SVG string for safe inline rendering.
+ * Sanitizes an SVG string (or inner SVG fragment) for safe inline rendering.
  * More permissive than sanitizeHTML since SVG elements are needed.
  */
 export function sanitizeSVG(svg: string): string {
   if (!svg || typeof svg !== 'string') return '';
   if (typeof window === 'undefined') return fallbackServerSanitize(svg);
-  return DOMPurify.sanitize(svg, {
-    USE_PROFILES: { svg: true, svgFilters: true },
-    FORBID_TAGS: ['script', 'foreignObject', 'use', 'iframe', 'object', 'embed'],
-    ALLOW_DATA_ATTR: false,
-  });
+
+  const trimmed = svg.trim();
+  const hasRootSvg = /^<svg[\s>]/i.test(trimmed);
+  if (hasRootSvg) {
+    return DOMPurify.sanitize(svg, SVG_SANITIZE_CONFIG);
+  }
+
+  // Wrap inner SVG fragments (e.g. Iconify `body`: `<path .../>`) so DOMPurify
+  // parses them in the SVG namespace instead of stripping them as unknown HTML tags.
+  const wrapped = DOMPurify.sanitize(
+    `<svg xmlns="http://www.w3.org/2000/svg">${svg}</svg>`,
+    SVG_SANITIZE_CONFIG
+  );
+  return wrapped.replace(/^<svg[^>]*>/i, '').replace(/<\/svg>$/i, '');
 }

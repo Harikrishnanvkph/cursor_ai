@@ -49,6 +49,7 @@ const nextConfig = {
   },
   // Experimental features for better chunk handling
   experimental: {
+    proxyTimeout: 180_000,
     optimizePackageImports: ['lucide-react', '@radix-ui/react-icons', 'date-fns'],
     // Improve client-side navigation reliability
     optimisticClientCache: false,

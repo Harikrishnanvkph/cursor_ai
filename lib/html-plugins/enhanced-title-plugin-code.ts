@@ -15,7 +15,7 @@ const enhancedTitlePlugin = {
         titleConfig._originalDisplay = titleConfig.display;
         titleConfig.display = false;
 
-        const ctx = chart.ctx;
+        const ctx = (chart.$titleOverlayCanvas && chart.$titleOverlayCanvas.getContext('2d')) || chart.ctx;
         const chartArea = chart.chartArea;
         const font = titleConfig.font || {};
         const fontUtils = typeof window !== 'undefined' ? window.__chartFontUtils : null;

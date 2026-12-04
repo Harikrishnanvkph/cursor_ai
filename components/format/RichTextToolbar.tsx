@@ -209,7 +209,7 @@ export function RichTextToolbar({
 
     return (
       <div
-        className="flex flex-nowrap items-center gap-1 bg-white/95 backdrop-blur-sm opacity-100 rounded-xl shadow-xl border border-slate-200/90 p-1 shrink-0"
+        className="flex flex-nowrap items-center gap-1 bg-white opacity-100 rounded-xl shadow-lg border border-slate-200 p-1 shrink-0"
         onMouseDown={e => { e.stopPropagation(); e.preventDefault() }}
         onClick={e => e.stopPropagation()}
       >
@@ -326,7 +326,7 @@ export function RichTextToolbar({
 
   return (
     <div
-      className="flex flex-nowrap items-center gap-1 bg-white/95 backdrop-blur-sm opacity-100 rounded-xl shadow-xl border border-slate-200/90 p-1 shrink-0"
+      className="flex flex-nowrap items-center gap-1 bg-white opacity-100 rounded-xl shadow-lg border border-slate-200 p-1 shrink-0"
       onMouseDown={e => { e.stopPropagation(); e.preventDefault() }}
       onClick={e => e.stopPropagation()}
     >

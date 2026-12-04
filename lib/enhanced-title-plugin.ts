@@ -8,6 +8,7 @@ import {
   drawCanvasTextDecoration,
   withCanvasLetterSpacing,
 } from '@/lib/utils/font-decoration';
+import { getTitleOverlayCtx } from '@/lib/plugins/chart-layer-overlay';
 
 export const enhancedTitlePlugin: Plugin = {
   id: 'enhancedTitle',
@@ -26,7 +27,7 @@ export const enhancedTitlePlugin: Plugin = {
     titleConfig._originalDisplay = titleConfig.display;
     titleConfig.display = false;
     
-    const ctx = chart.ctx;
+    const ctx = getTitleOverlayCtx(chart);
     const chartArea = chart.chartArea;
     const font = titleConfig.font || {};
     const rawText = titleConfig.text || '';

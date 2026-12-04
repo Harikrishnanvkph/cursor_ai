@@ -39,6 +39,7 @@ import { ChartStyleService } from "./services/chart-style-service"
 import { ChartConfigService } from "./services/chart-config-service"
 import { createExpiringStorage } from "./storage-utils"
 import { useDecorationStore } from "./stores/decoration-store"
+import { ensurePointIds } from "./data-binding/data-normalizer"
 
 // Re-export types and constants for compatibility
 export type {
@@ -136,7 +137,7 @@ interface ChartStore {
   scatterBubbleDataBackup: ExtendedChartData | null;
   setCategoricalDataBackup: (data: ExtendedChartData | null) => void;
   setScatterBubbleDataBackup: (data: ExtendedChartData | null) => void;
-  datasetBackups: Map<number, { labels: string[], data: any[], backgroundColor: any, borderColor: any, pointImages: any[], pointImageConfig: any[] }>;
+  datasetBackups: Map<number, { labels: string[], data: any[], backgroundColor: any, borderColor: any, pointImages: any[], pointImageConfig: any[], pointIds?: string[], pointMetadata?: any[] }>;
 }
 
 // Create the store with persist middleware
@@ -225,7 +226,7 @@ export const useChartStore = create<ChartStore>()(
       fillArea: true,
       showBorder: true,
       showImages: true,
-      showLabels: false,
+      showLabels: true,
       hasJSON: false,
       currentSnapshotId: null, // Initialize to null
       // Original cloud dimensions - null for new charts, set when loaded from cloud
@@ -524,7 +525,7 @@ export const useChartStore = create<ChartStore>()(
           }, 0);
         }
       },
-      version: 5,
+      version: 6,
       migrate: (persistedState: any, version: number) => {
         let state = persistedState || {};
 
@@ -607,6 +608,38 @@ export const useChartStore = create<ChartStore>()(
               ...g,
               chartConfig: g.chartConfig || JSON.parse(JSON.stringify(globalConfig)),
             })),
+          };
+        }
+
+        // Migration for version 5 -> 6: Dynamic Data Binding Engine stable pointIds
+        // Backfill deterministic/stable pointIds onto all existing persisted datasets non-destructively
+        if (version < 6) {
+          const backfillPointIds = (data: any) => {
+            if (data?.datasets && Array.isArray(data.datasets)) {
+              return {
+                ...data,
+                datasets: data.datasets.map((ds: any, idx: number) => {
+                  const len = Array.isArray(ds?.data) ? ds.data.length : 0;
+                  if (len === 0) return ds;
+                  return {
+                    ...ds,
+                    pointIds: ensurePointIds(
+                      ds.pointIds,
+                      len,
+                      ds.sourceId || ds.label || `ds_${idx}`,
+                      false
+                    ),
+                  };
+                }),
+              };
+            }
+            return data;
+          };
+          state = {
+            ...state,
+            chartData: backfillPointIds(state.chartData),
+            singleModeData: backfillPointIds(state.singleModeData),
+            groupedModeData: backfillPointIds(state.groupedModeData),
           };
         }
 

@@ -21,7 +21,6 @@ export function TemplateSelectionModal({
 }: TemplateSelectionModalProps) {
   const {
     templates,
-    applyTemplate,
     updateTextArea,
     setContentTypePreferences: storeSetContentTypePreferences,
     setSectionNotes: storeSetSectionNotes
@@ -92,12 +91,15 @@ export function TemplateSelectionModal({
   }
 
   const handleSelect = () => {
-    if (selectedTemplate) {
-      const currentNotes = sectionNotes[selectedTemplate.id] || {}
+    if (!selectedTemplate) return
+    const tpl = selectedTemplate
+
+    useTemplateStore.getState().requestTemplateTransition(() => {
+      const currentNotes = sectionNotes[tpl.id] || {}
 
       // All areas are HTML by default
       const finalPreferences: Record<string, 'text' | 'html'> = {}
-      selectedTemplate.textAreas.forEach(textArea => {
+      tpl.textAreas.forEach(textArea => {
         finalPreferences[textArea.id] = 'html'
       })
 
@@ -110,20 +112,20 @@ export function TemplateSelectionModal({
 
       storeSetContentTypePreferences(finalPreferences)
       storeSetSectionNotes(finalNotes)
-      applyTemplate(selectedTemplate.id)
+      useTemplateStore.getState().performApplyTemplate(tpl.id)
 
       // Set all text areas to HTML contentType
       setTimeout(() => {
-        selectedTemplate.textAreas.forEach(textArea => {
+        tpl.textAreas.forEach(textArea => {
           updateTextArea(textArea.id, { contentType: 'html' })
         })
       }, 0)
 
       if (onSelect) {
-        onSelect(selectedTemplate)
+        onSelect(tpl)
       }
       onClose()
-    }
+    })
   }
 
   const handleCreateCustom = () => {

@@ -5,10 +5,15 @@ import type { TemplateLayout } from "@/lib/template-store"
 import { generateChartHTMLForTemplate, type HTMLExportOptions } from "@/lib/html-exporter"
 import type { TemplateExportOptions } from "./template-export-types"
 import { hexToRgba, getBackgroundSize } from "./canvas-utils"
-import { useDecorationStore } from "@/lib/stores/decoration-store"
-import { generateDecorationsSVGAsync, generateDecorationsCSS } from "./decoration-html-export"
+import { useDecorationStore, getShapeLayer } from "@/lib/stores/decoration-store"
+import { generateLayeredDecorationsSVGAsync, generateDecorationsCSS } from "./decoration-html-export"
 import { getPatternCSS } from "@/lib/utils"
 import { fetchImageAsBase64, embedImagesInHtmlString, generateGoogleFontLinks } from "@/lib/utils/html-export-utils"
+import {
+    buildBindingContext,
+    hasBindingTokens,
+    resolveTemplateString,
+} from "@/lib/data-binding"
 
 export const exportTemplateAsHTML = async (
     template: TemplateLayout,
@@ -33,6 +38,10 @@ export const exportTemplateAsHTML = async (
     }
     const visualSettings = (resolvedConfig as any)?.visualSettings ?? {}
 
+    const templateShapes = htmlOptions.decorationShapesOverride ?? useDecorationStore.getState().shapes
+    const hasBehindLabels = templateShapes.some(s => s.visible && getShapeLayer(s) === 'behind-labels')
+    const hasBehindTitle = templateShapes.some(s => s.visible && getShapeLayer(s) === 'behind-title')
+
     // Use the existing chart HTML export logic as the base
     const baseHtmlOptions: HTMLExportOptions = {
         title: template.name,
@@ -47,6 +56,8 @@ export const exportTemplateAsHTML = async (
         showBorder: visualSettings.showBorder,
         showImages: visualSettings.showImages ?? true,
         showLabels: visualSettings.showLabels ?? true,
+        hasBehindLabels,
+        hasBehindTitle,
         fileName: `${fileName}.html`,
         template: "standard", // Use standard template as base
         ...(hasOverrideState ? {
@@ -195,15 +206,37 @@ export const exportTemplateAsHTML = async (
     const fontFamilies = template.textAreas.map(ta => ta.style?.fontFamily)
     const googleFontLinks = generateGoogleFontLinks(fontFamilies)
 
-    // Render decoration shapes asynchronously (with base64 embedded shape images)
-    const decorationsSVG = await generateDecorationsSVGAsync(
-        htmlOptions.decorationShapesOverride ?? useDecorationStore.getState().shapes,
+    // Build deterministic BindingContext matching the exact data being exported
+    const bindingChartData = htmlOptions.chartDataOverride ?? chartData ?? storeState.chartData
+    const bindingChartType = htmlOptions.chartTypeOverride ?? storeState.chartType
+    const bindingChartMode =
+        htmlOptions.chartModeOverride ??
+        (hasOverrideState
+            ? ((bindingChartData?.datasets?.length || 0) > 1 ? 'grouped' : 'single')
+            : storeState.chartMode)
+
+    const bindingContext = buildBindingContext({
+        chartType: bindingChartType,
+        chartData: bindingChartData,
+        chartConfig: resolvedConfig,
+        chartMode: bindingChartMode,
+        activeDatasetIndex: hasOverrideState ? 0 : storeState.activeDatasetIndex,
+        activeGroupId: hasOverrideState ? 'default' : storeState.activeGroupId,
+        chartTitle: hasOverrideState ? template.name : storeState.chartTitle,
+        legendFilter: hasOverrideState ? { datasets: {}, slices: {} } : storeState.legendFilter,
+        contentPackage: htmlOptions.contentPackageOverride ?? null,
+    })
+
+    // Render decoration shapes asynchronously into 4 layers (resolving dynamic bindings + base64 embedding images)
+    const layeredDecos = await generateLayeredDecorationsSVGAsync(
+        templateShapes,
         template.width,
-        template.height
+        template.height,
+        bindingContext
     )
 
-    // Asynchronously process text areas (embedded base64 images and full CSS properties)
-    const processedTextAreas = await Promise.all(
+    // Asynchronously process text areas (resolving bindings + embedded base64 images + full CSS properties)
+    const processedTextAreas = (await Promise.all(
         template.textAreas
             .filter(ta => ta.visible)
             .map(async textArea => {
@@ -211,8 +244,19 @@ export const exportTemplateAsHTML = async (
                 const contentClass = isHTML ? 'html-content' : 'text-content'
                 const backgroundCSS = getTextAreaBackgroundCSS(textArea)
 
-                // Convert inline images in text area content to base64
+                // Resolve dynamic {{...}} binding tokens first
                 let processedContent = textArea.content || ''
+                if (hasBindingTokens(processedContent)) {
+                    const res = resolveTemplateString(processedContent, bindingContext, {
+                        escapeHtmlValues: isHTML,
+                    })
+                    if (res.allRecordsMissing && textArea.missingBehavior === 'hide') {
+                        return ''
+                    }
+                    processedContent = res.text
+                }
+
+                // Convert inline images in text area content to base64
                 if (isHTML && processedContent.includes('<img')) {
                     processedContent = await embedImagesInHtmlString(processedContent)
                 }
@@ -254,7 +298,7 @@ export const exportTemplateAsHTML = async (
                 ">${processedContent}</div>
               `
             })
-    )
+    )).filter(Boolean)
 
     // Create template-specific HTML structure
     const html = `<!DOCTYPE html>
@@ -323,7 +367,6 @@ export const exportTemplateAsHTML = async (
             background: transparent;
             border-radius: 0px;
             overflow: hidden;
-            z-index: 10;
         }
 
         .chart-canvas {
@@ -338,7 +381,7 @@ export const exportTemplateAsHTML = async (
             padding: 8px;
             box-sizing: border-box;
             border-radius: 0px;
-            z-index: 30;
+            z-index: 15;
         }
         
         .text-area.text-content {
@@ -521,11 +564,14 @@ export const exportTemplateAsHTML = async (
 </head>
 <body>
     <div class="template-container" style="${getTemplateBackgroundCSS()}">
-        <div class="chart-area" style="position: absolute; left: ${template.chartArea.x}px; top: ${template.chartArea.y}px; width: ${template.chartArea.width}px; height: ${template.chartArea.height}px; z-index: 10;">
+        ${layeredDecos.behindChart}
+        <div class="chart-area" style="position: absolute; left: ${template.chartArea.x}px; top: ${template.chartArea.y}px; width: ${template.chartArea.width}px; height: ${template.chartArea.height}px;">
             ${chartComponents.chartContainer}
         </div>
+        ${layeredDecos.behindLabels}
+        ${layeredDecos.behindTitle}
         ${processedTextAreas.join('')}
-        ${decorationsSVG}
+        ${layeredDecos.front}
     </div>
 
     <script>

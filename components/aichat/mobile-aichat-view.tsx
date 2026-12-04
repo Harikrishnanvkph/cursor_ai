@@ -26,6 +26,7 @@ import { PromptTemplate, ChatWindow } from "@/components/aichat"
 import { SaveChartDialog } from "@/components/ui/save-chart-dialog"
 import { ChartTypeSelector } from "@/components/chart-preview/chart-type-selector"
 import { UpgradeProDialog } from "@/components/dialogs/upgrade-pro-dialog"
+import { ModeChangeConfirmDialog } from "@/components/dialogs/mode-change-confirm-dialog"
 import { useChartStore } from "@/lib/chart-store"
 import { useChatStore } from "@/lib/chat-store"
 import { useTemplateStore } from "@/lib/template-store"
@@ -149,10 +150,22 @@ export function MobileAiChatView({
   const [shareExpanded, setShareExpanded] = useState(false)
   const [isSharingLink, setIsSharingLink] = useState(false)
 
-  const { editorMode, currentTemplate, templateInBackground } = useTemplateStore(useShallow(s => ({
+  const {
+    editorMode,
+    currentTemplate,
+    templateInBackground,
+    showModeChangeConfirm,
+    setModeChangeConfirm,
+    confirmModeChange,
+    cancelModeChange,
+  } = useTemplateStore(useShallow(s => ({
     editorMode: s.editorMode,
     currentTemplate: s.currentTemplate,
     templateInBackground: s.templateInBackground,
+    showModeChangeConfirm: s.showModeChangeConfirm,
+    setModeChangeConfirm: s.setModeChangeConfirm,
+    confirmModeChange: s.confirmModeChange,
+    cancelModeChange: s.cancelModeChange,
   })))
 
   const hasVisualContent = Boolean(
@@ -426,10 +439,12 @@ export function MobileAiChatView({
                   <button
                     onClick={(e) => {
                       e.stopPropagation()
-                      const templateStore = useTemplateStore.getState()
-                      templateStore.setGenerateMode('format')
-                      templateStore.setEditorMode('template')
-                      useFormatGalleryStore.getState().openGallery()
+                      useTemplateStore.getState().requestTemplateTransition(() => {
+                        const templateStore = useTemplateStore.getState()
+                        templateStore.setGenerateMode('format')
+                        templateStore.performEditorModeChange('template')
+                        useFormatGalleryStore.getState().openGallery()
+                      })
                     }}
                     className={`flex-1 py-1 text-[11px] font-semibold rounded-full transition-colors text-center antialiased subpixel-antialiased ${
                       editorMode === 'template'
@@ -1282,6 +1297,14 @@ export function MobileAiChatView({
         isSaving={isSaving}
         onSave={handleSaveChart}
         onCancel={() => setShowSaveChartDialog(false)}
+      />
+
+      {/* Mode Change Confirmation Dialog for Mobile Viewport */}
+      <ModeChangeConfirmDialog
+        open={showModeChangeConfirm}
+        onOpenChange={setModeChangeConfirm}
+        onConfirm={confirmModeChange}
+        onCancel={cancelModeChange}
       />
 
       {/* Upgrade Pro Dialog for Mobile Viewport */}

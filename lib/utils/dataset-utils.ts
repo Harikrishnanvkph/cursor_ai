@@ -1,4 +1,6 @@
 import { ExtendedChartData } from '../chart-defaults';
+import type { NormalizedPointMeta } from '../data-binding/binding-types';
+import { ensurePointIds } from '../data-binding/data-normalizer';
 
 // Helper interface for dataset transformations
 export interface PairedPoint {
@@ -9,6 +11,8 @@ export interface PairedPoint {
     borderColor: string
     image: string | null
     imageConfig: any | null
+    pointId: string
+    pointMeta: NormalizedPointMeta
 }
 
 // Minimal interface for the store state needed by transformations
@@ -67,15 +71,18 @@ export const applyDatasetTransformation = (
         backupDatasetState(index);
     }
 
-    // Map to paired format
+    // Map to paired format (preserving stable pointIds and pointMetadata)
+    const ensuredIds = ensurePointIds(dataset.pointIds, dataset.data.length, `ds_${index}`, true);
     const paired: PairedPoint[] = dataset.data.map((value: any, i: number) => ({
-        label: (chartData.labels?.[i] as string) || `Point ${i + 1}`,
+        label: (dataset.sliceLabels?.[i] ?? (chartData.labels?.[i] as string)) || `Point ${i + 1}`,
         value: typeof value === 'number' ? value : (value as any)?.y || 0,
         originalValue: value,
         color: Array.isArray(dataset.backgroundColor) ? dataset.backgroundColor[i] : (dataset.backgroundColor as string),
         borderColor: Array.isArray(dataset.borderColor) ? dataset.borderColor[i] : (dataset.borderColor as string),
         image: dataset.pointImages?.[i] || null, // Type assertion handled by optional chaining and fallback
-        imageConfig: dataset.pointImageConfig?.[i] || null
+        imageConfig: dataset.pointImageConfig?.[i] || null,
+        pointId: ensuredIds[i],
+        pointMeta: dataset.pointMetadata?.[i] ? { ...dataset.pointMetadata[i] } : {}
     }));
 
     // Apply transformation
@@ -94,6 +101,8 @@ export const applyDatasetTransformation = (
                     borderColor: transformed.map(p => p.borderColor),
                     pointImages: transformed.map(p => p.image),
                     pointImageConfig: transformed.map(p => p.imageConfig),
+                    pointIds: transformed.map(p => p.pointId),
+                    pointMetadata: transformed.map(p => p.pointMeta),
                     // Update sliceLabels for single mode datasets to match the new order/set
                     sliceLabels: transformed.map(p => p.label)
                 } : d

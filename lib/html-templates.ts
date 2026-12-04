@@ -1,7 +1,8 @@
 import { type HTMLExportOptions } from "./html-exporter";
 import { generateCompletePluginSystem } from "./html-plugins";
 import { useDecorationStore } from "@/lib/stores/decoration-store";
-import { generateDecorationsSVG, generateDecorationsCSS } from "@/lib/template-export/decoration-html-export";
+import { generateLayeredDecorationsSVG, generateDecorationsCSS } from "@/lib/template-export/decoration-html-export";
+import { buildBindingContext } from "@/lib/data-binding";
 import { collectAllChartFonts, generateGoogleFontHeadTags, sanitizeScalesCustomPadding } from "./html-exporter/html-export-font-utils";
 import {
   generateNumberFormatHelpersJS,
@@ -337,6 +338,9 @@ function generateChartScript(chartData: any, chartConfig: any, chartType: string
                 plugins: (window['chartjs-plugin-annotation'] ? [window['chartjs-plugin-annotation']] : [])
             });
             window.chart = chart;
+            if (typeof window.__attachChartLayerOverlays === 'function') {
+                window.__attachChartLayerOverlays(chart);
+            }
         }
 
         // Wait for web fonts before rendering to canvas
@@ -446,10 +450,27 @@ export const plainTemplate: HTMLTemplate = {
     }
 
     // Collect and link all Google Fonts used in chart and textboxes
-    const decorationShapes = useDecorationStore.getState().shapes || [];
+    const decorationShapes = options.decorationShapesOverride ?? (useDecorationStore.getState().shapes || []);
     const allFonts = collectAllChartFonts(chartConfig, chartData, decorationShapes);
     const googleFontsHTML = generateGoogleFontHeadTags(allFonts);
     sanitizeScalesCustomPadding(chartConfig?.scales);
+    const layeredDecos = decorationShapes.length > 0
+      ? generateLayeredDecorationsSVG(
+          decorationShapes,
+          width || 800,
+          height || 600,
+          buildBindingContext({
+            chartType,
+            chartData,
+            chartConfig,
+            chartMode: (chartData?.datasets?.length || 0) > 1 ? 'grouped' : 'single',
+            activeDatasetIndex: 0,
+            contentPackage: options.contentPackageOverride ?? null,
+          })
+        )
+      : null;
+    const showLabelOverlay = Boolean(layeredDecos?.hasBehindLabels);
+    const showTitleOverlay = Boolean(layeredDecos?.hasBehindTitle || layeredDecos?.hasBehindLabels);
 
     return `<!DOCTYPE html>
 <html lang="en">
@@ -478,7 +499,6 @@ ${googleFontsHTML ? googleFontsHTML + '\n' : ''}    <script src="https://cdn.jsd
         .chart-wrapper {
             position: absolute;
             inset: 0;
-            z-index: 1;
             width: 100%;
             height: 100%;
             background: transparent;
@@ -494,8 +514,13 @@ ${googleFontsHTML ? googleFontsHTML + '\n' : ''}    <script src="https://cdn.jsd
     <div class="chart-container">
         ${backgroundLayerHTML}
         <div class="chart-wrapper">
-            <canvas id="chartCanvas" width="${width}" height="${height}" style="position: relative; z-index: 1;"></canvas>
-            ${useDecorationStore.getState().shapes?.length ? generateDecorationsSVG(useDecorationStore.getState().shapes, width || 800, height || 600) : ''}
+            ${layeredDecos?.behindChart || ''}
+            <canvas id="chartCanvas" width="${width}" height="${height}" style="position: relative; z-index: 4;"></canvas>
+            ${layeredDecos?.behindLabels || ''}
+            ${showLabelOverlay ? `<canvas id="chartLabelOverlayCanvas" width="${width}" height="${height}" style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 10;"></canvas>` : ''}
+            ${layeredDecos?.behindTitle || ''}
+            ${showTitleOverlay ? `<canvas id="chartTitleOverlayCanvas" width="${width}" height="${height}" style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 14;"></canvas>` : ''}
+            ${layeredDecos?.front || ''}
         </div>
     </div>
     <script>${generateChartScript(chartData, chartConfig, chartType, options, legendConfig)}</script>

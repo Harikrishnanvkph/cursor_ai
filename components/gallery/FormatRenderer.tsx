@@ -1,6 +1,7 @@
 "use client"
 
 import { sanitizeHTML, sanitizeSVG } from "@/lib/utils/sanitize"
+import { generateLayeredDecorationsSVG } from "@/lib/template-export/decoration-html-export"
 
 /**
  * FormatRenderer
@@ -17,7 +18,10 @@ import { sanitizeHTML, sanitizeSVG } from "@/lib/utils/sanitize"
  */
 
 import React, { useMemo, useRef, useCallback, useEffect, useState } from "react"
+import { createPortal } from "react-dom"
 import { useShallow } from "zustand/react/shallow"
+import { useCanvasOverlay } from "@/components/shared/canvas-overlay-context"
+import { ensureZoneFontsLoaded } from "@/lib/typography-registry"
 
 import type {
   RenderedFormat,
@@ -32,13 +36,43 @@ import type {
 } from "@/lib/format-types"
 import { useFormatGalleryStore } from "@/lib/stores/format-gallery-store"
 import { useFormatHoverStore } from "@/lib/stores/format-hover-store"
-import { useDecorationStore } from "@/lib/stores/decoration-store"
+import { useDecorationStore, getShapeLayer } from "@/lib/stores/decoration-store"
+import {
+  BindingContextProvider,
+  buildBindingContext,
+  expressionToConfig,
+  hasBindingTokens,
+  resolveBindingConfig,
+  resolveRecordMonogram,
+  resolveTemplateString,
+  useBindingContext,
+  type NormalizedBindingContext,
+} from "@/lib/data-binding"
 import { FormatZoneToolbar } from "@/components/format/FormatZoneToolbar"
 import { ChartGenerator } from "@/lib/chart_generator"
 import { getPatternCSS } from "@/lib/utils"
 import { getProxiedImageUrl, quantizeImageWidth } from "@/lib/utils/image-proxy-utils"
 import { trackUnsplashDownload } from "@/lib/utils/unsplash-utils"
+import {
+  BOX_SHADOW_CSS,
+  buildZoneBgLayerCSS,
+  buildZoneSurfaceCSS,
+  computeAutoFitFontSize,
+  computeAutoFitSingleLineWidth,
+  resolveBgColorWithOpacity,
+  type BoxShadowToken,
+} from "@/lib/format-text-fit"
+import {
+  getImageShapeCSS,
+  getImageShapeGeometry,
+  getImageShapeShadowCSS,
+  hasExceededDragThreshold,
+  isAspectLockedImageShape,
+  resizeRectWithAspect,
+} from "@/lib/format-image-shapes"
+import { PolygonOutlineSvg } from "@/components/format-builder/image-shape-icon"
 import { Maximize2, X, Move } from "lucide-react"
+import { toast } from "sonner"
 
 // ========================================
 // COLLISION-AWARE RESIZE HELPERS
@@ -146,11 +180,21 @@ function clampResizeWithCollisions(
     height: Math.round(height)
   }
 
-  // Safety pass: verify clamped result against all obstacles
-  for (const b of obstacles) {
-    if (checkRectOverlap(result, b)) {
-      return startRect
+  // Safety pass: if clamped result overlaps an obstacle, binary-search along startRect -> result for the farthest collision-free stop
+  const hasOverlap = (r: Rect) => obstacles.some(b => checkRectOverlap(r, b))
+  if (hasOverlap(result)) {
+    let lo = 0, hi = 1, best = startRect
+    for (let i = 0; i < 10; i++) {
+      const mid = (lo + hi) / 2
+      const cand: Rect = {
+        x: Math.round(startRect.x + (result.x - startRect.x) * mid),
+        y: Math.round(startRect.y + (result.y - startRect.y) * mid),
+        width: Math.round(startRect.width + (result.width - startRect.width) * mid),
+        height: Math.round(startRect.height + (result.height - startRect.height) * mid),
+      }
+      if (!hasOverlap(cand)) { best = cand; lo = mid } else { hi = mid }
     }
+    return best
   }
 
   return result
@@ -326,6 +370,12 @@ interface FormatRendererProps {
   renderLocalCanvas?: boolean
   /** Isolate ChartGenerator from global Zustand stores while preserving tooltips & animations */
   isolatedChart?: boolean
+  /** Optional explicit BindingContext (isolates Gallery, Board, and Share previews from global store) */
+  bindingContext?: NormalizedBindingContext | null
+  /** Force-enable chart label overlay canvas (used when decorations are rendered externally) */
+  enableLabelOverlay?: boolean
+  /** Force-enable chart title overlay canvas (used when decorations are rendered externally) */
+  enableTitleOverlay?: boolean
 }
 
 export const FormatRenderer = React.memo(function FormatRenderer({
@@ -338,9 +388,35 @@ export const FormatRenderer = React.memo(function FormatRenderer({
   zoomLevel = 1,
   renderLocalCanvas = false,
   isolatedChart = false,
+  bindingContext: propBindingContext,
+  enableLabelOverlay,
+  enableTitleOverlay,
 }: FormatRendererProps) {
   const { skeleton, renderedZones, colorPalette } = rendered
   const { width, height } = skeleton.dimensions
+  const parentBindingContext = useBindingContext()
+  const overlay = useCanvasOverlay()
+
+  // Derive fallback isolated binding context from this format's own chart zone when no parent/prop context is provided
+  const fallbackBindingContext = useMemo<NormalizedBindingContext | null>(() => {
+    if (propBindingContext || parentBindingContext) return null
+    const chartZone = renderedZones.find((rz) => rz.zone.type === 'chart')
+    const chartData = chartZone?.resolvedChartData
+    if (!chartData || !Array.isArray(chartData.datasets)) return null
+    return buildBindingContext({
+      chartType: chartZone?.resolvedChartType || rendered.chartType || 'bar',
+      chartData,
+      chartConfig: chartZone?.resolvedChartConfig || {},
+      chartMode: chartData.datasets.length > 1 ? 'grouped' : 'single',
+      activeDatasetIndex: 0,
+    })
+  }, [propBindingContext, parentBindingContext, renderedZones, rendered.chartType])
+
+  const effectiveBindingContext = propBindingContext ?? parentBindingContext ?? fallbackBindingContext
+
+  useEffect(() => {
+    ensureZoneFontsLoaded(renderedZones.map(rz => rz.zone))
+  }, [renderedZones])
   const {
     selectedZoneId,
     setSelectedZoneId,
@@ -354,10 +430,34 @@ export const FormatRenderer = React.memo(function FormatRenderer({
     isResizeMode: s.isResizeMode,
     setResizeMode: s.setResizeMode,
   })))
-  const { setSelectedShapeId, drawingMode } = useDecorationStore(useShallow(s => ({
+  const { selectedShapeId, selectedShapeIds, setSelectedShapeId, drawingMode } = useDecorationStore(useShallow(s => ({
+    selectedShapeId: s.selectedShapeId,
+    selectedShapeIds: s.selectedShapeIds,
     setSelectedShapeId: s.setSelectedShapeId,
     drawingMode: s.drawingMode,
   })))
+
+  // Selecting a decoration clears any active format zone selection (and hides FormatZoneToolbar)
+  useEffect(() => {
+    if (!interactive) return
+    if (selectedShapeId || selectedShapeIds.length > 0) {
+      setSelectedZoneId(null)
+      setEditingZoneId(null)
+    }
+  }, [interactive, selectedShapeId, selectedShapeIds.length, setSelectedZoneId, setEditingZoneId])
+
+  // Escape key dismisses active zone selection & floating toolbar
+  useEffect(() => {
+    if (!interactive || !selectedZoneId) return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectedZoneId(null)
+        setEditingZoneId(null)
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [interactive, selectedZoneId, setSelectedZoneId, setEditingZoneId])
 
   const scaledW = width * scale
   const scaledH = height * scale
@@ -385,6 +485,7 @@ export const FormatRenderer = React.memo(function FormatRenderer({
   }, [interactive, panMode, setSelectedZoneId, setSelectedShapeId, setEditingZoneId])
 
   return (
+    <BindingContextProvider value={effectiveBindingContext}>
     <div
       className={`relative overflow-hidden ${className}`}
       style={{
@@ -396,54 +497,98 @@ export const FormatRenderer = React.memo(function FormatRenderer({
       onClick={handleBgClick}
     >
       {/* Clean Minimized Resize & Move Mode Canvas Indicator */}
-      {interactive && isResizeMode && (
-        <div
-          data-export-ignore="true"
-          className="absolute z-50 flex items-center gap-1.5 px-3 py-1.5 bg-gray-900/90 text-white text-xs rounded-full shadow-lg backdrop-blur-sm pointer-events-auto select-none border border-white/15 whitespace-nowrap"
-          style={{
-            top: 12 / (zoomLevel || scale || 1),
-            left: '50%',
-            transform: `translateX(-50%) scale(${1 / (zoomLevel || scale || 1)})`,
-            transformOrigin: 'top center',
-          }}
-        >
-          <Maximize2 className="h-3.5 w-3.5 text-blue-400" />
-          <span className="font-medium">Resize &amp; Move</span>
-          <span className="text-gray-400 text-[11px] hidden sm:inline">• Drag zone to move, edges to resize</span>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation()
-              setResizeMode(false)
-            }}
-            className="ml-1 p-0.5 rounded-full hover:bg-white/20 text-gray-300 hover:text-white transition-colors"
-            title="Exit Resize Mode"
+      {interactive && isResizeMode && (() => {
+        const isPortaled = Boolean(overlay?.container)
+        const banner = (
+          <div
+            data-export-ignore="true"
+            className="absolute z-50 flex items-center gap-1.5 px-3 py-1.5 bg-gray-900/95 text-white text-xs rounded-full shadow-lg pointer-events-auto select-none border border-white/15 whitespace-nowrap"
+            style={
+              isPortaled
+                ? {
+                    top: 12,
+                    left: '50%',
+                    transform: 'translateX(-50%)',
+                  }
+                : {
+                    top: 12 / (zoomLevel || scale || 1),
+                    left: '50%',
+                    transform: `translateX(-50%) scale(${1 / (zoomLevel || scale || 1)})`,
+                    transformOrigin: 'top center',
+                  }
+            }
           >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
+            <Maximize2 className="h-3.5 w-3.5 text-blue-400" strokeWidth={1.8} />
+            <span className="font-medium">Resize &amp; Move</span>
+            <span className="text-gray-400 text-[11px] hidden sm:inline">• Drag zone to move, edges to resize</span>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                setResizeMode(false)
+              }}
+              className="ml-1 p-0.5 rounded-full hover:bg-white/20 text-gray-300 hover:text-white transition-colors"
+              title="Exit Resize Mode"
+            >
+              <X className="h-3.5 w-3.5" strokeWidth={1.8} />
+            </button>
+          </div>
+        )
+        return isPortaled && overlay?.container
+          ? createPortal(banner, overlay.container)
+          : banner
+      })()}
 
       {/* Render zones in order (background first, then content, then decorations) */}
-      {renderedZones
-        .filter(rz => (rz.zone as any).visible !== false)
-        .sort((a, b) => zoneOrder(a.zone.type) - zoneOrder(b.zone.type))
-        .map((rz, idx) => (
-          <ZoneView
-            key={rz.zone.id || idx}
-            renderedZone={rz}
-            scale={scale}
-            palette={colorPalette}
-            canvasWidth={width}
-            canvasHeight={height}
-            interactive={interactive}
-            forceRealChart={forceRealChart}
-            zoomLevel={zoomLevel}
-            renderLocalCanvas={renderLocalCanvas}
-            isolatedChart={isolatedChart}
-            allObstacles={allObstacles}
-          />
-        ))}
+      {(() => {
+        const skDecos = Array.isArray((skeleton as any)?.decorations) ? (skeleton as any).decorations : []
+        const skHasBehindLabels = skDecos.some((s: any) => s?.visible && getShapeLayer(s) === 'behind-labels')
+        const skHasBehindTitle = skDecos.some((s: any) => s?.visible && getShapeLayer(s) === 'behind-title')
+        const zoneLabelOverlay = enableLabelOverlay ?? (renderLocalCanvas ? skHasBehindLabels : undefined)
+        const zoneTitleOverlay = enableTitleOverlay ?? (renderLocalCanvas ? (skHasBehindTitle || skHasBehindLabels) : undefined)
+        return renderedZones
+          .filter(rz => (rz.zone as any).visible !== false)
+          .sort((a, b) => zoneOrder(a.zone.type) - zoneOrder(b.zone.type))
+          .map((rz, idx) => (
+            <ZoneView
+              key={rz.zone.id || idx}
+              renderedZone={rz}
+              scale={scale}
+              palette={colorPalette}
+              canvasWidth={width}
+              canvasHeight={height}
+              interactive={interactive}
+              forceRealChart={forceRealChart}
+              zoomLevel={zoomLevel}
+              renderLocalCanvas={renderLocalCanvas}
+              isolatedChart={isolatedChart}
+              allObstacles={allObstacles}
+              enableLabelOverlay={zoneLabelOverlay}
+              enableTitleOverlay={zoneTitleOverlay}
+            />
+          ))
+      })()}
+
+      {/* Non-interactive static decorations preview for card/board renderers where DecorationShapeRenderer is not mounted */}
+      {renderLocalCanvas && Array.isArray((skeleton as any)?.decorations) && (skeleton as any).decorations.length > 0 && (() => {
+        const layered = generateLayeredDecorationsSVG((skeleton as any).decorations, width, height, effectiveBindingContext)
+        return (
+          <>
+            {layered.behindChart && (
+              <div className="pointer-events-none absolute inset-0 z-[1]" dangerouslySetInnerHTML={{ __html: layered.behindChart }} />
+            )}
+            {layered.behindLabels && (
+              <div className="pointer-events-none absolute inset-0 z-[8]" dangerouslySetInnerHTML={{ __html: layered.behindLabels }} />
+            )}
+            {layered.behindTitle && (
+              <div className="pointer-events-none absolute inset-0 z-[12]" dangerouslySetInnerHTML={{ __html: layered.behindTitle }} />
+            )}
+            {layered.front && (
+              <div className="pointer-events-none absolute inset-0 z-[20]" dangerouslySetInnerHTML={{ __html: layered.front }} />
+            )}
+          </>
+        )
+      })()}
 
       {/* Floating toolbar for selected text/stat zone (hidden in resize mode) */}
       {interactive && !isResizeMode && selectedZoneId && (() => {
@@ -468,19 +613,20 @@ export const FormatRenderer = React.memo(function FormatRenderer({
         )
       })()}
     </div>
+    </BindingContextProvider>
   )
 })
 
-/** Render order: background → decoration → chart → text → stat */
+/** Render order: background → decoration → chart → image → text/stat */
 function zoneOrder(type: string): number {
   switch (type) {
     case 'background': return 0
-    case 'decoration': return 1
-    case 'chart': return 2
-    case 'image': return 3
-    case 'text': return 4
-    case 'stat': return 5
-    default: return 6
+    case 'decoration': return 2
+    case 'chart': return 4
+    case 'image': return 5
+    case 'text': return 15
+    case 'stat': return 15
+    default: return 15
   }
 }
 
@@ -500,6 +646,8 @@ interface ZoneViewProps {
   renderLocalCanvas?: boolean
   isolatedChart?: boolean
   allObstacles?: Obstacle[]
+  enableLabelOverlay?: boolean
+  enableTitleOverlay?: boolean
 }
 
 function ZoneView({
@@ -513,7 +661,9 @@ function ZoneView({
   zoomLevel,
   renderLocalCanvas,
   isolatedChart,
-  allObstacles = []
+  allObstacles = [],
+  enableLabelOverlay,
+  enableTitleOverlay,
 }: ZoneViewProps) {
   const { zone } = renderedZone
 
@@ -526,66 +676,32 @@ function ZoneView({
   const pos = zone.position
   if (!pos) return null
 
-  // Background helper
-  const getZoneBackgroundStyle = (): React.CSSProperties => {
-    const zStyle: any = (zone as any).style || {}
-    const isTrans = zStyle.bgType === 'transparent' || zStyle.backgroundColor === 'transparent' || zStyle.bgColor === 'transparent'
-    if (isTrans) return { backgroundColor: 'transparent' }
+  // Gradient / image zone backgrounds render cleanly without double-painting solid backgroundColor
+  const zStyle: any = (zone as any).style || {}
+  const zBgLayer = buildZoneBgLayerCSS(zStyle, getProxiedImageUrl)
+  const zRadius = zStyle.borderRadius ?? (zone as any).chartConfig?.borderRadius
+  const zShadowToken = (zStyle.boxShadow ?? (zone as any).chartConfig?.boxShadow) as BoxShadowToken | undefined
+  const imgShapeGeom = zone.type === 'image' ? getImageShapeGeometry(zStyle.shape, zRadius, scale) : null
+  const imgShadow = zone.type === 'image' ? getImageShapeShadowCSS(zStyle.shape, zShadowToken) : null
+  const zBoxShadow = zone.type === 'image'
+    ? imgShadow?.boxShadow
+    : (zShadowToken && zShadowToken !== 'none' ? BOX_SHADOW_CSS[zShadowToken] : undefined)
+  const borderRadiusCss = zone.type === 'image'
+    ? (imgShapeGeom?.kind === 'radius' ? imgShapeGeom.borderRadiusCss : undefined)
+    : (typeof zRadius === 'number' && zRadius > 0 ? `${zRadius * scale}px` : undefined)
 
-    const bgType = zStyle.bgType || (zStyle.backgroundColor || zStyle.bgColor ? 'color' : 'transparent')
-    if (bgType === 'transparent') return { backgroundColor: 'transparent' }
-
-    const opacity = (zStyle.bgOpacity ?? 100) / 100
-    const hexToRgba = (hex: string, op: number) => {
-      const h = hex.replace('#', '')
-      if (h.length !== 6) return hex
-      const r = parseInt(h.substring(0, 2), 16)
-      const g = parseInt(h.substring(2, 4), 16)
-      const b = parseInt(h.substring(4, 6), 16)
-      return `rgba(${r}, ${g}, ${b}, ${op})`
-    }
-
-    if (bgType === 'color') {
-      return { backgroundColor: hexToRgba(zStyle.backgroundColor || zStyle.bgColor || '#ffffff', opacity) }
-    }
-    
-    if (bgType === 'gradient') {
-      const type = zStyle.bgGradientType || 'linear'
-      const c1 = hexToRgba(zStyle.bgGradientColor1 || '#ffffff', opacity)
-      const c2 = hexToRgba(zStyle.bgGradientColor2 || '#000000', opacity)
-      const dir = type === 'linear' ? (zStyle.bgGradientDirection || 'to right') : 'circle'
-      return { backgroundImage: type === 'linear' ? `linear-gradient(${dir}, ${c1}, ${c2})` : `radial-gradient(${dir}, ${c1}, ${c2})` }
-    }
-    
-    if (bgType === 'image' && zStyle.bgImageUrl) {
-      const proxiedUrl = getProxiedImageUrl(zStyle.bgImageUrl)
-      if (opacity < 1) {
-        return {
-          backgroundImage: `linear-gradient(rgba(255, 255, 255, ${1 - opacity}), rgba(255, 255, 255, ${1 - opacity})), url("${proxiedUrl}")`,
-          backgroundSize: zStyle.bgImageFit === 'fill' ? '100% 100%' : (zStyle.bgImageFit || 'cover'),
-          backgroundPosition: 'center',
-          backgroundRepeat: 'no-repeat'
-        }
-      }
-      return {
-        backgroundImage: `url("${proxiedUrl}")`,
-        backgroundSize: zStyle.bgImageFit === 'fill' ? '100% 100%' : (zStyle.bgImageFit || 'cover'),
-        backgroundPosition: 'center',
-        backgroundRepeat: 'no-repeat'
-      }
-    }
-    return {}
-  }
-
-  // Positioned zone wrapper
+  // Positioned zone wrapper: keeps overflow:visible when boxShadow is set so shadows match HTML export unclipped
   const style: React.CSSProperties = {
     position: 'absolute',
     left: pos.x * scale,
     top: pos.y * scale,
     width: pos.width * scale,
     height: pos.height * scale,
-    overflow: 'hidden',
-    ...getZoneBackgroundStyle()
+    overflow: (zBoxShadow || imgShadow?.filter) ? 'visible' : 'hidden',
+    ...(borderRadiusCss ? { borderRadius: borderRadiusCss } : {}),
+    ...(zBoxShadow ? { boxShadow: zBoxShadow } : {}),
+    ...(imgShadow?.filter ? { filter: imgShadow.filter } : {}),
+    ...(zone.type === 'image' ? {} : zBgLayer),
   }
 
   // Determine the inner content
@@ -595,7 +711,21 @@ function ZoneView({
       content = <TextZoneContent renderedZone={renderedZone} scale={scale} interactive={!!interactive} />
       break
     case 'chart':
-      content = <ChartZoneView renderedZone={renderedZone} scale={scale} style={{}} palette={palette} interactive={interactive} forceRealChart={forceRealChart} zoomLevel={zoomLevel} renderLocalCanvas={renderLocalCanvas} isolatedChart={isolatedChart} />
+      content = (
+        <ChartZoneView
+          renderedZone={renderedZone}
+          scale={scale}
+          style={{}}
+          palette={palette}
+          interactive={interactive}
+          forceRealChart={forceRealChart}
+          zoomLevel={zoomLevel}
+          renderLocalCanvas={renderLocalCanvas}
+          isolatedChart={isolatedChart}
+          enableLabelOverlay={enableLabelOverlay}
+          enableTitleOverlay={enableTitleOverlay}
+        />
+      )
       break
     case 'stat':
       content = <StatZoneContent renderedZone={renderedZone} scale={scale} interactive={!!interactive} />
@@ -604,11 +734,17 @@ function ZoneView({
       content = <DecorationZoneView renderedZone={renderedZone} scale={scale} style={{}} />
       break
     case 'image':
-      content = <ImageZoneContent renderedZone={renderedZone} scale={scale} zoneWidth={pos.width} />
+      content = <ImageZoneContent renderedZone={renderedZone} scale={scale} zoneWidth={pos.width} interactive={!!interactive} />
       break
     default:
       return null
   }
+
+  // Determine if a text zone is currently bound (inline editing locked until unbound)
+  const isTextZoneBound =
+    zone.type === 'text' &&
+    (hasBindingTokens(renderedZone.resolvedContent || '') ||
+      hasBindingTokens((zone as any).content || ''))
 
   // Interactive wrapper
   if (interactive && zone.id) {
@@ -618,6 +754,8 @@ function ZoneView({
         zoneType={zone.type}
         zoneRole={(zone as any).role}
         zonePosition={pos}
+        isBoundText={isTextZoneBound}
+        imageShape={zone.type === 'image' ? (zStyle.shape as string | undefined) : undefined}
         style={style}
         scale={scale}
         zoomLevel={zoomLevel || scale || 1}
@@ -630,7 +768,13 @@ function ZoneView({
     )
   }
 
-  return <div style={style}>{content}</div>
+  return (
+    <div style={style}>
+      <div style={{ width: '100%', height: '100%', overflow: 'hidden', position: 'relative', ...(borderRadiusCss ? { borderRadius: borderRadiusCss } : {}) }}>
+        {content}
+      </div>
+    </div>
+  )
 }
 
 // ========================================
@@ -642,6 +786,8 @@ function InteractiveZoneWrapper({
   zoneType,
   zoneRole,
   zonePosition,
+  isBoundText = false,
+  imageShape,
   style,
   scale,
   zoomLevel,
@@ -654,6 +800,8 @@ function InteractiveZoneWrapper({
   zoneType: string
   zoneRole?: string
   zonePosition?: { x: number; y: number; width: number; height: number }
+  isBoundText?: boolean
+  imageShape?: string
   style: React.CSSProperties
   scale: number
   zoomLevel: number
@@ -695,9 +843,10 @@ function InteractiveZoneWrapper({
     startClientY: number
     startRect: { x: number; y: number; width: number; height: number }
     handle: string
+    hasMoved?: boolean
   } | null>(null)
   const latestRectRef = useRef<{ x: number; y: number; width: number; height: number } | null>(null)
-  const latestMousePosRef = useRef<{ clientX: number; clientY: number } | null>(null)
+  const latestMousePosRef = useRef<{ clientX: number; clientY: number; ctrlKey?: boolean } | null>(null)
   const rafIdRef = useRef<number | null>(null)
 
   // Keep currentRect in sync with incoming zonePosition when not actively dragging
@@ -711,16 +860,21 @@ function InteractiveZoneWrapper({
   const handleClick = useCallback((e: React.MouseEvent) => {
     e.stopPropagation()
     if (isEditing) return
+    useDecorationStore.getState().setSelectedShapeId(null)
     setSelectedZoneId(zoneId)
   }, [zoneId, isEditing, setSelectedZoneId])
 
   const handleDoubleClick = useCallback((e: React.MouseEvent) => {
     e.stopPropagation()
     if (isEditing || isResizeMode) return
+    if (isBoundText) {
+      toast.info("This text is bound to dynamic data. Click Unbind to edit freely.")
+      return
+    }
     if (isEditable) {
       setEditingZoneId(zoneId)
     }
-  }, [zoneId, isEditing, isResizeMode, isEditable, setEditingZoneId])
+  }, [zoneId, isEditing, isResizeMode, isBoundText, isEditable, setEditingZoneId])
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault()
@@ -773,32 +927,7 @@ function InteractiveZoneWrapper({
     }
   }, [zoneId, zoneRole, zoneType, setZoneContentOverride, updateZoneContent, setSelectedZoneId])
 
-  // Start dragging / moving the zone across free space
-  const handleStartMove = useCallback((e: React.MouseEvent) => {
-    if (!zonePosition) return
-    if (!isResizeMode || isEditing) return
-    if (e.button !== 0) return // Only primary mouse button
-
-    e.stopPropagation()
-    e.preventDefault()
-
-    setSelectedZoneId(zoneId)
-    setActiveHandle('move')
-    const baseRect = currentRect || zonePosition
-    latestRectRef.current = { ...baseRect }
-    dragRef.current = {
-      startClientX: e.clientX,
-      startClientY: e.clientY,
-      startRect: { ...baseRect },
-      handle: 'move',
-    }
-
-    document.body.style.cursor = 'grabbing'
-    document.body.style.userSelect = 'none'
-  }, [zonePosition, isResizeMode, isEditing, zoneId, currentRect, setSelectedZoneId])
-
-  // Start resize from handle or side
-  const handleStartResize = useCallback((e: React.MouseEvent, handle: string) => {
+  const startZoneInteraction = useCallback((e: React.MouseEvent, handle: string) => {
     if (!zonePosition) return
     e.stopPropagation()
     e.preventDefault()
@@ -812,163 +941,124 @@ function InteractiveZoneWrapper({
       startClientY: e.clientY,
       startRect: { ...baseRect },
       handle,
+      hasMoved: false,
     }
-
-    const cursor = (handle === 'n' || handle === 's') ? 'ns-resize' :
-                   (handle === 'e' || handle === 'w') ? 'ew-resize' :
-                   (handle === 'nw' || handle === 'se') ? 'nwse-resize' : 'nesw-resize'
-    document.body.style.cursor = cursor
     document.body.style.userSelect = 'none'
   }, [zoneId, zonePosition, currentRect, setSelectedZoneId])
+
+  const handleStartMove = useCallback((e: React.MouseEvent) => {
+    if (!isResizeMode || isEditing || e.button !== 0) return
+    startZoneInteraction(e, 'move')
+  }, [isResizeMode, isEditing, startZoneInteraction])
+
+  const handleStartResize = useCallback((e: React.MouseEvent, handle: string) => {
+    startZoneInteraction(e, handle)
+  }, [startZoneInteraction])
 
   // Mouse move and mouse up listeners while actively resizing or moving
   useEffect(() => {
     if (!activeHandle) return
+    const otherObstacles = allObstacles.filter(o => o.id !== zoneId)
+    const isResizingHandle = activeHandle !== 'move'
 
-    const handleMouseMove = (e: MouseEvent) => {
-      latestMousePosRef.current = { clientX: e.clientX, clientY: e.clientY }
+    const computeDraggedRect = (clientX: number, clientY: number, ctrlKey: boolean) => {
+      const drag = dragRef.current
+      if (!drag) return null
+      const effectiveZoom = zoomLevel || scale || 1
+      const dx = (clientX - drag.startClientX) / effectiveZoom
+      const dy = (clientY - drag.startClientY) / effectiveZoom
 
-      // Throttle coordinate recalculation to the screen's refresh cycle (rAF)
+      if (drag.handle === 'move') {
+        return clampMoveWithCollisions(
+          drag.startRect.x + dx, drag.startRect.y + dy,
+          drag.startRect.width, drag.startRect.height,
+          drag.startRect, canvasWidth, canvasHeight, otherObstacles
+        )
+      }
+      const minW = zoneType === 'chart' ? 120 : 40
+      const minH = zoneType === 'chart' ? 80 : 30
+      const lockRatio =
+        zoneType === 'image' && isAspectLockedImageShape(imageShape)
+          ? 1
+          : ctrlKey && drag.startRect.height > 0
+            ? drag.startRect.width / drag.startRect.height
+            : undefined
+      const proposed = lockRatio
+        ? resizeRectWithAspect({
+            handle: drag.handle, start: drag.startRect,
+            dx, dy,
+            bounds: { width: canvasWidth, height: canvasHeight }, minW, minH, aspectRatio: lockRatio,
+          })
+        : {
+            x: drag.handle.includes('w') ? drag.startRect.x + dx : drag.startRect.x,
+            y: drag.handle.includes('n') ? drag.startRect.y + dy : drag.startRect.y,
+            width: drag.handle.includes('e') ? drag.startRect.width + dx : drag.handle.includes('w') ? drag.startRect.width - dx : drag.startRect.width,
+            height: drag.handle.includes('s') ? drag.startRect.height + dy : drag.handle.includes('n') ? drag.startRect.height - dy : drag.startRect.height,
+          }
+      let clamped = clampResizeWithCollisions(proposed, drag.handle, drag.startRect, canvasWidth, canvasHeight, otherObstacles, minW, minH)
+      if (lockRatio && Math.abs(clamped.width / Math.max(1, clamped.height) - lockRatio) > 0.01) {
+        const w = Math.max(minW, Math.min(clamped.width, Math.round(clamped.height * lockRatio)))
+        const h = lockRatio === 1 ? w : Math.max(minH, Math.round(w / lockRatio))
+        clamped = {
+          x: drag.handle.includes('w') ? clamped.x + (clamped.width - w) : clamped.x,
+          y: drag.handle.includes('n') ? clamped.y + (clamped.height - h) : clamped.y,
+          width: w, height: h,
+        }
+      }
+      return clamped
+    }
+
+    const getHandleCursor = (handle: string) =>
+      handle === 'move' ? 'grabbing' :
+      (handle === 'n' || handle === 's') ? 'ns-resize' :
+      (handle === 'e' || handle === 'w') ? 'ew-resize' :
+      (handle === 'nw' || handle === 'se') ? 'nwse-resize' : 'nesw-resize'
+
+    const schedulePointerFrame = (clientX: number, clientY: number, ctrlKey: boolean) => {
+      const drag = dragRef.current
+      if (!drag) return
+      if (!drag.hasMoved) {
+        if (!hasExceededDragThreshold(drag.startClientX, drag.startClientY, clientX, clientY)) return
+        drag.hasMoved = true
+        document.body.style.cursor = getHandleCursor(drag.handle)
+      }
+      latestMousePosRef.current = { clientX, clientY, ctrlKey }
       if (rafIdRef.current === null) {
         rafIdRef.current = requestAnimationFrame(() => {
           rafIdRef.current = null
           const mouse = latestMousePosRef.current
-          const drag = dragRef.current
-          if (!mouse || !drag) return
-
-          const effectiveZoom = zoomLevel || scale || 1
-          const dx = (mouse.clientX - drag.startClientX) / effectiveZoom
-          const dy = (mouse.clientY - drag.startClientY) / effectiveZoom
-
-          const otherObstacles = allObstacles.filter(o => o.id !== zoneId)
-
-          // Handle zone translation (drag to move)
-          if (drag.handle === 'move') {
-            const proposedX = drag.startRect.x + dx
-            const proposedY = drag.startRect.y + dy
-
-            const clamped = clampMoveWithCollisions(
-              proposedX,
-              proposedY,
-              drag.startRect.width,
-              drag.startRect.height,
-              drag.startRect,
-              canvasWidth,
-              canvasHeight,
-              otherObstacles
-            )
-
-            latestRectRef.current = clamped
-            setCurrentRect(clamped)
-            return
+          if (!mouse) return
+          const next = computeDraggedRect(mouse.clientX, mouse.clientY, Boolean(mouse.ctrlKey))
+          if (next) {
+            const prev = latestRectRef.current
+            if (!prev || prev.x !== next.x || prev.y !== next.y || prev.width !== next.width || prev.height !== next.height) {
+              latestRectRef.current = next
+              setCurrentRect(next)
+            }
           }
-
-          // Handle zone resizing
-          let proposedX = drag.startRect.x
-          let proposedY = drag.startRect.y
-          let proposedW = drag.startRect.width
-          let proposedH = drag.startRect.height
-
-          if (drag.handle.includes('e')) {
-            proposedW = drag.startRect.width + dx
-          }
-          if (drag.handle.includes('s')) {
-            proposedH = drag.startRect.height + dy
-          }
-          if (drag.handle.includes('w')) {
-            proposedX = drag.startRect.x + dx
-            proposedW = drag.startRect.width - dx
-          }
-          if (drag.handle.includes('n')) {
-            proposedY = drag.startRect.y + dy
-            proposedH = drag.startRect.height - dy
-          }
-
-          const minW = zoneType === 'chart' ? 120 : 40
-          const minH = zoneType === 'chart' ? 80 : 30
-
-          const clamped = clampResizeWithCollisions(
-            { x: proposedX, y: proposedY, width: proposedW, height: proposedH },
-            drag.handle,
-            drag.startRect,
-            canvasWidth,
-            canvasHeight,
-            otherObstacles,
-            minW,
-            minH
-          )
-
-          latestRectRef.current = clamped
-          setCurrentRect(clamped)
         })
       }
     }
 
-    const handleMouseUp = () => {
+    const handleMouseMove = (e: MouseEvent) => schedulePointerFrame(e.clientX, e.clientY, e.ctrlKey)
+    const handleKeyToggle = (e: KeyboardEvent) => {
+      if (!e.repeat && e.key === 'Control' && dragRef.current?.hasMoved && latestMousePosRef.current) {
+        schedulePointerFrame(latestMousePosRef.current.clientX, latestMousePosRef.current.clientY, e.ctrlKey)
+      }
+    }
+
+    const handleMouseUp = (e: MouseEvent) => {
       if (rafIdRef.current !== null) {
         cancelAnimationFrame(rafIdRef.current)
         rafIdRef.current = null
       }
-
-      const mouse = latestMousePosRef.current
       const drag = dragRef.current
-      let finalRect = latestRectRef.current
-
-      // Calculate final exact position if mouse moved since last rAF frame
-      if (mouse && drag) {
-        const effectiveZoom = zoomLevel || scale || 1
-        const dx = (mouse.clientX - drag.startClientX) / effectiveZoom
-        const dy = (mouse.clientY - drag.startClientY) / effectiveZoom
-        const otherObstacles = allObstacles.filter(o => o.id !== zoneId)
-
-        if (drag.handle === 'move') {
-          finalRect = clampMoveWithCollisions(
-            drag.startRect.x + dx,
-            drag.startRect.y + dy,
-            drag.startRect.width,
-            drag.startRect.height,
-            drag.startRect,
-            canvasWidth,
-            canvasHeight,
-            otherObstacles
-          )
-        } else {
-          let proposedX = drag.startRect.x
-          let proposedY = drag.startRect.y
-          let proposedW = drag.startRect.width
-          let proposedH = drag.startRect.height
-
-          if (drag.handle.includes('e')) proposedW = drag.startRect.width + dx
-          if (drag.handle.includes('s')) proposedH = drag.startRect.height + dy
-          if (drag.handle.includes('w')) {
-            proposedX = drag.startRect.x + dx
-            proposedW = drag.startRect.width - dx
-          }
-          if (drag.handle.includes('n')) {
-            proposedY = drag.startRect.y + dy
-            proposedH = drag.startRect.height - dy
-          }
-
-          const minW = zoneType === 'chart' ? 120 : 40
-          const minH = zoneType === 'chart' ? 80 : 30
-
-          finalRect = clampResizeWithCollisions(
-            { x: proposedX, y: proposedY, width: proposedW, height: proposedH },
-            drag.handle,
-            drag.startRect,
-            canvasWidth,
-            canvasHeight,
-            otherObstacles,
-            minW,
-            minH
-          )
+      if (drag && (drag.hasMoved || hasExceededDragThreshold(drag.startClientX, drag.startClientY, e.clientX, e.clientY))) {
+        const finalRect = computeDraggedRect(e.clientX, e.clientY, e.ctrlKey) || latestRectRef.current
+        if (finalRect) {
+          setCurrentRect(finalRect)
+          updateZonePosition(zoneId, finalRect)
         }
-      }
-
-      // Single commit to global store and persistent storage on release
-      if (finalRect && drag) {
-        setCurrentRect(finalRect)
-        updateZonePosition(zoneId, finalRect)
       }
 
       dragRef.current = null
@@ -980,9 +1070,17 @@ function InteractiveZoneWrapper({
 
     window.addEventListener('mousemove', handleMouseMove)
     window.addEventListener('mouseup', handleMouseUp)
+    if (isResizingHandle) {
+      window.addEventListener('keydown', handleKeyToggle)
+      window.addEventListener('keyup', handleKeyToggle)
+    }
     return () => {
       window.removeEventListener('mousemove', handleMouseMove)
       window.removeEventListener('mouseup', handleMouseUp)
+      if (isResizingHandle) {
+        window.removeEventListener('keydown', handleKeyToggle)
+        window.removeEventListener('keyup', handleKeyToggle)
+      }
       if (rafIdRef.current !== null) {
         cancelAnimationFrame(rafIdRef.current)
         rafIdRef.current = null
@@ -990,7 +1088,7 @@ function InteractiveZoneWrapper({
       document.body.style.cursor = ''
       document.body.style.userSelect = ''
     }
-  }, [activeHandle, zoomLevel, scale, allObstacles, zoneId, zoneType, canvasWidth, canvasHeight, updateZonePosition])
+  }, [activeHandle, zoomLevel, scale, allObstacles, zoneId, zoneType, imageShape, canvasWidth, canvasHeight, updateZonePosition])
 
   // Compute active position if dragging or rect is updated
   const displayRect = currentRect || zonePosition
@@ -1000,7 +1098,6 @@ function InteractiveZoneWrapper({
     top: displayRect.y * scale,
     width: displayRect.width * scale,
     height: displayRect.height * scale,
-    willChange: activeHandle ? 'left, top, width, height' : undefined,
   } : style
 
   // Border and overlay
@@ -1032,6 +1129,17 @@ function InteractiveZoneWrapper({
   }
 
   const zoneDisplayName = zoneRole || zoneType
+  const baseZIndex = zoneOrder(zoneType)
+  // Keep zones in their natural layer order on hover and normal selection so fixed
+  // image/chart zones never jump above text zones or the freeform decorations overlay (zIndex: 20).
+  // Only elevate above sibling zones (still strictly below zIndex: 20) while inline-editing or resizing.
+  const wrapperZIndex = isEditing
+    ? 19
+    : (isResizeMode && isSelected)
+    ? 18
+    : zoneType === 'chart'
+    ? undefined
+    : baseZIndex
 
   return (
     <div
@@ -1044,7 +1152,7 @@ function InteractiveZoneWrapper({
           : isResizeMode
           ? (activeHandle === 'move' ? 'grabbing' : isSelected ? 'grab' : 'pointer')
           : 'pointer',
-        zIndex: isSelected ? 40 : isHovered ? 30 : undefined,
+        zIndex: wrapperZIndex,
       }}
       onMouseEnter={() => setHoveredZoneId(zoneId)}
       onMouseLeave={() => setHoveredZoneId(null)}
@@ -1063,6 +1171,7 @@ function InteractiveZoneWrapper({
           height: '100%',
           overflow: 'hidden',
           position: 'relative',
+          ...(style.borderRadius ? { borderRadius: style.borderRadius } : {}),
           pointerEvents: isResizeMode ? 'none' : undefined,
         }}
       >
@@ -1253,6 +1362,7 @@ function TextZoneContent({ renderedZone, scale, interactive }: {
   const zone = renderedZone.zone as TextZone
   const textRef = useRef<HTMLDivElement>(null)
   const wasEditingRef = useRef(false)
+  const bindingContext = useBindingContext()
 
   const {
     editingZoneId, setEditingZoneId,
@@ -1268,10 +1378,10 @@ function TextZoneContent({ renderedZone, scale, interactive }: {
 
   const isEditing = interactive && editingZoneId === zone.id
 
-  // Read content from store contentPackage only in interactive mode;
-  // non-interactive previews/shares must use the resolvedContent produced by renderFormat()
+  // Read raw template content (may contain inline {{...}} binding tokens).
+  // Non-interactive previews/shares read resolvedContent produced by renderFormat()
   // so another chart's persisted localStorage state never leaks in.
-  const text = useMemo(() => {
+  const rawText = useMemo(() => {
     if (interactive) {
       if (contentPackage?.zoneOverrides && contentPackage.zoneOverrides[zone.id] !== undefined) {
         return String(contentPackage.zoneOverrides[zone.id])
@@ -1292,9 +1402,25 @@ function TextZoneContent({ renderedZone, scale, interactive }: {
     return ''
   }, [interactive, contentPackage, zone.id, zone.role, renderedZone.resolvedContent, (zone as any).content])
 
-  const debounceTimerRef = useRef<NodeJS.Timeout | null>(null)
+  const rawHasHtml = /<[a-z][\s\S]*>/i.test(rawText)
 
-  // Clean up debounce timer on unmount and flush any pending text
+  // Resolve dynamic {{...}} binding tokens at display time (never mutating stored rawText)
+  const bindingResolution = useMemo(() => {
+    if (!bindingContext || !hasBindingTokens(rawText)) return null
+    return resolveTemplateString(rawText, bindingContext, { escapeHtmlValues: rawHasHtml })
+  }, [bindingContext, rawText, rawHasHtml])
+
+  const displayText = bindingResolution ? bindingResolution.text : rawText
+  const isHiddenByMissingRecord = Boolean(
+    !isEditing &&
+    bindingResolution?.allRecordsMissing &&
+    zone.missingBehavior === 'hide'
+  )
+
+  const debounceTimerRef = useRef<NodeJS.Timeout | null>(null)
+  const formatIdAtEditStartRef = useRef<string | null>(null)
+
+  // Clean up debounce timer on unmount
   useEffect(() => {
     return () => {
       if (debounceTimerRef.current) {
@@ -1304,31 +1430,39 @@ function TextZoneContent({ renderedZone, scale, interactive }: {
     }
   }, [])
 
+  // Flush latest inline text to store without exiting edit mode (safe for toolbar clicks,
+  // and guarantees keystrokes are saved synchronously on blur before a sidebar template switch runs)
+  const flushPendingEdit = useCallback(() => {
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current)
+      debounceTimerRef.current = null
+    }
+    if (!textRef.current) return
+    const activeFormatId = useFormatGalleryStore.getState().selectedFormatId
+    if (formatIdAtEditStartRef.current && activeFormatId !== formatIdAtEditStartRef.current) {
+      return
+    }
+    const currentHtml = textRef.current.innerHTML || ''
+    const currentOverride = useFormatGalleryStore.getState().zoneContentOverrides[zone.id]
+    if (currentHtml !== currentOverride && currentHtml !== rawText) {
+      updateZoneContent(zone.id, currentHtml)
+    }
+  }, [zone.id, rawText, updateZoneContent])
+
   // Save content when editing stops (isEditing transitions true → false)
-  // This replaces onBlur entirely — no more focus-related bugs
+  // This replaces onBlur-exit entirely — no more toolbar focus bugs
   useEffect(() => {
     if (wasEditingRef.current && !isEditing) {
-      if (debounceTimerRef.current) {
-        clearTimeout(debounceTimerRef.current)
-        debounceTimerRef.current = null
-      }
-      // Just transitioned from editing → not editing
-      if (textRef.current && contentPackage) {
-        const currentHtml = textRef.current.innerHTML || ''
-        const key = zone.id || zone.role
-        const existing = (contentPackage as any)[key]
-        if (currentHtml !== existing) {
-          updateZoneContent(zone.id, currentHtml)
-        }
-      }
+      flushPendingEdit()
     }
     wasEditingRef.current = isEditing
-  }, [isEditing, contentPackage, zone.id, zone.role, updateZoneContent])
+  }, [isEditing, flushPendingEdit])
 
-  // Focus when entering edit mode — set sanitized innerHTML via ref
+  // Focus when entering edit mode — populate RAW template text (with {{...}} tokens intact)
   useEffect(() => {
     if (isEditing && textRef.current) {
-      textRef.current.innerHTML = sanitizeHTML(text)
+      formatIdAtEditStartRef.current = useFormatGalleryStore.getState().selectedFormatId
+      textRef.current.innerHTML = sanitizeHTML(rawText)
       textRef.current.focus()
       // Place cursor at the end
       const range = document.createRange()
@@ -1342,21 +1476,20 @@ function TextZoneContent({ renderedZone, scale, interactive }: {
 
   // Sync content while typing/formatting (debounced by 200ms to eliminate keystroke lag)
   const handleInput = useCallback(() => {
-    if (!textRef.current || !contentPackage) return
+    if (!textRef.current) return
     const currentHtml = textRef.current.innerHTML || ''
-    const key = zone.id || zone.role
-    
-    // Check if changed to avoid unnecessary store updates
-    const existing = (contentPackage as any)[key]
-    if (currentHtml !== existing) {
-      if (debounceTimerRef.current) {
-        clearTimeout(debounceTimerRef.current)
-      }
-      debounceTimerRef.current = setTimeout(() => {
-        updateZoneContent(zone.id, currentHtml)
-      }, 200)
+    const expectedFormatId = formatIdAtEditStartRef.current
+
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current)
     }
-  }, [contentPackage, updateZoneContent, zone.id, zone.role])
+    debounceTimerRef.current = setTimeout(() => {
+      debounceTimerRef.current = null
+      const activeFormatId = useFormatGalleryStore.getState().selectedFormatId
+      if (expectedFormatId && activeFormatId !== expectedFormatId) return
+      updateZoneContent(zone.id, currentHtml)
+    }, 200)
+  }, [updateZoneContent, zone.id])
 
   // Explicit save + exit function (for Escape key and toolbar actions)
   const saveAndExit = useCallback(() => {
@@ -1364,31 +1497,136 @@ function TextZoneContent({ renderedZone, scale, interactive }: {
       clearTimeout(debounceTimerRef.current)
       debounceTimerRef.current = null
     }
-    if (textRef.current && contentPackage) {
-      const newHtml = textRef.current.innerHTML || ''
-      updateZoneContent(zone.id, newHtml)
+    if (textRef.current) {
+      const activeFormatId = useFormatGalleryStore.getState().selectedFormatId
+      if (!formatIdAtEditStartRef.current || activeFormatId === formatIdAtEditStartRef.current) {
+        const newHtml = textRef.current.innerHTML || ''
+        updateZoneContent(zone.id, newHtml)
+      }
     }
     setEditingZoneId(null)
-  }, [contentPackage, updateZoneContent, zone.id, setEditingZoneId])
+  }, [updateZoneContent, zone.id, setEditingZoneId])
 
-  if (!text && !isEditing) return null
+  // Resolve dynamic color bindings for TextZone (hooks must run before early returns)
+  const resolvedTextColor = useMemo(() => {
+    if (zone.colorBinding && bindingContext) {
+      const res = resolveBindingConfig(zone.colorBinding, bindingContext)
+      if (res.found && res.formatted) return res.formatted
+    }
+    return zone.style.color || '#1a1a2e'
+  }, [zone.colorBinding, bindingContext, zone.style.color])
+
+  const resolvedBgColor = useMemo(() => {
+    if (zone.backgroundColorBinding && bindingContext) {
+      const res = resolveBindingConfig(zone.backgroundColorBinding, bindingContext)
+      if (res.found && res.formatted) return res.formatted
+    }
+    return zone.style.backgroundColor
+  }, [zone.backgroundColorBinding, bindingContext, zone.style.backgroundColor])
+
+  const hasAiPromptToken = hasBindingTokens(rawText) && /\{\{\s*ai\.prompt\s*\(/i.test(rawText)
+
+  if (isHiddenByMissingRecord) {
+    if (!interactive) return null
+    return (
+      <div
+        data-export-ignore="true"
+        style={{
+          width: '100%',
+          height: '100%',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          border: `${Math.max(1, scale)}px dashed rgba(148, 163, 184, 0.6)`,
+          borderRadius: `${4 * scale}px`,
+          opacity: 0.45,
+          fontSize: `${Math.max(10, 11 * scale)}px`,
+          color: '#64748b',
+        }}
+      >
+        No matching record
+      </div>
+    )
+  }
+
+  if (!displayText && !isEditing) {
+    if (!interactive || !hasAiPromptToken) return null
+    const parsedCfg = expressionToConfig(rawText)
+    const promptPreview =
+      (parsedCfg?.selector.domain === 'ai' ? parsedCfg.selector.promptText : undefined) || 'Custom AI text'
+    return (
+      <div
+        data-export-ignore="true"
+        style={{
+          width: '100%',
+          height: '100%',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          textAlign: 'center',
+          padding: `${8 * scale}px`,
+          boxSizing: 'border-box',
+          border: `${Math.max(1, scale)}px dashed rgba(168, 85, 247, 0.45)`,
+          borderRadius: `${Math.max(4, (zone.style.borderRadius || 6) * scale)}px`,
+          backgroundColor: 'rgba(168, 85, 247, 0.06)',
+          color: resolvedTextColor,
+          opacity: 0.72,
+          fontSize: `${Math.max(10, Math.min(14, zone.style.fontSize * 0.75) * scale)}px`,
+          lineHeight: 1.35,
+          overflow: 'hidden',
+        }}
+      >
+        <span style={{ fontWeight: 600, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          AI Prompt: &ldquo;{promptPreview}&rdquo;
+        </span>
+        <span style={{ fontSize: `${Math.max(9, 11 * scale)}px`, opacity: 0.75, marginTop: `${2 * scale}px` }}>
+          Regenerate or update chart to populate
+        </span>
+      </div>
+    )
+  }
 
   // Check if content has HTML tags (lists, etc.)
-  const hasHtml = /<[a-z][\s\S]*>/i.test(text)
+  const hasHtml = /<[a-z][\s\S]*>/i.test(displayText)
+  const surface = buildZoneSurfaceCSS(zone.style, scale, {
+    defaultPadding: 4,
+    resolvedBgOverride: resolvedBgColor,
+  })
+  const baseFontSize = zone.style.fontSize || 16
+  const effectiveFontSize =
+    !isEditing && zone.style.autoFit !== false && zone.position && displayText
+      ? computeAutoFitFontSize({
+          text: displayText,
+          baseFontSize,
+          width: zone.position.width,
+          height: zone.position.height,
+          lineHeight: zone.style.lineHeight || 1.6,
+          padding: surface.paddingPx,
+          fontFamily: zone.style.fontFamily,
+          fontWeight: zone.style.fontWeight,
+          textTransform: zone.style.textTransform,
+          letterSpacing: zone.style.letterSpacing,
+        })
+      : baseFontSize
 
   const textStyle: React.CSSProperties = {
     width: '100%',
     height: '100%',
     display: 'block',
-    padding: `${4 * scale}px`,
+    padding: surface.paddingCss,
     boxSizing: 'border-box', // Crucial for html2canvas to not overflow with padding
     fontFamily: zone.style.fontFamily || 'Inter, sans-serif',
-    fontSize: `${zone.style.fontSize * scale}px`,
+    fontSize: `${effectiveFontSize * scale}px`,
     fontWeight: zone.style.fontWeight || '400',
-    color: zone.style.color || '#1a1a2e',
+    color: resolvedTextColor,
+    ...(surface.backgroundColor ? { backgroundColor: surface.backgroundColor } : {}),
+    ...(surface.border ? { border: surface.border } : {}),
+    ...(surface.borderRadius ? { borderRadius: surface.borderRadius } : {}),
+    ...(surface.textShadow ? { textShadow: surface.textShadow } : {}),
     textAlign: zone.style.textAlign || 'left',
     lineHeight: zone.style.lineHeight || 1.6,
-    letterSpacing: zone.style.letterSpacing ? `${zone.style.letterSpacing}px` : undefined,
+    letterSpacing: zone.style.letterSpacing ? `${zone.style.letterSpacing * scale}px` : undefined,
     fontStyle: zone.style.fontStyle || 'normal',
     textTransform: zone.style.textTransform || 'none',
     textDecoration: zone.style.textDecoration || 'none',
@@ -1407,15 +1645,16 @@ function TextZoneContent({ renderedZone, scale, interactive }: {
       contentEditable={isEditing}
       suppressContentEditableWarning
       onInput={isEditing ? handleInput : undefined}
+      onBlur={isEditing ? flushPendingEdit : undefined}
       onKeyDown={isEditing ? (e) => {
         if (e.key === 'Escape') {
           e.preventDefault()
           saveAndExit()
         }
       } : undefined}
-      {...(!isEditing && hasHtml ? { dangerouslySetInnerHTML: { __html: sanitizeHTML(text) } } : {})}
+      {...(!isEditing && hasHtml ? { dangerouslySetInnerHTML: { __html: sanitizeHTML(displayText) } } : {})}
     >
-      {isEditing ? undefined : (!hasHtml ? text : undefined)}
+      {isEditing ? undefined : (!hasHtml ? displayText : undefined)}
     </div>
   )
 }
@@ -1430,8 +1669,9 @@ function StatZoneContent({ renderedZone, scale, interactive }: {
   interactive: boolean
 }) {
   const zone = renderedZone.zone as StatZone
-  const value = renderedZone.resolvedValue || '—'
-  const label = renderedZone.resolvedLabel || ''
+  const bindingContext = useBindingContext()
+  const rawValue = renderedZone.resolvedValue || '—'
+  const rawLabel = renderedZone.resolvedLabel || ''
   const layout = zone.style.layout || 'vertical'
 
   const {
@@ -1447,6 +1687,48 @@ function StatZoneContent({ renderedZone, scale, interactive }: {
   const isEditing = interactive && editingZoneId === zone.id
   const valueRef = useRef<HTMLSpanElement>(null)
   const labelRef = useRef<HTMLSpanElement>(null)
+
+  const resolvedStat = useMemo(() => {
+    if (!bindingContext) {
+      return { value: rawValue, label: rawLabel, missingRecord: false }
+    }
+
+    let nextValue = rawValue
+    let nextLabel = rawLabel
+    let valueMissing = false
+    let labelMissing = false
+
+    if (zone.valueBinding) {
+      const res = resolveBindingConfig(zone.valueBinding, bindingContext)
+      nextValue = res.formatted || (res.found ? String(res.raw ?? '') : '—')
+      valueMissing = res.missingRecord
+    } else if (hasBindingTokens(rawValue)) {
+      const res = resolveTemplateString(rawValue, bindingContext)
+      nextValue = res.text || '—'
+      valueMissing = res.allRecordsMissing
+    }
+
+    if (zone.labelBinding) {
+      const res = resolveBindingConfig(zone.labelBinding, bindingContext)
+      nextLabel = res.formatted
+      labelMissing = res.missingRecord
+    } else if (hasBindingTokens(rawLabel)) {
+      const res = resolveTemplateString(rawLabel, bindingContext)
+      nextLabel = res.text
+      labelMissing = res.allRecordsMissing
+    }
+
+    const hasBoth = Boolean(zone.valueBinding || hasBindingTokens(rawValue)) && Boolean(zone.labelBinding || hasBindingTokens(rawLabel))
+    const missingRecord = hasBoth ? (valueMissing && labelMissing) : (valueMissing || labelMissing)
+    return { value: nextValue, label: nextLabel, missingRecord }
+  }, [bindingContext, zone.valueBinding, zone.labelBinding, rawValue, rawLabel])
+
+  const effectiveMissingBehavior =
+    zone.missingBehavior || zone.valueBinding?.missingBehavior || zone.labelBinding?.missingBehavior
+  const isHiddenByMissingRecord = Boolean(!isEditing && resolvedStat.missingRecord && effectiveMissingBehavior === 'hide')
+
+  const value = isEditing && !zone.valueBinding ? rawValue : resolvedStat.value
+  const label = isEditing && !zone.labelBinding ? rawLabel : resolvedStat.label
 
   // Get stat index for this zone
   const getStatIndex = (role: string) => {
@@ -1483,6 +1765,27 @@ function StatZoneContent({ renderedZone, scale, interactive }: {
     }
   }, [isEditing])
 
+  const resolvedStatColor = useMemo(() => {
+    if (zone.colorBinding && bindingContext) {
+      const res = resolveBindingConfig(zone.colorBinding, bindingContext)
+      if (res.found && res.formatted) return res.formatted
+    }
+    return zone.style.valueColor || '#1a1a2e'
+  }, [zone.colorBinding, bindingContext, zone.style.valueColor])
+
+  const resolvedStatBg = useMemo(() => {
+    if (zone.backgroundColorBinding && bindingContext) {
+      const res = resolveBindingConfig(zone.backgroundColorBinding, bindingContext)
+      if (res.found && res.formatted) return res.formatted
+    }
+    return zone.style.backgroundColor
+  }, [zone.backgroundColorBinding, bindingContext, zone.style.backgroundColor])
+
+  const surface = buildZoneSurfaceCSS(zone.style, scale, {
+    defaultPadding: 4,
+    resolvedBgOverride: resolvedStatBg,
+  })
+
   const containerStyle: React.CSSProperties = {
     width: '100%',
     height: '100%',
@@ -1491,7 +1794,8 @@ function StatZoneContent({ renderedZone, scale, interactive }: {
     alignItems: 'center',
     justifyContent: 'center',
     gap: `${2 * scale}px`,
-    padding: `${4 * scale}px`,
+    padding: surface.paddingCss,
+    boxSizing: 'border-box',
     textAlign: zone.style.textAlign || 'center',
   }
 
@@ -1502,21 +1806,62 @@ function StatZoneContent({ renderedZone, scale, interactive }: {
     }
   }
 
+  if (isHiddenByMissingRecord) {
+    if (!interactive) return null
+    return (
+      <div
+        data-export-ignore="true"
+        style={{
+          ...containerStyle,
+          border: `${Math.max(1, scale)}px dashed rgba(148, 163, 184, 0.6)`,
+          borderRadius: `${4 * scale}px`,
+          opacity: 0.45,
+          fontSize: `${Math.max(10, 11 * scale)}px`,
+          color: '#64748b',
+        }}
+      >
+        No matching record
+      </div>
+    )
+  }
+
+  const baseValueSize = zone.style.valueSize || 28
+  const effectiveValueSize =
+    !isEditing && zone.position && value
+      ? computeAutoFitSingleLineWidth({
+          text: String(value),
+          baseFontSize: baseValueSize,
+          width: zone.position.width,
+          padding: surface.paddingPx,
+          fontFamily: zone.style.valueFontFamily,
+          fontWeight: zone.style.valueFontWeight || '800',
+        })
+      : baseValueSize
+
   return (
-    <div style={containerStyle}>
+    <div
+      style={{
+        ...containerStyle,
+        ...(surface.backgroundColor ? { backgroundColor: surface.backgroundColor } : {}),
+        ...(surface.border ? { border: surface.border } : {}),
+        ...(surface.borderRadius ? { borderRadius: surface.borderRadius } : {}),
+        ...(surface.textShadow ? { textShadow: surface.textShadow } : {}),
+      }}
+    >
       <span
         ref={valueRef}
-        contentEditable={isEditing}
+        contentEditable={isEditing && !zone.valueBinding}
         suppressContentEditableWarning
-        onBlur={isEditing ? handleValueBlur : undefined}
+        onBlur={isEditing && !zone.valueBinding ? handleValueBlur : undefined}
         onKeyDown={isEditing ? handleKeyDown : undefined}
         style={{
-          fontSize: `${zone.style.valueSize * scale}px`,
+          fontSize: `${effectiveValueSize * scale}px`,
           fontWeight: zone.style.valueFontWeight || '800',
           fontFamily: zone.style.valueFontFamily || 'Inter, sans-serif',
           fontStyle: zone.style.valueFontStyle || 'normal',
           textDecoration: zone.style.valueTextDecoration || 'none',
-          color: zone.style.valueColor || '#1a1a2e',
+          fontVariantNumeric: zone.style.tabularNums === false ? undefined : 'tabular-nums',
+          color: resolvedStatColor,
           lineHeight: 1.1,
           outline: 'none',
           cursor: isEditing ? 'text' : 'inherit',
@@ -1528,9 +1873,9 @@ function StatZoneContent({ renderedZone, scale, interactive }: {
       {(label || isEditing) && (
         <span
           ref={labelRef}
-          contentEditable={isEditing}
+          contentEditable={isEditing && !zone.labelBinding}
           suppressContentEditableWarning
-          onBlur={isEditing ? handleLabelBlur : undefined}
+          onBlur={isEditing && !zone.labelBinding ? handleLabelBlur : undefined}
           onKeyDown={isEditing ? handleKeyDown : undefined}
           style={{
             fontSize: `${zone.style.labelSize * scale}px`,
@@ -1566,6 +1911,8 @@ function ChartZoneView({
   zoomLevel = 1,
   renderLocalCanvas = false,
   isolatedChart = false,
+  enableLabelOverlay,
+  enableTitleOverlay,
 }: {
   renderedZone: RenderedZone
   scale: number
@@ -1576,12 +1923,21 @@ function ChartZoneView({
   zoomLevel?: number
   renderLocalCanvas?: boolean
   isolatedChart?: boolean
+  enableLabelOverlay?: boolean
+  enableTitleOverlay?: boolean
 }) {
   const chartType = renderedZone.resolvedChartType || 'bar'
   const data = renderedZone.resolvedChartData
   const config = renderedZone.resolvedChartConfig
   const zoneWidth = renderedZone.zone.position?.width || 800
   const zoneHeight = renderedZone.zone.position?.height || 600
+
+  const chartZoneCfg = (renderedZone.zone as ChartZone).chartConfig || {}
+  const chartBg = chartZoneCfg.backgroundColor
+  const chartSurface = buildZoneSurfaceCSS(chartZoneCfg, scale, {
+    defaultPadding: 0,
+    resolvedBgOverride: chartBg,
+  })
 
   const containerStyle: React.CSSProperties = {
     width: '100%',
@@ -1590,14 +1946,18 @@ function ChartZoneView({
     alignItems: 'flex-end',
     justifyContent: 'center',
     gap: `${2 * scale}px`,
-    padding: `${6 * scale}px`,
+    padding: chartSurface.paddingCss,
+    boxSizing: 'border-box',
     overflow: 'hidden',
+    ...(chartSurface.backgroundColor ? { backgroundColor: chartSurface.backgroundColor } : {}),
+    ...(chartSurface.border ? { border: chartSurface.border } : {}),
+    ...(chartSurface.borderRadius ? { borderRadius: chartSurface.borderRadius } : {}),
   }
 
   // Render the full ChartGenerator with override props — gives exact fidelity
   if (renderLocalCanvas) {
     return (
-      <div style={{ ...containerStyle, padding: 0 }}>
+      <div style={containerStyle}>
         <div style={{ width: '100%', height: '100%', position: 'relative' }}>
           <ChartGenerator
             readOnly={!isolatedChart}
@@ -1609,6 +1969,8 @@ function ChartZoneView({
             devicePixelRatioMultiplier={isolatedChart ? Math.max(1, zoomLevel) : 1}
             responsiveWidth={zoneWidth}
             responsiveHeight={zoneHeight}
+            enableLabelOverlay={enableLabelOverlay}
+            enableTitleOverlay={enableTitleOverlay}
           />
         </div>
       </div>
@@ -1621,7 +1983,7 @@ function ChartZoneView({
   // The format's resolvedChartData can be empty/stale and would override the store.
   if (interactive || forceRealChart) {
     return (
-      <div style={{ ...containerStyle, padding: 0 }}>
+      <div style={containerStyle}>
         {/* We use pointer-events-none on the wrapper to let FormatRenderer handle clicks, 
             or remove it if we want tooltips to work */}
         <div style={{ width: '100%', height: '100%', position: 'relative' }}>
@@ -1630,6 +1992,8 @@ function ChartZoneView({
             devicePixelRatioMultiplier={Math.max(1, zoomLevel)}
             responsiveWidth={zoneWidth}
             responsiveHeight={zoneHeight}
+            enableLabelOverlay={enableLabelOverlay}
+            enableTitleOverlay={enableTitleOverlay}
           />
         </div>
       </div>
@@ -1809,6 +2173,7 @@ function BackgroundZoneView({ renderedZone, scale, canvasWidth }: {
         <img
           src={imageUrl}
           alt=""
+          crossOrigin="anonymous"
           loading="lazy"
           style={{
             width: '100%',
@@ -1887,6 +2252,21 @@ function DecorationZoneView({ renderedZone, scale, style }: {
   style: React.CSSProperties
 }) {
   const zone = renderedZone.zone as DecorationZone
+  const bindingContext = useBindingContext()
+
+  const colorRes = useMemo(() => {
+    if (!zone.colorBinding || !bindingContext) return null
+    return resolveBindingConfig(zone.colorBinding, bindingContext)
+  }, [zone.colorBinding, bindingContext])
+
+  if (
+    colorRes?.missingRecord &&
+    (zone.missingBehavior || zone.colorBinding?.missingBehavior) === 'hide'
+  ) {
+    return null
+  }
+
+  const boundColor = colorRes?.found && colorRes.formatted ? colorRes.formatted : null
 
   const baseStyle: React.CSSProperties = {
     width: '100%',
@@ -1904,7 +2284,7 @@ function DecorationZoneView({ renderedZone, scale, style }: {
           alignItems: 'center',
           justifyContent: 'center',
           opacity: zone.style.svgOpacity || 0.6,
-          color: zone.style.svgColor || '#6b7280',
+          color: boundColor || zone.style.svgColor || '#6b7280',
         }}
         dangerouslySetInnerHTML={{ __html: sanitizeSVG(renderedZone.resolvedSvg) }}
       />
@@ -1917,7 +2297,7 @@ function DecorationZoneView({ renderedZone, scale, style }: {
       <div
         style={{
           ...baseStyle,
-          border: `${(zone.style.borderWidth || 1) * scale}px ${zone.style.borderStyle || 'solid'} ${zone.style.borderColor || '#e5e7eb'}`,
+          border: `${(zone.style.borderWidth || 1) * scale}px ${zone.style.borderStyle || 'solid'} ${boundColor || zone.style.borderColor || '#e5e7eb'}`,
           borderRadius: zone.style.borderRadius ? `${zone.style.borderRadius * scale}px` : undefined,
           pointerEvents: 'none',
         }}
@@ -1927,6 +2307,10 @@ function DecorationZoneView({ renderedZone, scale, style }: {
 
   // Divider decoration
   if (zone.subtype === 'divider') {
+    const isHorizontal = (zone.position?.width || 100) >= (zone.position?.height || 10)
+    const thickness = Math.max(1, (zone.style.dividerThickness || 2) * scale)
+    const lineColor = boundColor || zone.style.dividerColor || '#e5e7eb'
+    const lineStyle = zone.style.dividerStyle || 'solid'
     return (
       <div
         style={{
@@ -1938,10 +2322,12 @@ function DecorationZoneView({ renderedZone, scale, style }: {
       >
         <div
           style={{
-            width: '100%',
-            height: `${(zone.style.dividerThickness || 2) * scale}px`,
-            backgroundColor: zone.style.dividerColor || '#e5e7eb',
-            borderRadius: `${scale}px`,
+            width: isHorizontal ? '100%' : `${thickness}px`,
+            height: isHorizontal ? `${thickness}px` : '100%',
+            backgroundColor: lineStyle === 'solid' ? lineColor : 'transparent',
+            borderTop: lineStyle !== 'solid' && isHorizontal ? `${thickness}px ${lineStyle} ${lineColor}` : undefined,
+            borderLeft: lineStyle !== 'solid' && !isHorizontal ? `${thickness}px ${lineStyle} ${lineColor}` : undefined,
+            borderRadius: isHorizontal ? `${scale}px` : undefined,
           }}
         />
       </div>
@@ -1950,13 +2336,16 @@ function DecorationZoneView({ renderedZone, scale, style }: {
 
   // Shape decoration (circle, rectangle, etc.)
   if (zone.subtype === 'shape') {
+    const strokeW = zone.style.strokeWidth ? zone.style.strokeWidth * scale : 0
     return (
       <div
         style={{
           ...baseStyle,
-          backgroundColor: zone.style.shapeColor || '#e5e7eb',
-          opacity: zone.style.shapeOpacity || 0.3,
-          borderRadius: zone.style.shapeType === 'circle' ? '50%' : undefined,
+          boxSizing: 'border-box',
+          backgroundColor: boundColor || zone.style.shapeColor || '#e5e7eb',
+          opacity: zone.style.shapeOpacity ?? 0.3,
+          borderRadius: zone.style.shapeType === 'circle' ? '50%' : zone.style.borderRadius ? `${zone.style.borderRadius * scale}px` : undefined,
+          border: strokeW > 0 ? `${strokeW}px ${zone.style.strokeStyle || 'solid'} ${zone.style.strokeColor || boundColor || '#e5e7eb'}` : undefined,
         }}
       />
     )
@@ -1969,75 +2358,118 @@ function DecorationZoneView({ renderedZone, scale, style }: {
 // IMAGE ZONE
 // ========================================
 
-function ImageZoneContent({ renderedZone, scale, zoneWidth }: {
+function ImageZoneContent({ renderedZone, scale, zoneWidth, interactive = false }: {
   renderedZone: RenderedZone
   scale: number
   zoneWidth: number
+  interactive?: boolean
 }) {
   const zone = renderedZone.zone as ImageZone
-  const rawUrl = (zone.style as any)?.imageUrl || (zone.style as any)?.bgImageUrl || renderedZone.resolvedImageUrl || zone.imageUrl || (zone as any)?.url
-  
-  const reqWidth = quantizeImageWidth(Math.round(zoneWidth * scale))
-  const imageUrl = rawUrl ? getProxiedImageUrl(rawUrl, { width: reqWidth, format: 'webp' }) : ''
+  const bindingContext = useBindingContext()
 
-  const isTransparent = (zone.style as any)?.bgType === 'transparent' ||
-    zone.style?.backgroundColor === 'transparent' ||
-    (zone.style as any)?.bgColor === 'transparent'
+  const bindingResolution = useMemo(() => {
+    if (!zone.imageBinding || !bindingContext) return null
+    return resolveBindingConfig(zone.imageBinding, bindingContext)
+  }, [zone.imageBinding, bindingContext])
 
-  const bgColor = isTransparent
-    ? 'transparent'
-    : (zone.style?.backgroundColor || (zone.style as any)?.bgColor || 'transparent')
+  // Precedence: explicit dynamic imageBinding ALWAYS wins over stale static placeholder URLs
+  let rawUrl = ''
+  if (zone.imageBinding) {
+    if (bindingResolution?.found && bindingResolution.formatted) {
+      rawUrl = bindingResolution.formatted
+    } else if (zone.imageBinding.fallbackImageUrl) {
+      rawUrl = zone.imageBinding.fallbackImageUrl
+    } else {
+      rawUrl = ''
+    }
+  } else {
+    rawUrl = (zone.style as any)?.imageUrl || (zone.style as any)?.bgImageUrl || renderedZone.resolvedImageUrl || zone.imageUrl || (zone as any)?.url || ''
+  }
 
-  if (!imageUrl) {
-    return (
-      <div
-        style={{
-          width: '100%',
-          height: '100%',
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          backgroundColor: isTransparent ? 'transparent' : (zone.style?.backgroundColor || '#1e293b'),
-          borderRadius: zone.style?.borderRadius ? `${zone.style.borderRadius * scale}px` : undefined,
-          border: `${1 * scale}px dashed rgba(255, 255, 255, 0.2)`,
-        }}
-      >
-        <span style={{ fontSize: `${14 * scale}px`, opacity: 0.4 }}>🖼️</span>
-      </div>
+  const effectiveMissingBehavior = zone.missingBehavior || zone.imageBinding?.missingBehavior
+  const isHiddenByMissingRecord = Boolean(
+    zone.imageBinding &&
+    bindingResolution?.missingRecord &&
+    !rawUrl &&
+    effectiveMissingBehavior === 'hide'
+  )
+
+  const shapeGeom = getImageShapeGeometry((zone.style as any)?.shape, zone.style?.borderRadius, scale)
+  const shapeClipCss = getImageShapeCSS(shapeGeom)
+  const wrapShaped = (inner: React.ReactNode, outline?: { color: string; width: number; dashed?: boolean }, exportIgnore = false) => (
+    <div data-export-ignore={exportIgnore ? 'true' : undefined} style={{ width: '100%', height: '100%', position: 'relative' }}>
+      {inner}
+      {outline && <PolygonOutlineSvg geom={shapeGeom} strokeColor={outline.color} strokeWidth={outline.width} dashed={outline.dashed} />}
+    </div>
+  )
+
+  if (isHiddenByMissingRecord) {
+    if (!interactive) return null
+    return wrapShaped(
+      <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', ...(shapeGeom.kind === 'radius' ? { border: `${Math.max(1, scale)}px dashed rgba(148, 163, 184, 0.6)` } : {}), ...shapeClipCss, opacity: 0.45, fontSize: `${Math.max(10, 11 * scale)}px`, color: '#64748b' }}>
+        No image
+      </div>,
+      { color: 'rgba(148, 163, 184, 0.6)', width: Math.max(1, scale), dashed: true },
+      true
     )
   }
 
-  const opacity = (zone.style as any)?.imageOpacity !== undefined
-    ? (zone.style as any).imageOpacity / 100
-    : (zone.style as any)?.opacity !== undefined
-      ? ((zone.style as any).opacity > 1 ? (zone.style as any).opacity / 100 : (zone.style as any).opacity)
-      : 1
-  const blurVal = (zone.style as any)?.imageBlur || (zone.style as any)?.blur || 0
+  const reqWidth = quantizeImageWidth(Math.round(zoneWidth * scale))
+  const imageUrl = rawUrl ? getProxiedImageUrl(rawUrl, { width: reqWidth, format: 'webp' }) : ''
+  const isTransparent = (zone.style as any)?.bgType === 'transparent' || zone.style?.backgroundColor === 'transparent' || (zone.style as any)?.bgColor === 'transparent'
+  const bgColor = isTransparent ? 'transparent' : (zone.style?.backgroundColor || (zone.style as any)?.bgColor || 'transparent')
 
-  return (
-    <div
-      style={{
-        width: '100%',
-        height: '100%',
-        overflow: 'hidden',
-        borderRadius: zone.style?.borderRadius ? `${zone.style.borderRadius * scale}px` : undefined,
-        backgroundColor: bgColor,
-      }}
-    >
-      <img
-        src={imageUrl}
-        alt=""
-        loading="lazy"
-        style={{
-          width: '100%',
-          height: '100%',
-          objectFit: (zone.style?.imageFit as any) || 'cover',
-          opacity,
-          filter: blurVal ? `blur(${blurVal}px)` : undefined,
-          transition: 'all 0.15s ease-out',
-        }}
-      />
-    </div>
+  if (!imageUrl) {
+    if (zone.imageBinding && !bindingResolution?.missingRecord) {
+      if (zone.emptyImageBehavior === 'hide') {
+        if (!interactive) return null
+        return wrapShaped(
+          <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', ...(shapeGeom.kind === 'radius' ? { border: `${Math.max(1, scale)}px dashed rgba(148, 163, 184, 0.5)` } : {}), ...shapeClipCss, opacity: 0.4, fontSize: `${Math.max(9, 10 * scale)}px`, color: '#64748b' }}>
+            Hidden
+          </div>,
+          { color: 'rgba(148, 163, 184, 0.5)', width: Math.max(1, scale), dashed: true },
+          true
+        )
+      }
+      if (zone.emptyImageBehavior === 'monogram' && bindingContext) {
+        const mono = resolveRecordMonogram(zone.imageBinding, bindingContext)
+        if (mono) {
+          const minSide = Math.max(24, (zone.position?.width || zoneWidth || 64) * scale)
+          return wrapShaped(
+            <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: mono.bgTint, ...(shapeGeom.kind === 'radius' ? { border: `${Math.max(1, 1.5 * scale)}px solid ${mono.borderTint}` } : {}), ...shapeClipCss, color: mono.color, fontWeight: 700, fontSize: `${Math.max(10, Math.round(minSide * 0.36))}px`, fontFamily: 'Inter, Arial, sans-serif', userSelect: 'none' }}>
+              {mono.initials}
+            </div>,
+            { color: mono.borderTint, width: Math.max(1, 1.5 * scale) }
+          )
+        }
+      }
+    }
+    return wrapShaped(
+      <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', backgroundColor: isTransparent ? 'transparent' : (zone.style?.backgroundColor || '#1e293b'), ...shapeClipCss, ...(shapeGeom.kind === 'radius' ? { border: `${1 * scale}px dashed rgba(255, 255, 255, 0.2)` } : {}) }}>
+        <span style={{ fontSize: `${14 * scale}px`, opacity: 0.4 }}>🖼️</span>
+      </div>,
+      { color: 'rgba(255, 255, 255, 0.2)', width: Math.max(1, scale), dashed: true }
+    )
+  }
+
+  const opacity = (zone.style as any)?.imageOpacity !== undefined ? (zone.style as any).imageOpacity / 100 : (zone.style as any)?.opacity !== undefined ? ((zone.style as any).opacity > 1 ? (zone.style as any).opacity / 100 : (zone.style as any).opacity) : 1
+  const blurVal = (zone.style as any)?.imageBlur || (zone.style as any)?.blur || 0
+  const imgSurface = buildZoneSurfaceCSS(zone.style, scale, { defaultPadding: 0, resolvedBgOverride: bgColor })
+  const hasBorder = Boolean(imgSurface.border)
+
+  return wrapShaped(
+    <div style={{ width: '100%', height: '100%', overflow: 'hidden', boxSizing: 'border-box', ...(imgSurface.paddingPx > 0 ? { padding: imgSurface.paddingCss } : {}), ...(imgSurface.backgroundColor ? { backgroundColor: imgSurface.backgroundColor } : {}), ...shapeClipCss, ...(shapeGeom.kind === 'radius' && hasBorder ? { border: imgSurface.border } : {}) }}>
+      <div style={{ width: '100%', height: '100%', overflow: 'hidden', position: 'relative', ...shapeClipCss }}>
+        <img
+          src={imageUrl}
+          alt=""
+          crossOrigin="anonymous"
+          loading="lazy"
+          style={{ width: '100%', height: '100%', objectFit: (zone.style?.imageFit as any) || 'cover', objectPosition: zone.style?.objectPosition || 'center', opacity, filter: blurVal ? `blur(${blurVal}px)` : undefined, transition: 'all 0.15s ease-out' }}
+        />
+        {zone.style?.overlay && <div style={{ position: 'absolute', inset: 0, backgroundColor: zone.style.overlay }} />}
+      </div>
+    </div>,
+    hasBorder ? { color: (zone.style as any)?.borderColor || 'rgba(255, 255, 255, 0.16)', width: Math.max(0.5, (Number((zone.style as any)?.borderWidth) || 1) * scale) } : undefined
   )
 }

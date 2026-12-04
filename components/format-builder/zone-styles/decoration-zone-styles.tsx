@@ -2,8 +2,11 @@
 
 import React from 'react'
 import { Input } from '@/components/ui/input'
+import { X } from 'lucide-react'
 import { useFormatBuilder } from '../format-builder-context'
 import { AddImageButton, type AddImageResult } from '@/components/shared/add-image-modal'
+import { DataBindingPopover } from '@/components/data-binding'
+import { configToExpression } from '@/lib/data-binding'
 
 // ─── Shape type options matching the editor's decoration system ───
 const SHAPE_TYPES = [
@@ -93,6 +96,47 @@ export function DecorationZoneStyles() {
 
   return (
     <div className="space-y-3">
+      {/* ─── Dynamic Color Binding ─── */}
+      {subtype !== 'image' && (
+        <div className="space-y-1.5 bg-[#0e0e1a]/30 p-2.5 rounded-lg border border-gray-800">
+          <div className="flex items-center justify-between gap-1">
+            <label className="text-[10px] text-gray-400 uppercase font-bold tracking-wider">Dynamic Color</label>
+            <DataBindingPopover
+              theme="dark"
+              mode="config"
+              blueprintMode={true}
+              targetKind="color"
+              initialConfig={zone.colorBinding}
+              initialMissingBehavior={zone.missingBehavior}
+              isBound={Boolean(zone.colorBinding)}
+              triggerLabel={zone.colorBinding ? "Change" : "Bind Color"}
+              side="left"
+              align="center"
+              triggerClassName="h-6 px-2 text-[10px] border border-orange-500/30"
+              onApply={({ config, missingBehavior }) => {
+                updateZone(selectedZone.id, { colorBinding: config, contentMode: 'bound', missingBehavior } as any)
+              }}
+              onClear={() => {
+                updateZone(selectedZone.id, { colorBinding: undefined } as any)
+              }}
+            />
+          </div>
+          {zone.colorBinding && (
+            <div className="flex items-center justify-between gap-1 px-2 py-1 rounded bg-orange-500/10 border border-orange-500/30 text-[10px] font-mono text-orange-300">
+              <span className="truncate">{configToExpression(zone.colorBinding)}</span>
+              <button
+                type="button"
+                onClick={() => updateZone(selectedZone.id, { colorBinding: undefined } as any)}
+                className="text-orange-400/70 hover:text-red-400 shrink-0"
+                title="Unbind color"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* ─── Subtype Selector ─── */}
       <div>
         <label className="text-[10px] text-gray-500 uppercase block mb-1">Decoration Type</label>

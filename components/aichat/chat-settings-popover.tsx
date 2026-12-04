@@ -243,7 +243,7 @@ export function ChatSettingsPopover({
             </div>
             <div className="flex flex-col text-left">
               <span className="text-xs font-semibold text-slate-800">Include Web Images</span>
-              <span className="text-[10px] text-slate-400">Auto-enrich charts with logos & icons</span>
+              <span className="text-[10px] text-slate-400">Fetch web photos & logos (uses search + source attribution)</span>
             </div>
           </div>
           <button

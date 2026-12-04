@@ -27,4 +27,6 @@ export interface HTMLExportOptions {
     chartModeOverride?: 'single' | 'grouped';
     decorationShapesOverride?: any[];
     contentPackageOverride?: any;
+    hasBehindLabels?: boolean;
+    hasBehindTitle?: boolean;
 }

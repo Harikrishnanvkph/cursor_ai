@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react"
 import Link from "next/link"
-import { BarChart2, Layers, Database, Sparkles, SlidersHorizontal, Ruler, Zap, Info, ChevronRight, ArrowRight } from "lucide-react"
+import { BarChart2, Layers, Database, Sparkles, Ruler, Zap, Info, ChevronRight, ArrowRight } from "lucide-react"
 import { useChartStore } from "@/lib/chart-store"
 import { useChartActions } from "@/lib/hooks/use-chart-actions"
 import { useChatStore } from "@/lib/chat-store"
@@ -86,12 +86,12 @@ export function EditorWelcomeScreen({ onDatasetClick, size = "default", classNam
         borderWidth: 2,
         pointImages: [null, null, null, null, null, null],
         pointImageConfig: [
-          { type: "circle", size: 20, position: "center", arrow: false, borderWidth: 3, borderColor: "#ffffff" },
-          { type: "circle", size: 20, position: "center", arrow: false, borderWidth: 3, borderColor: "#ffffff" },
-          { type: "circle", size: 20, position: "center", arrow: false, borderWidth: 3, borderColor: "#ffffff" },
-          { type: "circle", size: 20, position: "center", arrow: false, borderWidth: 3, borderColor: "#ffffff" },
-          { type: "circle", size: 20, position: "center", arrow: false, borderWidth: 3, borderColor: "#ffffff" },
-          { type: "circle", size: 20, position: "center", arrow: false, borderWidth: 3, borderColor: "#ffffff" },
+          { type: "circle", size: 20, position: "center", arrow: false, borderWidth: 3, borderColor: "#ffffff", fillSlice: true, fillBar: true, imageFit: "contain" },
+          { type: "circle", size: 20, position: "center", arrow: false, borderWidth: 3, borderColor: "#ffffff", fillSlice: true, fillBar: true, imageFit: "contain" },
+          { type: "circle", size: 20, position: "center", arrow: false, borderWidth: 3, borderColor: "#ffffff", fillSlice: true, fillBar: true, imageFit: "contain" },
+          { type: "circle", size: 20, position: "center", arrow: false, borderWidth: 3, borderColor: "#ffffff", fillSlice: true, fillBar: true, imageFit: "contain" },
+          { type: "circle", size: 20, position: "center", arrow: false, borderWidth: 3, borderColor: "#ffffff", fillSlice: true, fillBar: true, imageFit: "contain" },
+          { type: "circle", size: 20, position: "center", arrow: false, borderWidth: 3, borderColor: "#ffffff", fillSlice: true, fillBar: true, imageFit: "contain" },
         ],
         mode: 'single' as const,
         sliceLabels: ['January', 'February', 'March', 'April', 'May', 'June'],
@@ -302,19 +302,12 @@ export function EditorWelcomeScreen({ onDatasetClick, size = "default", classNam
           <div className="w-full max-w-sm space-y-3.5">
             {/* Header */}
             <div className="flex flex-col items-center text-center">
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200/70 dark:border-indigo-800/60 text-[10.5px] font-semibold text-indigo-700 dark:text-indigo-300 mb-1.5">
-                <SlidersHorizontal className="w-3 h-3 text-indigo-600 dark:text-indigo-400" />
-                <span>Advanced Chart Editor</span>
-              </div>
               <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
                 Design Your Chart with{" "}
                 <span className="bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 bg-clip-text text-transparent">
                   Full Control
                 </span>
               </h2>
-              <p className="text-[11.5px] text-slate-500 dark:text-slate-400 leading-relaxed mt-1">
-                Pick a dataset mode below, then start with sample or custom data.
-              </p>
             </div>
 
             {/* Section 1: Dataset Structure */}
@@ -500,17 +493,12 @@ export function EditorWelcomeScreen({ onDatasetClick, size = "default", classNam
           isTablet ? "py-4 px-4" : "py-6 px-4 sm:px-6"
         } antialiased ${className}`}
       >
-        <div className={`w-full ${isTablet ? "max-w-xl space-y-4" : "max-w-2xl space-y-5"} mx-auto`}>
+        <div className={`w-full ${isTablet ? "max-w-lg space-y-3.5" : "max-w-xl space-y-4"} mx-auto`}>
           {/* Header */}
           <div className="flex flex-col items-center text-center">
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200/70 dark:border-indigo-800/60 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 mb-2">
-              <SlidersHorizontal className="w-3 h-3 text-indigo-600 dark:text-indigo-400" />
-              <span>Advanced Chart Editor</span>
-            </div>
-
             <h2
               className={`${
-                isTablet ? "text-xl" : "text-xl sm:text-2xl"
+                isTablet ? "text-lg" : "text-xl"
               } font-bold tracking-tight text-slate-900 dark:text-white`}
             >
               Design Your Chart with{" "}
@@ -518,10 +506,6 @@ export function EditorWelcomeScreen({ onDatasetClick, size = "default", classNam
                 Full Control
               </span>
             </h2>
-
-            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-lg mx-auto leading-relaxed mt-1.5">
-              Choose a dataset structure below, then launch instantly with sample data or configure custom canvas dimensions and data.
-            </p>
           </div>
 
           {/* ── Section 1: Dataset Structure ── */}
@@ -563,20 +547,20 @@ export function EditorWelcomeScreen({ onDatasetClick, size = "default", classNam
             <div
               role="radiogroup"
               aria-label="Dataset Structure"
-              className="grid grid-cols-2 p-1 bg-slate-100/90 dark:bg-slate-800/90 rounded-xl border border-slate-200/70 dark:border-slate-700/60 gap-1"
+              className="grid grid-cols-2 p-1 bg-slate-100 dark:bg-slate-800/90 rounded-xl border border-slate-200 dark:border-slate-700/60 gap-1"
             >
               <button
                 type="button"
                 role="radio"
                 aria-checked={datasetType === 'single'}
                 onClick={() => setDatasetType('single')}
-                className={`flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-semibold transition-colors duration-150 cursor-pointer ${
+                className={`flex items-center justify-center gap-2 py-1.5 px-3 rounded-lg text-xs font-semibold transition-colors duration-150 cursor-pointer ${
                   datasetType === 'single'
-                    ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-xs ring-1 ring-slate-200/70 dark:ring-slate-700'
+                    ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-xs ring-1 ring-slate-200 dark:ring-slate-700'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-white/50 dark:hover:bg-slate-800/50'
                 }`}
               >
-                <BarChart2 className="w-3.5 h-3.5 shrink-0" />
+                <BarChart2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.8} />
                 <span className="truncate">Single Chart</span>
                 <span
                   className={`text-[10px] px-1.5 py-0.5 rounded-md font-medium shrink-0 ${
@@ -594,13 +578,13 @@ export function EditorWelcomeScreen({ onDatasetClick, size = "default", classNam
                 role="radio"
                 aria-checked={datasetType === 'grouped'}
                 onClick={() => setDatasetType('grouped')}
-                className={`flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-semibold transition-colors duration-150 cursor-pointer ${
+                className={`flex items-center justify-center gap-2 py-1.5 px-3 rounded-lg text-xs font-semibold transition-colors duration-150 cursor-pointer ${
                   datasetType === 'grouped'
-                    ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-xs ring-1 ring-slate-200/70 dark:ring-slate-700'
+                    ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-xs ring-1 ring-slate-200 dark:ring-slate-700'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-white/50 dark:hover:bg-slate-800/50'
                 }`}
               >
-                <Layers className="w-3.5 h-3.5 shrink-0" />
+                <Layers className="w-3.5 h-3.5 shrink-0" strokeWidth={1.8} />
                 <span className="truncate">Grouped Chart</span>
                 <span
                   className={`text-[10px] px-1.5 py-0.5 rounded-md font-medium shrink-0 ${
@@ -626,35 +610,35 @@ export function EditorWelcomeScreen({ onDatasetClick, size = "default", classNam
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {/* Quick Start */}
               <button
                 type="button"
                 onClick={handleQuickLoadSample}
-                className="flex flex-col justify-between p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-indigo-300 dark:hover:border-indigo-700 hover:bg-indigo-50/15 text-left transition-colors duration-150 group cursor-pointer"
+                className="flex flex-col justify-between p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-indigo-300 dark:hover:border-indigo-700 hover:bg-indigo-50/20 text-left transition-colors duration-150 group cursor-pointer"
               >
-                <div className="flex items-start gap-3">
-                  <div className="w-10 h-10 rounded-lg bg-indigo-50/80 dark:bg-indigo-950/50 border border-indigo-200/70 dark:border-indigo-800/60 group-hover:bg-indigo-100/70 group-hover:border-indigo-300 flex items-center justify-center shrink-0 transition-colors duration-150">
-                    <Zap className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                <div className="flex items-start gap-2.5">
+                  <div className="w-8 h-8 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800/60 group-hover:bg-indigo-100/70 group-hover:border-indigo-300 flex items-center justify-center shrink-0 transition-colors duration-150">
+                    <Zap className="w-4 h-4 text-indigo-600 dark:text-indigo-400" strokeWidth={1.8} />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs sm:text-[13px] font-bold tracking-tight text-slate-800 dark:text-slate-100 group-hover:text-indigo-700 dark:group-hover:text-indigo-300 transition-colors duration-150">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-xs font-bold tracking-tight text-slate-800 dark:text-slate-100 group-hover:text-indigo-700 dark:group-hover:text-indigo-300 transition-colors duration-150">
                         Quick Start
                       </span>
-                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300 border border-indigo-200/60 dark:border-indigo-800/60 shrink-0 leading-none">
+                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60 shrink-0 leading-none">
                         Instant
                       </span>
                     </div>
-                    <p className="text-[11.5px] text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-                      Load sample data immediately on a standard {DEFAULT_CHART_WIDTH}×{DEFAULT_CHART_HEIGHT} px canvas.
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                      Load sample data on a {DEFAULT_CHART_WIDTH}×{DEFAULT_CHART_HEIGHT} px canvas.
                     </p>
                   </div>
                 </div>
 
-                <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-[11px] text-slate-400 dark:text-slate-500">
+                <div className="mt-2 pt-1.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-[10.5px] text-slate-400 dark:text-slate-500">
                   <span className="truncate">6 data points · Ready to style</span>
-                  <ArrowRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors duration-150 shrink-0" />
+                  <ArrowRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors duration-150 shrink-0" strokeWidth={1.8} />
                 </div>
               </button>
 
@@ -662,30 +646,30 @@ export function EditorWelcomeScreen({ onDatasetClick, size = "default", classNam
               <button
                 type="button"
                 onClick={handleCustomDimensionSample}
-                className="flex flex-col justify-between p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-indigo-300 dark:hover:border-indigo-700 hover:bg-indigo-50/15 text-left transition-colors duration-150 group cursor-pointer"
+                className="flex flex-col justify-between p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-indigo-300 dark:hover:border-indigo-700 hover:bg-indigo-50/20 text-left transition-colors duration-150 group cursor-pointer"
               >
-                <div className="flex items-start gap-3">
-                  <div className="w-10 h-10 rounded-lg bg-slate-50 dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700/60 group-hover:bg-indigo-50/70 group-hover:border-indigo-200 flex items-center justify-center shrink-0 transition-colors duration-150">
-                    <Ruler className="w-4 h-4 text-slate-600 dark:text-slate-300 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors duration-150" />
+                <div className="flex items-start gap-2.5">
+                  <div className="w-8 h-8 rounded-lg bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/60 group-hover:bg-indigo-50 group-hover:border-indigo-200 flex items-center justify-center shrink-0 transition-colors duration-150">
+                    <Ruler className="w-4 h-4 text-slate-600 dark:text-slate-300 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors duration-150" strokeWidth={1.8} />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs sm:text-[13px] font-bold tracking-tight text-slate-800 dark:text-slate-100 group-hover:text-indigo-700 dark:group-hover:text-indigo-300 transition-colors duration-150">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-xs font-bold tracking-tight text-slate-800 dark:text-slate-100 group-hover:text-indigo-700 dark:group-hover:text-indigo-300 transition-colors duration-150">
                         Choose Canvas Size
                       </span>
                       <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 group-hover:bg-indigo-50 group-hover:text-indigo-600 transition-colors duration-150 shrink-0 leading-none">
                         Presets
                       </span>
                     </div>
-                    <p className="text-[11.5px] text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-                      Pick a social, slide, or custom size first, then populate sample data.
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                      Pick a preset or custom size, then add sample data.
                     </p>
                   </div>
                 </div>
 
-                <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-[11px] text-slate-400 dark:text-slate-500">
+                <div className="mt-2 pt-1.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-[10.5px] text-slate-400 dark:text-slate-500">
                   <span className="truncate">Aspect ratios · px / mm / cm</span>
-                  <ArrowRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors duration-150 shrink-0" />
+                  <ArrowRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors duration-150 shrink-0" strokeWidth={1.8} />
                 </div>
               </button>
             </div>
@@ -712,36 +696,36 @@ export function EditorWelcomeScreen({ onDatasetClick, size = "default", classNam
                   handleCustomDimensionDataset()
                 }
               }}
-              className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/60 hover:border-indigo-300 dark:hover:border-indigo-700 hover:bg-indigo-50/25 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors duration-150 group cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+              className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/60 hover:border-indigo-300 dark:hover:border-indigo-700 hover:bg-indigo-50/25 p-2.5 sm:p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 transition-colors duration-150 group cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
             >
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700 group-hover:border-indigo-200 flex items-center justify-center shrink-0 transition-colors duration-150">
-                  <Database className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 group-hover:border-indigo-200 flex items-center justify-center shrink-0 transition-colors duration-150">
+                  <Database className="w-4 h-4 text-indigo-600 dark:text-indigo-400" strokeWidth={1.8} />
                 </div>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <span className="text-xs sm:text-[13px] font-bold tracking-tight text-slate-900 dark:text-slate-100">
+                    <span className="text-xs font-bold tracking-tight text-slate-900 dark:text-slate-100">
                       Set Dimensions & Add Data
                     </span>
-                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/60 leading-none">
+                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60 leading-none">
                       Custom Data
                     </span>
                   </div>
-                  <p className="text-[11.5px] text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
-                    Configure your chart canvas size first, then enter or paste your own dataset.
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                    Configure canvas size first, then enter or paste your dataset.
                   </p>
                 </div>
               </div>
 
-              <span className="h-8 px-3.5 rounded-lg bg-indigo-600 group-hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors duration-150">
+              <span className="h-8 px-3 rounded-lg bg-indigo-600 group-hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors duration-150">
                 <span>Set Up Chart</span>
-                <ArrowRight className="w-3.5 h-3.5" />
+                <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.8} />
               </span>
             </div>
           </div>
 
           {/* ── Footer Callout Bar (matches AI Chart Studio) ── */}
-          <div className="rounded-xl bg-slate-50/80 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="rounded-xl bg-slate-50/80 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <Sparkles className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
               <span className="text-xs text-slate-500 dark:text-slate-400">

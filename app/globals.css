@@ -9,6 +9,9 @@ html,
 body {
   font-family: var(--font-geist-sans), -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   background-color: #f9fafb;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
   /* Ensure no white flash between routes */
 }
 
@@ -738,4 +741,172 @@ kbd {
   scrollbar-width: thin;
   scrollbar-color: rgba(148, 163, 184, 0.45) transparent;
 }
+
+/* Dark theme adapter for Format Builder's embedded Editor Graphics panel
+   (isolated strictly to .fb-graphics-dark so main light Editor stays untouched) */
+.fb-graphics-dark {
+  color: #e5e7eb;
+}
+
+/* Containers, cards, tracks, and surfaces */
+.fb-graphics-dark .bg-white,
+.fb-graphics-dark [class*="bg-white/"] {
+  background-color: #111827 !important;
+}
+.fb-graphics-dark [class*="bg-slate-50"] {
+  background-color: rgba(17, 24, 39, 0.85) !important;
+}
+.fb-graphics-dark [class*="bg-slate-100"],
+.fb-graphics-dark [class*="bg-slate-200"] {
+  background-color: #030712 !important;
+}
+.fb-graphics-dark [class*="bg-slate-100"] .bg-white {
+  background-color: #1f2937 !important;
+  color: #f9fafb !important;
+  border: 1px solid rgba(55, 65, 81, 0.7) !important;
+}
+.fb-graphics-dark button.rounded-full[class*="bg-slate-100"] {
+  background-color: #1f2937 !important;
+  color: #9ca3af !important;
+  border: 1px solid rgba(55, 65, 81, 0.7) !important;
+}
+.fb-graphics-dark [class*="bg-blue-50"] {
+  background-color: rgba(59, 130, 246, 0.14) !important;
+}
+.fb-graphics-dark [class*="bg-blue-100"] {
+  background-color: rgba(59, 130, 246, 0.22) !important;
+}
+.fb-graphics-dark [class*="bg-amber-50"] {
+  background-color: rgba(245, 158, 11, 0.14) !important;
+}
+
+/* Selected dark filter pills (e.g. "All Elements", trending icon tags, emoji categories) */
+.fb-graphics-dark .bg-slate-900,
+.fb-graphics-dark [class*="bg-slate-900/"],
+.fb-graphics-dark .bg-slate-800 {
+  background-color: rgba(249, 115, 22, 0.18) !important;
+  color: #fdba74 !important;
+  border-color: rgba(249, 115, 22, 0.45) !important;
+}
+
+/* Hovers */
+.fb-graphics-dark [class*="hover:bg-slate-50"]:hover,
+.fb-graphics-dark [class*="hover:bg-white"]:hover,
+.fb-graphics-dark [class*="hover:bg-slate-100"]:hover,
+.fb-graphics-dark [class*="hover:bg-slate-200"]:hover {
+  background-color: rgba(31, 41, 55, 0.9) !important;
+}
+.fb-graphics-dark [class*="hover:bg-blue-50"]:hover {
+  background-color: rgba(59, 130, 246, 0.18) !important;
+}
+.fb-graphics-dark [class*="hover:text-slate-900"]:hover,
+.fb-graphics-dark [class*="hover:text-slate-800"]:hover,
+.fb-graphics-dark [class*="hover:text-slate-700"]:hover {
+  color: #f9fafb !important;
+}
+
+/* Active Radix Tabs & Segmented Controls */
+.fb-graphics-dark [role="tablist"] {
+  background-color: #030712 !important;
+  border-color: #1f2937 !important;
+}
+.fb-graphics-dark [role="tab"][data-state="active"] {
+  background-color: #1f2937 !important;
+  color: #f9fafb !important;
+  border: 1px solid rgba(55, 65, 81, 0.8) !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35) !important;
+}
+.fb-graphics-dark [role="tab"][data-state="active"] svg {
+  color: #818cf8 !important;
+}
+
+/* Borders */
+.fb-graphics-dark [class*="border-slate-100"],
+.fb-graphics-dark [class*="border-slate-200"],
+.fb-graphics-dark [class*="border-slate-300"],
+.fb-graphics-dark .border-gray-100,
+.fb-graphics-dark .border-gray-200 {
+  border-color: #1f2937 !important;
+}
+.fb-graphics-dark .border-amber-200 {
+  border-color: rgba(245, 158, 11, 0.35) !important;
+}
+.fb-graphics-dark [class*="border-blue-200"] {
+  border-color: rgba(59, 130, 246, 0.35) !important;
+}
+
+/* Typography */
+.fb-graphics-dark .text-slate-900,
+.fb-graphics-dark .text-slate-800 {
+  color: #f3f4f6 !important;
+}
+.fb-graphics-dark .text-slate-700 {
+  color: #e5e7eb !important;
+}
+.fb-graphics-dark .text-slate-600 {
+  color: #9ca3af !important;
+}
+.fb-graphics-dark .text-slate-500,
+.fb-graphics-dark .text-slate-400,
+.fb-graphics-dark .text-slate-300 {
+  color: #9ca3af !important;
+}
+.fb-graphics-dark .text-blue-700,
+.fb-graphics-dark .text-blue-800 {
+  color: #93c5fd !important;
+}
+.fb-graphics-dark .text-amber-700 {
+  color: #fcd34d !important;
+}
+.fb-graphics-dark .text-indigo-700,
+.fb-graphics-dark .text-indigo-600 {
+  color: #a5b4fc !important;
+}
+
+/* Form inputs, textareas, select triggers, sliders */
+.fb-graphics-dark input:not([type="color"]):not([type="radio"]):not([type="checkbox"]):not([type="range"]):not([type="file"]),
+.fb-graphics-dark textarea,
+.fb-graphics-dark button[role="combobox"] {
+  background-color: #030712 !important;
+  border-color: #1f2937 !important;
+  color: #e5e7eb !important;
+}
+.fb-graphics-dark input::placeholder,
+.fb-graphics-dark textarea::placeholder {
+  color: #6b7280 !important;
+}
+.fb-graphics-dark input:not([type="color"]):not([type="radio"]):not([type="checkbox"]):not([type="range"]):not([type="file"]):focus,
+.fb-graphics-dark textarea:focus,
+.fb-graphics-dark button[role="combobox"]:focus-visible {
+  border-color: rgba(249, 115, 22, 0.55) !important;
+  box-shadow: 0 0 0 2px rgba(249, 115, 22, 0.15) !important;
+  outline: none !important;
+}
+.fb-graphics-dark span[data-orientation="horizontal"].bg-secondary {
+  background-color: #1f2937 !important;
+}
+.fb-graphics-dark span[data-orientation="horizontal"].bg-secondary > span[data-orientation="horizontal"] {
+  background-color: #f97316 !important;
+}
+.fb-graphics-dark [role="slider"] {
+  border-color: #f97316 !important;
+  background-color: #111827 !important;
+}
+
+/* Dark thin scrollbars inside Graphics panel */
+.fb-graphics-dark ::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+.fb-graphics-dark ::-webkit-scrollbar-track {
+  background: transparent;
+}
+.fb-graphics-dark ::-webkit-scrollbar-thumb {
+  background: rgba(75, 85, 99, 0.55);
+  border-radius: 9999px;
+}
+.fb-graphics-dark ::-webkit-scrollbar-thumb:hover {
+  background: rgba(107, 114, 128, 0.8);
+}
+
 

@@ -7,8 +7,10 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import dynamic from "next/dynamic"
 import { sanitizeHTML } from "@/lib/utils/sanitize"
-import { Columns, Rows, Minimize, Maximize, PaintBucket, Info } from "lucide-react"
+import { Columns, Rows, Square, Minimize, Maximize, Info, Database } from "lucide-react"
 import type { TextZone } from "@/lib/format-types"
+import { useLiveChartBindingContext, resolveTemplateString, hasBindingTokens } from "@/lib/data-binding"
+import { renderFormat } from "@/lib/variant-engine"
 
 const TiptapEditor = dynamic(() => import("@/components/tiptap-editor").then(m => m.TiptapEditor), {
   ssr: false,
@@ -25,22 +27,22 @@ export function FormatRichEditorDialog() {
     richEditorZoneId,
     closeRichEditor,
     selectedFormatSnapshot,
+    selectedChartType,
     formats,
     userFormats,
     selectedFormatId,
     contentPackage,
-    setContentPackage,
     updateZoneContent
   } = useFormatGalleryStore(useShallow(s => ({
     richEditorOpen: s.richEditorOpen,
     richEditorZoneId: s.richEditorZoneId,
     closeRichEditor: s.closeRichEditor,
     selectedFormatSnapshot: s.selectedFormatSnapshot,
+    selectedChartType: s.selectedChartType,
     formats: s.formats,
     userFormats: s.userFormats,
     selectedFormatId: s.selectedFormatId,
     contentPackage: s.contentPackage,
-    setContentPackage: s.setContentPackage,
     updateZoneContent: s.updateZoneContent,
   })))
 
@@ -49,30 +51,41 @@ export function FormatRichEditorDialog() {
   const skeleton = activeFormat?.skeleton as any
   const zone = skeleton?.zones?.find((z: any) => z.id === richEditorZoneId) as TextZone | undefined
 
+  // Live data binding context for resolving {{...}} tokens in the Live Preview
+  const liveBindingContext = useLiveChartBindingContext()
+
   // Content state
   const [editorContent, setEditorContent] = useState("")
-  const [editorLayout, setEditorLayout] = useState<'side-by-side' | 'stacked'>('side-by-side')
+  const [editorLayout, setEditorLayout] = useState<'side-by-side' | 'stacked' | 'editor-only'>('side-by-side')
   const [editorFitToView, setEditorFitToView] = useState(true)
-  const [editorBg, setEditorBg] = useState<'white' | 'black'>('white')
   const previewContainerRef = useRef<HTMLDivElement>(null)
   const [previewScale, setPreviewScale] = useState(1)
 
-  // Initialize content whenever dialog opens or zone changes
+  // Initialize content whenever dialog opens or zone changes — using renderFormat()
+  // so the editor ALWAYS opens with the exact text currently displayed on the canvas.
   useEffect(() => {
     if (richEditorOpen && zone) {
-      const initialText =
-        (contentPackage?.zoneOverrides && contentPackage.zoneOverrides[zone.id] !== undefined)
-          ? String(contentPackage.zoneOverrides[zone.id])
-          : (contentPackage && zone.id && (contentPackage as any)[zone.id] !== undefined)
-          ? String((contentPackage as any)[zone.id])
-          : (zone as any).content !== undefined
-          ? String((zone as any).content)
-          : (contentPackage && zone.role && (contentPackage as any)[zone.role] !== undefined)
-          ? String((contentPackage as any)[zone.role])
-          : ""
+      let initialText = ""
+      if (activeFormat && contentPackage) {
+        const rendered = renderFormat(activeFormat, contentPackage, selectedChartType || undefined)
+        const renderedZone = rendered.renderedZones.find(rz => rz.zone.id === zone.id)
+        if (renderedZone?.resolvedContent !== undefined) {
+          initialText = renderedZone.resolvedContent
+        }
+      }
+      if (!initialText) {
+        initialText =
+          (contentPackage?.zoneOverrides && contentPackage.zoneOverrides[zone.id] !== undefined)
+            ? String(contentPackage.zoneOverrides[zone.id])
+            : (zone as any).content !== undefined
+            ? String((zone as any).content)
+            : (contentPackage && zone.role && (contentPackage as any)[zone.role] !== undefined)
+            ? String((contentPackage as any)[zone.role])
+            : ""
+      }
       setEditorContent(initialText)
     }
-  }, [richEditorOpen, richEditorZoneId, zone, contentPackage])
+  }, [richEditorOpen, richEditorZoneId, zone, activeFormat, contentPackage, selectedChartType])
 
   // Scale computation to fit the preview container while strictly preserving exact zone dimensions
   const computeScale = useCallback(() => {
@@ -109,27 +122,54 @@ export function FormatRichEditorDialog() {
   const zoneH = zone.position?.height || 200
 
   const handleSave = () => {
-    if (contentPackage) {
-      const key = zone.id || zone.role || 'body'
-      const updatedOverrides = {
-        ...(contentPackage.zoneOverrides || {}),
-        [zone.id]: editorContent
-      }
-      setContentPackage({
-        ...contentPackage,
-        [key]: editorContent,
-        ...(zone.role ? { [zone.role]: editorContent } : {}),
-        zoneOverrides: updatedOverrides
-      })
-    }
+    // Save strictly to the active template's zone override/snapshot so edits never overwrite
+    // shared contentPackage fields (title/subtitle/body) when switching to other templates.
     updateZoneContent(zone.id, editorContent)
     closeRichEditor()
   }
 
-  // Resolve background styling matching format template
-  const bgZone = (skeleton?.zones || []).find((z: any) => z.type === 'background')
-  const formatBgColor = bgZone?.style?.color || bgZone?.style?.backgroundColor || bgZone?.style?.baseColor || (skeleton?.palette as any)?.background
-  const effectiveBgColor = (zoneStyle as any).backgroundColor || (zoneStyle as any).bgColor || (editorBg === 'black' ? '#111827' : (formatBgColor || '#ffffff'))
+  // Resolve the actual canvas background behind this zone (zone opaque fill -> background zone -> colorPalette.background -> fallback)
+  const resolveZoneBackgroundCss = (): string | null => {
+    const zs: any = zoneStyle
+    const isTransparent =
+      zs.bgType === 'transparent' ||
+      zs.backgroundColor === 'transparent' ||
+      zs.bgColor === 'transparent'
+    if (!isTransparent) {
+      if (zs.bgType === 'gradient' && zs.bgGradientColor1 && zs.bgGradientColor2) {
+        const type = zs.bgGradientType || 'linear'
+        const dir = type === 'linear' ? (zs.bgGradientDirection || 'to right') : 'circle'
+        return type === 'linear'
+          ? `linear-gradient(${dir}, ${zs.bgGradientColor1}, ${zs.bgGradientColor2})`
+          : `radial-gradient(${dir}, ${zs.bgGradientColor1}, ${zs.bgGradientColor2})`
+      }
+      const solid = zs.backgroundColor || zs.bgColor
+      if (solid && solid !== 'transparent') return solid
+    }
+    return null
+  }
+
+  const resolveCanvasBackgroundCss = (): string => {
+    const zoneBg = resolveZoneBackgroundCss()
+    if (zoneBg) return zoneBg
+
+    const bgZone = (skeleton?.zones || []).find((z: any) => z.type === 'background')
+    const bs = bgZone?.style || {}
+    if (bs.type === 'gradient' && bs.gradientColor1 && bs.gradientColor2) {
+      const dir = bs.gradientDirection || '135deg'
+      return `linear-gradient(${dir}, ${bs.gradientColor1}, ${bs.gradientColor2})`
+    }
+    const bgSolid =
+      bs.color ||
+      bs.backgroundColor ||
+      bs.baseColor ||
+      skeleton?.colorPalette?.background ||
+      (skeleton?.palette as any)?.background
+    if (bgSolid && bgSolid !== 'transparent') return bgSolid
+    return '#ffffff'
+  }
+
+  const effectiveBgCss = resolveCanvasBackgroundCss()
 
   const previewStyle: React.CSSProperties = {
     fontSize: zoneStyle.fontSize ? `${zoneStyle.fontSize}px` : '14px',
@@ -138,24 +178,31 @@ export function FormatRichEditorDialog() {
     fontStyle: zoneStyle.fontStyle || 'normal',
     textDecoration: zoneStyle.textDecoration || 'none',
     textTransform: (zoneStyle.textTransform as any) || 'none',
-    color: zoneStyle.color || (editorBg === 'black' ? '#f9fafb' : '#1a1a2e'),
+    color: zoneStyle.color || '#1a1a2e',
     textAlign: (zoneStyle.textAlign as any) || 'left',
     lineHeight: zoneStyle.lineHeight || 1.6,
     letterSpacing: zoneStyle.letterSpacing ? `${zoneStyle.letterSpacing}px` : 'normal',
     padding: `${(zoneStyle as any)?.padding !== undefined ? (zoneStyle as any).padding : 4}px`,
     boxSizing: 'border-box',
     wordBreak: 'break-word',
-    backgroundColor: effectiveBgColor,
+    background: effectiveBgCss,
   }
+
+  const hasBindings = hasBindingTokens(editorContent)
+  const resolvedPreviewHtml = editorContent
+    ? (hasBindings
+        ? resolveTemplateString(editorContent, liveBindingContext, { escapeHtmlValues: true }).text
+        : editorContent)
+    : '<p style="color:#999">Preview will appear here...</p>'
 
   return (
     <Dialog open={richEditorOpen} onOpenChange={(open) => { if (!open) closeRichEditor() }}>
       <DialogContent className="max-w-[95vw] h-[95vh] flex flex-col p-0 z-[100]" hideCloseButton>
         <DialogTitle className="sr-only">Rich Text Editor — {zoneDisplayName}</DialogTitle>
 
-        <div className={`flex ${editorLayout === 'side-by-side' ? 'flex-row' : 'flex-col'} gap-0 flex-1 overflow-hidden min-h-0`}>
+        <div className={`flex ${editorLayout === 'stacked' ? 'flex-col' : 'flex-row'} gap-0 flex-1 overflow-hidden min-h-0`}>
           {/* ── Editor Section ── */}
-          <div className={`flex flex-col overflow-hidden ${editorLayout === 'side-by-side' ? 'flex-1 border-r' : 'flex-1 border-b'} min-w-0`}>
+          <div className={`flex flex-col overflow-hidden flex-1 ${editorLayout === 'side-by-side' ? 'border-r' : editorLayout === 'stacked' ? 'border-b' : ''} min-w-0`}>
             {/* Action Bar */}
             <div className="flex items-center justify-between px-3 py-2 bg-slate-50 border-b border-slate-200 shrink-0">
               <div className="flex items-center gap-2">
@@ -179,6 +226,14 @@ export function FormatRichEditorDialog() {
                   >
                     <Rows className="h-3.5 w-3.5" />
                   </button>
+                  <button
+                    type="button"
+                    className={`p-1.5 transition-colors border-l border-slate-200 ${editorLayout === 'editor-only' ? 'bg-blue-100 text-blue-700' : 'text-gray-500 hover:bg-gray-100'}`}
+                    onClick={() => setEditorLayout('editor-only')}
+                    title="Editor Only (Hide Preview)"
+                  >
+                    <Square className="h-3.5 w-3.5" />
+                  </button>
                 </div>
               </div>
 
@@ -191,16 +246,6 @@ export function FormatRichEditorDialog() {
                 >
                   {editorFitToView ? <Minimize className="h-3 w-3" /> : <Maximize className="h-3 w-3" />}
                   Fit to View
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-7 text-xs gap-1.5"
-                  onClick={() => setEditorBg(prev => prev === 'white' ? 'black' : 'white')}
-                  title="Toggle background color"
-                >
-                  <PaintBucket className="h-3 w-3" />
-                  Background
                 </Button>
                 <Button
                   variant="outline"
@@ -252,7 +297,7 @@ export function FormatRichEditorDialog() {
                   letterSpacing: zoneStyle.letterSpacing
                 }}
                 fitToView={editorFitToView}
-                editorBg={editorBg}
+                editorBgCss={effectiveBgCss}
                 zoneDimensions={{
                   width: zoneW,
                   height: zoneH
@@ -262,6 +307,7 @@ export function FormatRichEditorDialog() {
           </div>
 
           {/* ── Live Preview Section ── */}
+          {editorLayout !== 'editor-only' && (
           <div className="flex flex-col overflow-hidden min-w-0 flex-1">
             <div className="flex items-center justify-between px-3 py-2 bg-slate-50 border-b border-slate-200 shrink-0">
               <div className="flex items-center gap-2">
@@ -269,6 +315,12 @@ export function FormatRichEditorDialog() {
                 <span className="text-[11px] font-mono text-slate-600 bg-slate-200/80 px-2 py-0.5 rounded font-medium">
                   {zoneW} × {zoneH} px
                 </span>
+                {hasBindings && (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-medium text-blue-700 bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded">
+                    <Database className="h-2.5 w-2.5" />
+                    Dynamic Data
+                  </span>
+                )}
               </div>
               <span className="text-[11px] text-slate-500 font-medium">
                 Exact Template Dimensions · Never Resizes
@@ -287,7 +339,7 @@ export function FormatRichEditorDialog() {
                   margin: 'auto',
                   position: 'relative',
                   overflow: 'hidden',
-                  backgroundColor: effectiveBgColor,
+                  background: effectiveBgCss,
                   borderRadius: 0,
                   boxShadow: '0 1px 4px rgba(0, 0, 0, 0.12)',
                 }}
@@ -310,13 +362,14 @@ export function FormatRichEditorDialog() {
                   <div
                     className="w-full h-full"
                     dangerouslySetInnerHTML={{
-                      __html: sanitizeHTML(editorContent || '<p style="color:#999">Preview will appear here...</p>')
+                      __html: sanitizeHTML(resolvedPreviewHtml)
                     }}
                   />
                 </div>
               </div>
             </div>
           </div>
+          )}
         </div>
       </DialogContent>
     </Dialog>

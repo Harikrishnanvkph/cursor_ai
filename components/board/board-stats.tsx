@@ -4,19 +4,28 @@ import React, { useState } from "react"
 import { type Conversation } from "@/lib/history-store"
 import { useSubscriptionQuota } from "@/lib/hooks/use-subscription-quota"
 import { UpgradeProDialog } from "@/components/dialogs/upgrade-pro-dialog"
-import { Cloud, Sparkles } from "lucide-react"
+import { MODERN_PANEL_UI } from "@/components/editor/modern-panel-context"
+import { cn } from "@/lib/utils"
+import { Cloud, Zap, ArrowUpRight } from "lucide-react"
 
 interface BoardStatsProps {
-  conversations?: Conversation[]
   allConversations?: Conversation[]
+  variant?: "panel" | "popover"
+  onBuyCreditsClick?: () => void
   className?: string
 }
 
 /**
- * BoardStats renders the compact Plan, Cloud Storage Quota, & AI Credits bar
- * aligned to match the Search & Filter toolbar height on desktop and stack cleanly on smaller screens.
+ * Displays the user's active plan tier, Cloud Storage quota, and AI Credits usage
+ * using unified Slate + Indigo studio styling. Reused inside the Inspector sidebar
+ * and the Topbar quota popover.
  */
-export function BoardStats({ allConversations = [], className = "" }: BoardStatsProps) {
+export function BoardStats({
+  allConversations = [],
+  variant = "panel",
+  onBuyCreditsClick,
+  className = "",
+}: BoardStatsProps) {
   const {
     user,
     isPro,
@@ -25,6 +34,8 @@ export function BoardStats({ allConversations = [], className = "" }: BoardStats
     savedChartsCount,
     aiCreditsLimit,
     aiCreditsRemaining,
+    freeAiCreditsRemaining,
+    purchasedAiCredits,
   } = useSubscriptionQuota()
   const [isUpgradeOpen, setIsUpgradeOpen] = useState(false)
 
@@ -34,85 +45,129 @@ export function BoardStats({ allConversations = [], className = "" }: BoardStats
 
   const storagePct = Math.min(100, Math.round((savedCount / effectiveCloudLimit) * 100))
   const creditsPct = Math.min(100, Math.round((aiCreditsRemaining / effectiveAiLimit) * 100))
+  const isOutOfCredits = aiCreditsRemaining <= 0
+  const isLowCredits = !isOutOfCredits && creditsPct <= 30
+
+  const handleOpenUpgrade = () => {
+    onBuyCreditsClick?.()
+    setIsUpgradeOpen(true)
+  }
 
   return (
     <div className={className}>
-      {/* Plan & Quotas Overview */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl px-3 py-2 sm:py-0 sm:h-10 sm:px-3.5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3.5 xl:gap-4">
-        {/* 1) Plan Badge + Buy Credits */}
-        <div className="flex items-center justify-between sm:justify-start gap-2 shrink-0">
-          <span
-            className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider leading-tight ${
-              isPro
-                ? "bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-xs"
-                : isLite
-                ? "bg-indigo-100 text-indigo-700 border border-indigo-200"
-                : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700"
-            }`}
-          >
-            {isPro ? "Pro User" : isLite ? "Lite User" : "Free Plan"}
-          </span>
+      <div
+        className={cn(
+          variant === "panel" ? MODERN_PANEL_UI.card : "space-y-3"
+        )}
+      >
+        {/* Header: Plan Tier + Upgrade Link */}
+        <div
+          className={cn(
+            "flex items-center justify-between gap-2",
+            variant === "panel"
+              ? MODERN_PANEL_UI.sectionHeaderRow
+              : "pb-2 border-b border-slate-100"
+          )}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              className={cn(
+                "text-[10px] font-bold px-2 py-0.5 rounded-md uppercase tracking-wider leading-tight shrink-0",
+                isPro
+                  ? "bg-indigo-600 text-white"
+                  : isLite
+                  ? "bg-indigo-50 text-indigo-700 border border-indigo-200"
+                  : "bg-slate-100 text-slate-700 border border-slate-200"
+              )}
+            >
+              {isPro ? "Pro Plan" : isLite ? "Lite Plan" : "Free Plan"}
+            </span>
+          </div>
           <button
             type="button"
-            onClick={() => setIsUpgradeOpen(true)}
-            className="text-[11px] font-semibold text-violet-600 dark:text-violet-400 hover:text-violet-700 dark:hover:text-violet-300 hover:underline cursor-pointer whitespace-nowrap"
+            onClick={handleOpenUpgrade}
+            className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-indigo-600 hover:text-indigo-700 hover:underline cursor-pointer whitespace-nowrap"
           >
-            + Buy Credits
+            <span>+ Buy Credits</span>
+            <ArrowUpRight className="w-3 h-3 shrink-0" />
           </button>
         </div>
 
-        <div className="hidden sm:block w-px h-5 bg-slate-200/80 dark:bg-slate-800 shrink-0" />
-
-        {/* 2) Quotas: Cloud Storage & AI Credits */}
-        <div className="grid grid-cols-1 xs:grid-cols-2 sm:flex sm:flex-1 sm:items-center gap-2.5 sm:gap-3.5 xl:gap-4">
+        {/* Quota Progress Rows */}
+        <div className={cn(variant === "panel" ? MODERN_PANEL_UI.cardBody : "space-y-3")}>
           {/* Cloud Storage */}
-          <div className="flex-1 min-w-0 sm:min-w-[135px] lg:w-[148px] xl:w-[172px] 2xl:w-[192px] lg:flex-none flex flex-col justify-center gap-1">
-            <div className="flex items-center justify-between gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-300 leading-none">
-              <span className="flex items-center gap-1 text-slate-600 dark:text-slate-400 truncate">
-                <Cloud className="w-3 h-3 text-violet-500 shrink-0" />
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="flex items-center gap-1.5 font-medium text-slate-700 truncate">
+                <Cloud className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
                 <span className="truncate">Cloud Storage</span>
               </span>
-              <span className={`tabular-nums shrink-0 ${storagePct >= 100 ? "text-rose-600 dark:text-rose-400 font-bold" : ""}`}>
+              <span
+                className={cn(
+                  "text-xs font-semibold tabular-nums shrink-0",
+                  storagePct >= 100
+                    ? "text-rose-600"
+                    : storagePct >= 80
+                    ? "text-amber-600"
+                    : "text-slate-800"
+                )}
+              >
                 {savedCount}/{effectiveCloudLimit}
               </span>
             </div>
-            <div className="w-full h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+            <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
               <div
-                className={`h-full rounded-full transition-all duration-500 ${
+                className={cn(
+                  "h-full rounded-full transition-all duration-300",
                   storagePct >= 100
                     ? "bg-rose-500"
                     : storagePct >= 80
                     ? "bg-amber-500"
-                    : "bg-gradient-to-r from-violet-500 to-indigo-500"
-                }`}
-                style={{ width: `${Math.min(100, Math.max(storagePct, 2))}%` }}
+                    : "bg-indigo-600"
+                )}
+                style={{ width: `${Math.min(100, Math.max(storagePct, savedCount > 0 ? 4 : 0))}%` }}
               />
             </div>
           </div>
 
           {/* AI Credits */}
-          <div className="flex-1 min-w-0 sm:min-w-[125px] lg:w-[136px] xl:w-[160px] 2xl:w-[180px] lg:flex-none flex flex-col justify-center gap-1">
-            <div className="flex items-center justify-between gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-300 leading-none">
-              <span className="flex items-center gap-1 text-slate-600 dark:text-slate-400 truncate">
-                <Sparkles className="w-3 h-3 text-amber-500 shrink-0" />
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="flex items-center gap-1.5 font-medium text-slate-700 truncate">
+                <Zap className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
                 <span className="truncate">AI Credits</span>
               </span>
-              <span className={`tabular-nums shrink-0 ${creditsPct <= 10 ? "text-rose-600 dark:text-rose-400 font-bold" : ""}`}>
+              <span
+                className={cn(
+                  "text-xs font-semibold tabular-nums shrink-0",
+                  isOutOfCredits
+                    ? "text-rose-600"
+                    : isLowCredits
+                    ? "text-amber-600"
+                    : "text-slate-800"
+                )}
+              >
                 {aiCreditsRemaining}/{effectiveAiLimit}
               </span>
             </div>
-            <div className="w-full h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+            <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
               <div
-                className={`h-full rounded-full transition-all duration-500 ${
-                  creditsPct <= 10
+                className={cn(
+                  "h-full rounded-full transition-all duration-300",
+                  isOutOfCredits
                     ? "bg-rose-500"
-                    : creditsPct <= 30
+                    : isLowCredits
                     ? "bg-amber-500"
-                    : "bg-gradient-to-r from-amber-400 to-violet-500"
-                }`}
-                style={{ width: `${Math.min(100, Math.max(creditsPct, 2))}%` }}
+                    : "bg-emerald-600"
+                )}
+                style={{ width: `${Math.min(100, Math.max(creditsPct, aiCreditsRemaining > 0 ? 4 : 0))}%` }}
               />
             </div>
+            <p className="text-[11px] text-slate-500 leading-tight">
+              {purchasedAiCredits && purchasedAiCredits > 0
+                ? `${freeAiCreditsRemaining ?? 0} free monthly + ${purchasedAiCredits} paid`
+                : "Monthly AI generation quota"}
+            </p>
           </div>
         </div>
       </div>

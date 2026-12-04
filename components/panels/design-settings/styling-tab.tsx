@@ -30,7 +30,8 @@ function PointFillToggle() {
                 id="filled-points-toggle"
                 checked={fillPoints}
                 onCheckedChange={toggleFillPoints}
-                className="scale-75 data-[state=unchecked]:bg-input/50"
+                size="sm"
+                className="data-[state=unchecked]:bg-input/50"
             />
         </div>
     )
@@ -1114,7 +1115,7 @@ export function StylingTab({ chartData, chartConfig, chartType, handleUpdateData
                                 <Switch
                                     checked={(chartConfig.plugins as any)?.funnel?.showConnectors !== false}
                                     onCheckedChange={(checked) => handleConfigUpdate('plugins.funnel.showConnectors', checked)}
-                                    className="scale-75"
+                                    size="sm"
                                 />
                             </div>
 

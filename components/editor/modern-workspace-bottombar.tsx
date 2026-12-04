@@ -276,7 +276,7 @@ export const ModernWorkspaceBottomBar = memo(function ModernWorkspaceBottomBar({
               )}
               title="Open AI Content Bank"
             >
-              <Sparkles className={cn("w-4 h-4 shrink-0", isDark ? "text-purple-300" : "text-purple-600")} />
+              <Sparkles className={cn("w-4 h-4 shrink-0", isDark ? "text-purple-300" : "text-purple-600")} strokeWidth={1.8} />
               <span>Content Bank</span>
             </button>
           )
@@ -307,7 +307,7 @@ export const ModernWorkspaceBottomBar = memo(function ModernWorkspaceBottomBar({
           )}
           title="Saves current state as snapshot baseline"
         >
-          <Camera className={cn("w-4 h-4 shrink-0", isDark ? "text-indigo-300" : "text-indigo-500")} />
+          <Camera className={cn("w-4 h-4 shrink-0", isDark ? "text-indigo-300" : "text-indigo-500")} strokeWidth={1.8} />
           <span className={effectiveSidebarCollapsed ? "hidden md:inline" : "hidden xl:inline"}>Snap</span>
         </button>
 
@@ -323,7 +323,7 @@ export const ModernWorkspaceBottomBar = memo(function ModernWorkspaceBottomBar({
             )}
             title="Restore saved baseline snapshot"
           >
-            <RotateCcw className={cn("w-4 h-4 shrink-0", isDark ? "text-amber-400" : "text-amber-500")} />
+            <RotateCcw className={cn("w-4 h-4 shrink-0", isDark ? "text-amber-400" : "text-amber-500")} strokeWidth={1.8} />
             <span className={effectiveSidebarCollapsed ? "hidden md:inline" : "hidden xl:inline"}>Reset</span>
           </button>
         )}
@@ -366,7 +366,7 @@ export const ModernWorkspaceBottomBar = memo(function ModernWorkspaceBottomBar({
             title={zoomPan.panMode ? "Disable Pan Mode" : "Enable Pan Mode"}
             aria-label={zoomPan.panMode ? "Disable Pan Mode" : "Enable Pan Mode"}
           >
-            <Hand className="w-4 h-4" />
+            <Hand className="w-4 h-4" strokeWidth={1.8} />
           </button>
 
           <button
@@ -385,7 +385,7 @@ export const ModernWorkspaceBottomBar = memo(function ModernWorkspaceBottomBar({
             title={isLoupeActive ? "Disable Loupe View (Esc)" : "Loupe View (Inspect Details)"}
             aria-label={isLoupeActive ? "Disable Loupe View" : "Enable Loupe View"}
           >
-            <ScanSearch className="w-4 h-4" />
+            <ScanSearch className="w-4 h-4" strokeWidth={1.8} />
           </button>
         </div>
 
@@ -403,7 +403,7 @@ export const ModernWorkspaceBottomBar = memo(function ModernWorkspaceBottomBar({
             title="Zoom Out"
             aria-label="Zoom Out"
           >
-            <ZoomOut className="w-4 h-4" />
+            <ZoomOut className="w-4 h-4" strokeWidth={1.8} />
           </button>
 
           <div className={cn(effectiveSidebarCollapsed ? "hidden sm:flex" : "hidden lg:flex", "items-center w-24 lg:w-28 px-1")}>
@@ -435,7 +435,7 @@ export const ModernWorkspaceBottomBar = memo(function ModernWorkspaceBottomBar({
             title="Zoom In"
             aria-label="Zoom In"
           >
-            <ZoomIn className="w-4 h-4" />
+            <ZoomIn className="w-4 h-4" strokeWidth={1.8} />
           </button>
 
           <DropdownMenu>

@@ -4,9 +4,6 @@ import { useState, useEffect } from "react"
 import { useAuth } from "@/components/auth/AuthProvider"
 import { useHistoryStore, type Conversation } from "@/lib/history-store"
 import { useChatStore } from "@/lib/chat-store"
-import { useChartStore } from "@/lib/chart-store"
-import { useChartStyleStore } from "@/lib/stores/chart-style-store"
-import { useFormatGalleryStore } from "@/lib/stores/format-gallery-store"
 import {
   History,
   ChevronDown,
@@ -105,26 +102,21 @@ export function HistoryDropdown({ variant = 'full', className, onConversationRes
   });
 
   const handleConversationClick = (conversationId: string) => {
-    try {
-      useChartStyleStore.getState().closeGallery()
-      useFormatGalleryStore.getState().closeGallery()
-    } catch (e) {}
-    restoreConversation(conversationId)
-    // Clear undo/redo stack when switching to a different conversation
-    // since the undo operations from the previous conversation are no longer relevant
-    try { useChartStore.temporal.getState().clear() } catch (e) { /* temporal not available */ }
     setOpen(false)
+    void restoreConversation(conversationId, {
+      onRestored: () => {
+        if (onConversationRestored) {
+          onConversationRestored()
+        }
 
-    if (onConversationRestored) {
-      onConversationRestored()
-    }
-
-    // Only route to AI Chat if we're not already on a valid chart page
-    // If we're on editor, docs, or other chart-related pages, stay there
-    if (pathname === '/aichat' || pathname === '/') {
-      router.push('/aichat')
-    }
-    // For other pages like /editor, /docs, etc., don't navigate - just restore the conversation
+        // Only route to AI Chat if we're not already on a valid chart page
+        // If we're on editor, docs, or other chart-related pages, stay there
+        if (pathname === '/aichat' || pathname === '/') {
+          router.push('/aichat')
+        }
+        // For other pages like /editor, /docs, etc., don't navigate - just restore the conversation
+      },
+    })
   }
 
   const handleDeleteConversation = async (conversationId: string) => {

@@ -11,6 +11,7 @@ import Color from '@tiptap/extension-color'
 import Highlight from '@tiptap/extension-highlight'
 import FontFamily from '@tiptap/extension-font-family'
 import { useEffect, useCallback, useRef, useState } from 'react'
+import { DataBindingPopover } from '@/components/data-binding'
 import {
     Bold,
     Italic,
@@ -576,6 +577,9 @@ interface TiptapEditorProps {
     zoneDimensions?: { width: number; height: number }
     fitToView?: boolean
     editorBg?: 'white' | 'black'
+    /** Optional exact CSS background (hex, rgb, or gradient) inherited from the active canvas */
+    editorBgCss?: string
+    showDataBinding?: boolean
 }
 
 // Toolbar Button Component
@@ -605,7 +609,7 @@ const ToolbarButton = ({
     </Button>
 )
 
-export function TiptapEditor({ initialHtml, onChange, className = '', contentStyle, zoneDimensions, fitToView, editorBg = 'white' }: TiptapEditorProps) {
+export function TiptapEditor({ initialHtml, onChange, className = '', contentStyle, zoneDimensions, fitToView, editorBg = 'white', editorBgCss, showDataBinding = true }: TiptapEditorProps) {
     // Build dynamic style string for editor content
     const editorStyleParts: string[] = []
     if (contentStyle?.fontSize) editorStyleParts.push(`font-size: ${contentStyle.fontSize}px`)
@@ -773,9 +777,15 @@ export function TiptapEditor({ initialHtml, onChange, className = '', contentSty
     useEffect(() => {
         const id = requestAnimationFrame(computeScale)
         window.addEventListener('resize', computeScale)
+        let observer: ResizeObserver | null = null
+        if (typeof ResizeObserver !== 'undefined' && editorContainerRef.current) {
+            observer = new ResizeObserver(() => computeScale())
+            observer.observe(editorContainerRef.current)
+        }
         return () => {
             cancelAnimationFrame(id)
             window.removeEventListener('resize', computeScale)
+            observer?.disconnect()
         }
     }, [computeScale])
 
@@ -1601,6 +1611,24 @@ export function TiptapEditor({ initialHtml, onChange, className = '', contentSty
                 >
                     <Eraser className="h-4 w-4" />
                 </ToolbarButton>
+
+                {showDataBinding && (
+                    <>
+                        <Separator orientation="vertical" className="h-6 mx-1" />
+                        <DataBindingPopover
+                            mode="token"
+                            targetKind="text"
+                            triggerLabel="Bind Data"
+                            title="Insert dynamic chart data at cursor"
+                            side="bottom"
+                            align="end"
+                            triggerClassName="h-8 px-2 text-blue-700 bg-blue-50/80 hover:bg-blue-100 border border-blue-200/70"
+                            onApply={({ expression }) => {
+                                editor.chain().focus().insertContent(expression).run()
+                            }}
+                        />
+                    </>
+                )}
             </div>
 
             {/* Editor Content */}
@@ -1624,7 +1652,7 @@ export function TiptapEditor({ initialHtml, onChange, className = '', contentSty
                                     transform: `scale(${editorScale})`,
                                     transformOrigin: 'top left',
                                     boxShadow: '0 1px 4px rgba(0,0,0,0.12)',
-                                    background: editorBg === 'black' ? '#111827' : '#ffffff',
+                                    background: editorBgCss || (editorBg === 'black' ? '#111827' : '#ffffff'),
                                     borderRadius: 0,
                                     overflow: 'hidden',
                                     position: 'relative',
@@ -1646,7 +1674,7 @@ export function TiptapEditor({ initialHtml, onChange, className = '', contentSty
                                 width: `${zoneDimensions.width}px`,
                                 height: `${zoneDimensions.height}px`,
                                 boxShadow: '0 1px 4px rgba(0,0,0,0.12)',
-                                background: editorBg === 'black' ? '#111827' : '#ffffff',
+                                background: editorBgCss || (editorBg === 'black' ? '#111827' : '#ffffff'),
                                 borderRadius: 0,
                                 overflow: 'hidden',
                                 flexShrink: 0,

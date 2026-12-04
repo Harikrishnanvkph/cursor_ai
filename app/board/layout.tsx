@@ -1,6 +1,5 @@
 import type { Metadata } from "next"
-import { GeistSans } from "geist/font/sans"
-import { BoardFontProvider } from "@/components/board/board-font-provider"
+import { BoardShell } from "@/components/board/board-shell"
 
 export const metadata: Metadata = {
   title: "Board | AIChartor",
@@ -12,11 +11,5 @@ export default function BoardLayout({
 }: {
   children: React.ReactNode
 }) {
-  return (
-    <BoardFontProvider>
-      <div className={`board-page-container ${GeistSans.variable} ${GeistSans.className} font-sans min-h-screen`}>
-        {children}
-      </div>
-    </BoardFontProvider>
-  )
+  return <BoardShell>{children}</BoardShell>
 }

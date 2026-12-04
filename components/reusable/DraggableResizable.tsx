@@ -1,6 +1,41 @@
 "use client"
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import React, { useCallback, useEffect, useRef, useState } from "react"
+import { hasExceededDragThreshold, magneticSnap, resizeRectWithAspect } from "@/lib/format-image-shapes"
+
+function inferEdgeHandle(width: number, height: number, px: number, py: number): ResizeHandle | null {
+  const hs = Math.max(3, Math.min(8, Math.floor(Math.min(width, height) * 0.2)))
+  const nearLeft = px <= hs
+  const nearRight = px >= width - hs
+  const nearTop = py <= hs
+  const nearBottom = py >= height - hs
+  if (nearLeft && nearTop) return "nw"
+  if (nearRight && nearTop) return "ne"
+  if (nearLeft && nearBottom) return "sw"
+  if (nearRight && nearBottom) return "se"
+  if (nearLeft) return "w"
+  if (nearRight) return "e"
+  if (nearTop) return "n"
+  if (nearBottom) return "s"
+  return null
+}
+
+function getResizeCursor(handle: ResizeHandle): string {
+  switch (handle) {
+    case "nw":
+    case "se":
+      return "nwse-resize"
+    case "ne":
+    case "sw":
+      return "nesw-resize"
+    case "n":
+    case "s":
+      return "ns-resize"
+    case "e":
+    case "w":
+      return "ew-resize"
+  }
+}
 
 export type ResizeHandle = "nw" | "ne" | "sw" | "se" | "n" | "e" | "s" | "w"
 
@@ -11,6 +46,7 @@ export interface DraggableResizableProps {
   height: number
   minWidth?: number
   minHeight?: number
+  aspectRatio?: number
   bounds: { width: number; height: number }
   grid?: number // snap size (px). 0 or undefined disables snapping
   // The visual scale applied to the parent surface (e.g., template zoom).
@@ -19,17 +55,14 @@ export interface DraggableResizableProps {
   selected?: boolean
   disabled?: boolean
   onSelect?: () => void
+  onInteractionStart?: () => void
+  onContextMenu?: (e: React.MouseEvent) => void
   onChange: (rect: { x: number; y: number; width: number; height: number }) => void
   children?: React.ReactNode
   className?: string
   style?: React.CSSProperties
   label?: string
   accentColor?: string
-}
-
-function snap(value: number, grid?: number) {
-  if (!grid || grid <= 0) return value
-  return Math.round(value / grid) * grid
 }
 
 export function DraggableResizable({
@@ -39,12 +72,15 @@ export function DraggableResizable({
   height,
   minWidth = 40,
   minHeight = 30,
+  aspectRatio,
   bounds,
   grid,
   scale = 1,
   selected = true,
   disabled = false,
   onSelect,
+  onInteractionStart,
+  onContextMenu,
   onChange,
   children,
   className,
@@ -55,166 +91,193 @@ export function DraggableResizable({
   const containerRef = useRef<HTMLDivElement>(null)
   const [isDragging, setIsDragging] = useState(false)
   const [isResizing, setIsResizing] = useState<ResizeHandle | null>(null)
-  const dragOffset = useRef({ dx: 0, dy: 0 })
+  const startMouse = useRef({ x: 0, y: 0 })
   const startRect = useRef({ x, y, width, height })
+  const lastEmittedRef = useRef<{ x: number; y: number; width: number; height: number } | null>(null)
+  const hasMovedRef = useRef(false)
+  const rafRef = useRef<number | null>(null)
+  const pendingPointerRef = useRef<{ x: number; y: number; ctrlKey: boolean; altKey: boolean } | null>(null)
 
   const setCursor = (cursor: string) => {
     document.body.style.cursor = cursor
   }
 
   const clampRect = useCallback((rect: { x: number; y: number; width: number; height: number }) => {
-    // Clamp width/height first (for resize operations)
-    let nwidth = Math.max(minWidth, Math.min(rect.width, bounds.width))
-    let nheight = Math.max(minHeight, Math.min(rect.height, bounds.height))
-    // Clamp x/y so the zone stays fully within bounds (preserves size during drag)
-    let nx = Math.max(0, Math.min(rect.x, bounds.width - nwidth))
-    let ny = Math.max(0, Math.min(rect.y, bounds.height - nheight))
+    const nwidth = Math.round(Math.max(minWidth, Math.min(rect.width, bounds.width)))
+    const nheight = Math.round(Math.max(minHeight, Math.min(rect.height, bounds.height)))
+    const nx = Math.round(Math.max(0, Math.min(rect.x, bounds.width - nwidth)))
+    const ny = Math.round(Math.max(0, Math.min(rect.y, bounds.height - nheight)))
     return { x: nx, y: ny, width: nwidth, height: nheight }
   }, [bounds.height, bounds.width, minHeight, minWidth])
 
+  const emitIfChanged = useCallback((next: { x: number; y: number; width: number; height: number }, cb: (r: typeof next) => void) => {
+    const prev = lastEmittedRef.current
+    if (prev && prev.x === next.x && prev.y === next.y && prev.width === next.width && prev.height === next.height) return
+    lastEmittedRef.current = next
+    cb(next)
+  }, [])
+
+  const beginGesture = (e: React.MouseEvent, handle: ResizeHandle | null) => {
+    startMouse.current = { x: e.clientX, y: e.clientY }
+    startRect.current = { x, y, width, height }
+    lastEmittedRef.current = { x, y, width, height }
+    hasMovedRef.current = false
+    if (handle) setIsResizing(handle)
+    else setIsDragging(true)
+  }
+
   const onMouseDownDrag = (e: React.MouseEvent) => {
-    if (disabled) return
+    if (disabled || e.button !== 0) return
     e.stopPropagation()
     e.preventDefault()
     onSelect?.()
-    // First, detect if we're near an edge to start resizing even if not clicking the small handle square
     const elRect = containerRef.current!.getBoundingClientRect()
-    const px = e.clientX - elRect.left
-    const py = e.clientY - elRect.top
-    const HS = 8 // same tolerance as hover
-    const nearLeft = px <= HS
-    const nearRight = px >= elRect.width - HS
-    const nearTop = py <= HS
-    const nearBottom = py >= elRect.height - HS
-    let inferredHandle: ResizeHandle | null = null
-    if ((nearLeft && nearTop)) inferredHandle = "nw"
-    else if ((nearRight && nearTop)) inferredHandle = "ne"
-    else if ((nearLeft && nearBottom)) inferredHandle = "sw"
-    else if ((nearRight && nearBottom)) inferredHandle = "se"
-    else if (nearLeft) inferredHandle = "w"
-    else if (nearRight) inferredHandle = "e"
-    else if (nearTop) inferredHandle = "n"
-    else if (nearBottom) inferredHandle = "s"
-
-    if (inferredHandle) {
-      // Begin resizing from edge proximity
-      setIsResizing(inferredHandle)
-      startRect.current = { x, y, width, height }
-      switch (inferredHandle) {
-        case "nw":
-        case "se":
-          setCursor("nwse-resize"); break
-        case "ne":
-        case "sw":
-          setCursor("nesw-resize"); break
-        case "n":
-        case "s":
-          setCursor("ns-resize"); break
-        case "e":
-        case "w":
-          setCursor("ew-resize"); break
-      }
-      return
-    }
-
-    // Otherwise, begin dragging
-    setIsDragging(true)
-    // Account for parent scaling when computing initial drag offset
-    const parentRect = containerRef.current?.parentElement?.getBoundingClientRect() || containerRef.current!.getBoundingClientRect()
-    const localX = (e.clientX - parentRect.left) / scale
-    const localY = (e.clientY - parentRect.top) / scale
-    dragOffset.current = { dx: localX - x, dy: localY - y }
-    // Store the starting rect for consistent movement with scaling
-    startRect.current = { x, y, width, height }
-    setCursor("grabbing")
+    const inferredHandle = inferEdgeHandle(elRect.width, elRect.height, e.clientX - elRect.left, e.clientY - elRect.top)
+    beginGesture(e, inferredHandle)
   }
 
   const onMouseDownResize = (handle: ResizeHandle) => (e: React.MouseEvent) => {
-    if (disabled) return
+    if (disabled || e.button !== 0) return
     e.stopPropagation()
     e.preventDefault()
     onSelect?.()
-    setIsResizing(handle)
-    startRect.current = { x, y, width, height }
-    switch (handle) {
-      case "nw":
-      case "se":
-        setCursor("nwse-resize"); break
-      case "ne":
-      case "sw":
-        setCursor("nesw-resize"); break
-      case "n":
-      case "s":
-        setCursor("ns-resize"); break
-      case "e":
-      case "w":
-        setCursor("ew-resize"); break
-    }
+    beginGesture(e, handle)
   }
 
-  const handleMove = useCallback((clientX: number, clientY: number) => {
-    if (isDragging) {
-      const rect = containerRef.current?.parentElement?.getBoundingClientRect()
-      // Fallback to own rect if parent not found
-      const baseRect = rect || containerRef.current!.getBoundingClientRect()
-      const localX = (clientX - baseRect.left) / scale
-      const localY = (clientY - baseRect.top) / scale
-      const nx = snap(localX - dragOffset.current.dx, grid)
-      const ny = snap(localY - dragOffset.current.dy, grid)
-      onChange(clampRect({ x: nx, y: ny, width: startRect.current.width, height: startRect.current.height }))
-    } else if (isResizing) {
-      const start = startRect.current
-      let nx = start.x
-      let ny = start.y
-      let nwidth = start.width
-      let nheight = start.height
-      const rect = containerRef.current?.parentElement?.getBoundingClientRect()
-      const baseRect = rect || containerRef.current!.getBoundingClientRect()
-      // Mouse coordinates converted to logical coords considering scale
-      const mx = (clientX - baseRect.left) / scale
-      const my = (clientY - baseRect.top) / scale
+  const latestRef = useRef({ clampRect, emitIfChanged, bounds, grid, scale, minWidth, minHeight, aspectRatio, onChange, onInteractionStart })
+  latestRef.current = { clampRect, emitIfChanged, bounds, grid, scale, minWidth, minHeight, aspectRatio, onChange, onInteractionStart }
 
+  const computeAndEmit = useCallback((clientX: number, clientY: number, ctrlKey: boolean, altKey: boolean) => {
+    const {
+      clampRect: curClampRect,
+      emitIfChanged: emit,
+      bounds: curBounds,
+      grid: curGrid,
+      scale: curScale,
+      minWidth: curMinWidth,
+      minHeight: curMinHeight,
+      aspectRatio: curAspectRatio,
+      onChange: curOnChange,
+    } = latestRef.current
+    const start = startRect.current
+    const dx = (clientX - startMouse.current.x) / curScale
+    const dy = (clientY - startMouse.current.y) / curScale
+
+    if (isDragging) {
+      const nx = magneticSnap(start.x + dx, curGrid, altKey)
+      const ny = magneticSnap(start.y + dy, curGrid, altKey)
+      emit(curClampRect({ x: nx, y: ny, width: start.width, height: start.height }), curOnChange)
+    } else if (isResizing) {
+      const effectiveRatio =
+        curAspectRatio && curAspectRatio > 0
+          ? curAspectRatio
+          : ctrlKey && start.height > 0
+            ? start.width / start.height
+            : undefined
+
+      if (effectiveRatio) {
+        emit(
+          resizeRectWithAspect({
+            handle: isResizing,
+            start,
+            dx,
+            dy,
+            bounds: curBounds,
+            minW: curMinWidth,
+            minH: curMinHeight,
+            grid: curGrid,
+            aspectRatio: effectiveRatio,
+            bypassSnap: altKey,
+          }),
+          curOnChange
+        )
+        return
+      }
+
+      const fixedRight = start.x + start.width
+      const fixedBottom = start.y + start.height
+      let nx = start.x, ny = start.y, nwidth = start.width, nheight = start.height
       if (isResizing.includes("e")) {
-        nwidth = Math.max(minWidth, snap(mx - start.x, grid))
+        const right = Math.min(curBounds.width, Math.max(start.x + curMinWidth, magneticSnap(fixedRight + dx, curGrid, altKey)))
+        nwidth = right - start.x
       }
       if (isResizing.includes("s")) {
-        nheight = Math.max(minHeight, snap(my - start.y, grid))
+        const bottom = Math.min(curBounds.height, Math.max(start.y + curMinHeight, magneticSnap(fixedBottom + dy, curGrid, altKey)))
+        nheight = bottom - start.y
       }
       if (isResizing.includes("w")) {
-        const rx = snap(mx, grid)
-        const delta = start.x - rx
-        nx = snap(rx, grid)
-        nwidth = Math.max(minWidth, snap(start.width + delta, grid))
+        nx = Math.max(0, Math.min(fixedRight - curMinWidth, magneticSnap(start.x + dx, curGrid, altKey)))
+        nwidth = fixedRight - nx
       }
       if (isResizing.includes("n")) {
-        const ry = snap(my, grid)
-        const delta = start.y - ry
-        ny = snap(ry, grid)
-        nheight = Math.max(minHeight, snap(start.height + delta, grid))
+        ny = Math.max(0, Math.min(fixedBottom - curMinHeight, magneticSnap(start.y + dy, curGrid, altKey)))
+        nheight = fixedBottom - ny
       }
-
-      onChange(clampRect({ x: nx, y: ny, width: nwidth, height: nheight }))
+      emit(curClampRect({ x: nx, y: ny, width: nwidth, height: nheight }), curOnChange)
     }
-  }, [clampRect, grid, height, isDragging, isResizing, minHeight, minWidth, onChange, width])
+  }, [isDragging, isResizing])
 
   useEffect(() => {
-    const onMouseMove = (e: MouseEvent) => handleMove(e.clientX, e.clientY)
-    const onMouseUp = () => {
+    if (!isDragging && !isResizing) return
+    const scheduleUpdate = (x: number, y: number, ctrlKey: boolean, altKey: boolean) => {
+      if (!hasMovedRef.current) {
+        if (!hasExceededDragThreshold(startMouse.current.x, startMouse.current.y, x, y)) {
+          return
+        }
+        hasMovedRef.current = true
+        latestRef.current.onInteractionStart?.()
+        setCursor(isDragging ? "grabbing" : getResizeCursor(isResizing!))
+      }
+      pendingPointerRef.current = { x, y, ctrlKey, altKey }
+      if (rafRef.current === null) {
+        rafRef.current = requestAnimationFrame(() => {
+          rafRef.current = null
+          const p = pendingPointerRef.current
+          if (p) computeAndEmit(p.x, p.y, p.ctrlKey, p.altKey)
+        })
+      }
+    }
+    const onMouseMove = (e: MouseEvent) => scheduleUpdate(e.clientX, e.clientY, e.ctrlKey, e.altKey)
+    const onKeyToggle = (e: KeyboardEvent) => {
+      if (e.repeat || !hasMovedRef.current || !pendingPointerRef.current) return
+      if (e.key === "Alt" || (e.key === "Control" && isResizing)) {
+        scheduleUpdate(pendingPointerRef.current.x, pendingPointerRef.current.y, e.ctrlKey, e.altKey)
+      }
+    }
+    const onMouseUp = (e: MouseEvent) => {
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current)
+        rafRef.current = null
+      }
+      if (hasMovedRef.current || hasExceededDragThreshold(startMouse.current.x, startMouse.current.y, e.clientX, e.clientY)) {
+        if (!hasMovedRef.current) latestRef.current.onInteractionStart?.()
+        computeAndEmit(e.clientX, e.clientY, e.ctrlKey, e.altKey)
+      }
+      hasMovedRef.current = false
+      pendingPointerRef.current = null
+      lastEmittedRef.current = null
       setIsDragging(false)
       setIsResizing(null)
       setCursor("")
     }
-    if (isDragging || isResizing) {
-      document.addEventListener("mousemove", onMouseMove)
-      document.addEventListener("mouseup", onMouseUp)
-      document.body.style.userSelect = "none"
-    }
+    document.addEventListener("mousemove", onMouseMove)
+    document.addEventListener("mouseup", onMouseUp)
+    window.addEventListener("keydown", onKeyToggle)
+    window.addEventListener("keyup", onKeyToggle)
+    document.body.style.userSelect = "none"
     return () => {
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current)
+        rafRef.current = null
+      }
       document.removeEventListener("mousemove", onMouseMove)
       document.removeEventListener("mouseup", onMouseUp)
+      window.removeEventListener("keydown", onKeyToggle)
+      window.removeEventListener("keyup", onKeyToggle)
       document.body.style.userSelect = ""
+      setCursor("")
     }
-  }, [handleMove, isDragging, isResizing])
+  }, [computeAndEmit, isDragging, isResizing])
 
   const accent = accentColor || "#2563eb" // default blue
   const handleClass = "absolute w-2 h-2 border border-white rounded shadow"
@@ -222,23 +285,11 @@ export function DraggableResizable({
   // Hover cursor feedback without clicking: set appropriate cursor when near handles
   useEffect(() => {
     const el = containerRef.current
-    if (!el || disabled) return
+    if (!el || disabled || isDragging || isResizing) return
     const onMove = (e: MouseEvent) => {
-      if (isDragging || isResizing) return
       const rect = el.getBoundingClientRect()
-      const px = e.clientX - rect.left
-      const py = e.clientY - rect.top
-      const HS = 8
-      const nearLeft = px <= HS
-      const nearRight = px >= rect.width - HS
-      const nearTop = py <= HS
-      const nearBottom = py >= rect.height - HS
-      let cursor = "move"
-      if ((nearLeft && nearTop) || (nearRight && nearBottom)) cursor = "nwse-resize"
-      else if ((nearRight && nearTop) || (nearLeft && nearBottom)) cursor = "nesw-resize"
-      else if (nearLeft || nearRight) cursor = "ew-resize"
-      else if (nearTop || nearBottom) cursor = "ns-resize"
-      el.style.cursor = cursor
+      const handle = inferEdgeHandle(rect.width, rect.height, e.clientX - rect.left, e.clientY - rect.top)
+      el.style.cursor = handle ? getResizeCursor(handle) : "move"
     }
     el.addEventListener("mousemove", onMove)
     return () => el.removeEventListener("mousemove", onMove)
@@ -250,6 +301,7 @@ export function DraggableResizable({
       className={"absolute select-none " + (className || "")}
       style={{ left: x, top: y, width, height, ...style }}
       onMouseDown={disabled ? undefined : onMouseDownDrag}
+      onContextMenu={onContextMenu}
     >
       {/* Content */}
       <div className={`w-full h-full`}>

@@ -565,6 +565,12 @@ export function applyPresetToChart(
       ...(mergedConfig.visualSettings || {}),
       showLabels: presetLabelDisplay === true,
     }
+  } else if (preset.configSnapshot?.visualSettings?.showLabels !== undefined) {
+    mergedConfig.plugins = mergedConfig.plugins || {}
+    ;(mergedConfig.plugins as any).customLabelsConfig = {
+      ...((mergedConfig.plugins as any).customLabelsConfig || {}),
+      display: preset.configSnapshot.visualSettings.showLabels === true,
+    }
   }
 
   // ── 3. Preserve user's content text ─────────────────────

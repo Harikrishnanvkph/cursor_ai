@@ -109,6 +109,7 @@ const gaugePlugin = {
         if (!pluginOptions || !pluginOptions.enabled) return;
 
         var ctx = chart.ctx;
+        var labelCtx = (chart.$labelOverlayCanvas && chart.$labelOverlayCanvas.getContext('2d')) || chart.ctx;
         var meta = chart.getDatasetMeta(0);
         if (!meta || !meta.data || meta.data.length === 0) return;
 
@@ -176,6 +177,7 @@ const gaugePlugin = {
 
         // ── 1. Draw curved slice labels along the arc
         if (dataset.data.length >= 2) {
+            labelCtx.save();
             var cumulativeAngle = Math.PI;
 
             for (var i = 0; i < dataset.data.length; i++) {
@@ -218,12 +220,12 @@ const gaugePlugin = {
                 }
 
                 var fontUtils = typeof window !== 'undefined' ? window.__chartFontUtils : null;
-                ctx.font = fontUtils && fontUtils.buildCanvasFont
+                labelCtx.font = fontUtils && fontUtils.buildCanvasFont
                     ? fontUtils.buildCanvasFont({ style: sliceLabelFontStyle, weight: sliceLabelFontWeight, size: sliceLabelFontSize, family: sliceLabelFontFamily })
                     : (sliceLabelFontWeight + ' ' + sliceLabelFontSize + 'px ' + sliceLabelFontFamily);
-                ctx.fillStyle = sliceLabelColor;
-                ctx.textBaseline = 'middle';
-                ctx.textAlign = 'center';
+                labelCtx.fillStyle = sliceLabelColor;
+                labelCtx.textBaseline = 'middle';
+                labelCtx.textAlign = 'center';
 
                 var labelText = '';
                 var chartLabel = chart.data.labels && chart.data.labels[i];
@@ -252,20 +254,20 @@ const gaugePlugin = {
                 }
 
                 var textMetrics = (fontUtils && fontUtils.withCanvasLetterSpacing)
-                    ? fontUtils.withCanvasLetterSpacing(ctx, sliceLabelLetterSpacing, function() { return ctx.measureText(labelText); })
-                    : ctx.measureText(labelText);
+                    ? fontUtils.withCanvasLetterSpacing(labelCtx, sliceLabelLetterSpacing, function() { return labelCtx.measureText(labelText); })
+                    : labelCtx.measureText(labelText);
                 var arcLength = sliceAngle * labelRadius;
 
                 if (textMetrics.width > arcLength * 0.9 || labelText.length <= 4) {
                     var lx = centerX + Math.cos(midAngle) * labelRadius;
                     var ly = centerY + Math.sin(midAngle) * labelRadius;
-                    ctx.save();
-                    ctx.translate(lx, ly);
-                    ctx.rotate(midAngle + Math.PI / 2);
+                    labelCtx.save();
+                    labelCtx.translate(lx, ly);
+                    labelCtx.rotate(midAngle + Math.PI / 2);
                     var drawStraightSlice = function() {
-                        ctx.fillText(labelText, 0, 0);
+                        labelCtx.fillText(labelText, 0, 0);
                         if ((sliceLabelUnderline || sliceLabelStrikethrough) && fontUtils && fontUtils.drawCanvasTextDecoration) {
-                            fontUtils.drawCanvasTextDecoration(ctx, labelText, 0, 0, {
+                            fontUtils.drawCanvasTextDecoration(labelCtx, labelText, 0, 0, {
                                 underline: sliceLabelUnderline,
                                 strikethrough: sliceLabelStrikethrough,
                                 color: sliceLabelColor,
@@ -274,17 +276,18 @@ const gaugePlugin = {
                         }
                     };
                     if (fontUtils && fontUtils.withCanvasLetterSpacing) {
-                        fontUtils.withCanvasLetterSpacing(ctx, sliceLabelLetterSpacing, drawStraightSlice);
+                        fontUtils.withCanvasLetterSpacing(labelCtx, sliceLabelLetterSpacing, drawStraightSlice);
                     } else {
                         drawStraightSlice();
                     }
-                    ctx.restore();
+                    labelCtx.restore();
                 } else {
-                    drawCurvedText(ctx, labelText, centerX, centerY, labelRadius, midAngle, sliceLabelFontSize, sliceLabelUnderline, sliceLabelStrikethrough, sliceLabelColor, sliceLabelLetterSpacing);
+                    drawCurvedText(labelCtx, labelText, centerX, centerY, labelRadius, midAngle, sliceLabelFontSize, sliceLabelUnderline, sliceLabelStrikethrough, sliceLabelColor, sliceLabelLetterSpacing);
                 }
 
                 cumulativeAngle += sliceAngle;
             }
+            labelCtx.restore();
         }
 
         // ── 2. Draw needle
@@ -355,6 +358,7 @@ const gaugePlugin = {
         ctx.fill();
 
         // ── 3. Draw value text
+        labelCtx.save();
         if (showValue) {
             var valuePosition = pluginOptions.valuePosition || 'bottom';
             var gaugeNumFormat = pluginOptions.numberFormat || (chart.options && chart.options.numberFormat);
@@ -388,43 +392,43 @@ const gaugePlugin = {
             if (fontUtils && fontUtils.applyTextTransform) {
                 gaugeValueText = fontUtils.applyTextTransform(gaugeValueText, pluginOptions.valueTextTransform);
             }
-            ctx.font = fontUtils && fontUtils.buildCanvasFont
+            labelCtx.font = fontUtils && fontUtils.buildCanvasFont
                 ? fontUtils.buildCanvasFont({ style: pluginOptions.valueFontStyle, weight: valueFontWeight, size: valueFontSize, family: valueFontFamily })
                 : (valueFontWeight + ' ' + valueFontSize + 'px ' + valueFontFamily);
-            ctx.fillStyle = valueColor;
-            ctx.textBaseline = 'middle';
+            labelCtx.fillStyle = valueColor;
+            labelCtx.textBaseline = 'middle';
 
             var valX = centerX;
             var valY = centerY;
 
             switch (valuePosition) {
                 case 'bottom':
-                    ctx.textAlign = 'center';
+                    labelCtx.textAlign = 'center';
                     valY = centerY + valueFontSize * 1.2 + centerOffsetY;
                     break;
                 case 'center':
-                    ctx.textAlign = 'center';
+                    labelCtx.textAlign = 'center';
                     valY = centerY - (outerRadius - innerRadius) / 2 + centerOffsetY;
                     break;
                 case 'top':
-                    ctx.textAlign = 'center';
+                    labelCtx.textAlign = 'center';
                     valY = centerY - outerRadius - valueFontSize * 0.6 + centerOffsetY;
                     break;
                 case 'left':
-                    ctx.textAlign = 'right';
+                    labelCtx.textAlign = 'right';
                     valX = centerX - outerRadius - 12;
                     valY = centerY + centerOffsetY;
                     break;
                 case 'right':
-                    ctx.textAlign = 'left';
+                    labelCtx.textAlign = 'left';
                     valX = centerX + outerRadius + 12;
                     valY = centerY + centerOffsetY;
                     break;
             }
             var drawGaugeVal = function() {
-                ctx.fillText(gaugeValueText, valX, valY);
+                labelCtx.fillText(gaugeValueText, valX, valY);
                 if ((pluginOptions.valueUnderline || pluginOptions.valueStrikethrough) && fontUtils && fontUtils.drawCanvasTextDecoration) {
-                    fontUtils.drawCanvasTextDecoration(ctx, gaugeValueText, valX, valY, {
+                    fontUtils.drawCanvasTextDecoration(labelCtx, gaugeValueText, valX, valY, {
                         underline: !!pluginOptions.valueUnderline,
                         strikethrough: !!pluginOptions.valueStrikethrough,
                         color: valueColor,
@@ -433,7 +437,7 @@ const gaugePlugin = {
                 }
             };
             if (fontUtils && fontUtils.withCanvasLetterSpacing) {
-                fontUtils.withCanvasLetterSpacing(ctx, pluginOptions.valueLetterSpacing, drawGaugeVal);
+                fontUtils.withCanvasLetterSpacing(labelCtx, pluginOptions.valueLetterSpacing, drawGaugeVal);
             } else {
                 drawGaugeVal();
             }
@@ -449,32 +453,32 @@ const gaugePlugin = {
             var mmStrikethrough = !!pluginOptions.minMaxStrikethrough;
             var mmTransform = pluginOptions.minMaxTextTransform;
             var mmLetterSpacing = pluginOptions.minMaxLetterSpacing;
-            ctx.font = mmFontUtils && mmFontUtils.buildCanvasFont
+            labelCtx.font = mmFontUtils && mmFontUtils.buildCanvasFont
                 ? mmFontUtils.buildCanvasFont({ style: mmStyle, weight: mmWeight, size: minMaxFontSize, family: mmFamily })
                 : (mmWeight + ' ' + minMaxFontSize + 'px ' + mmFamily);
-            ctx.fillStyle = minMaxColor;
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'top';
+            labelCtx.fillStyle = minMaxColor;
+            labelCtx.textAlign = 'center';
+            labelCtx.textBaseline = 'top';
             var labelY = centerY + 8;
             var labelSpread = outerRadius * 0.85;
             var minText = mmFontUtils && mmFontUtils.applyTextTransform ? mmFontUtils.applyTextTransform(String(minLabel), mmTransform) : String(minLabel);
             var maxText = mmFontUtils && mmFontUtils.applyTextTransform ? mmFontUtils.applyTextTransform(String(maxLabel), mmTransform) : String(maxLabel);
             var drawMinMaxPair = function() {
-                ctx.fillText(minText, centerX - labelSpread, labelY);
+                labelCtx.fillText(minText, centerX - labelSpread, labelY);
                 if ((mmUnderline || mmStrikethrough) && mmFontUtils && mmFontUtils.drawCanvasTextDecoration) {
-                    mmFontUtils.drawCanvasTextDecoration(ctx, minText, centerX - labelSpread, labelY, {
+                    mmFontUtils.drawCanvasTextDecoration(labelCtx, minText, centerX - labelSpread, labelY, {
                         underline: mmUnderline, strikethrough: mmStrikethrough, color: minMaxColor, fontSize: minMaxFontSize
                     });
                 }
-                ctx.fillText(maxText, centerX + labelSpread, labelY);
+                labelCtx.fillText(maxText, centerX + labelSpread, labelY);
                 if ((mmUnderline || mmStrikethrough) && mmFontUtils && mmFontUtils.drawCanvasTextDecoration) {
-                    mmFontUtils.drawCanvasTextDecoration(ctx, maxText, centerX + labelSpread, labelY, {
+                    mmFontUtils.drawCanvasTextDecoration(labelCtx, maxText, centerX + labelSpread, labelY, {
                         underline: mmUnderline, strikethrough: mmStrikethrough, color: minMaxColor, fontSize: minMaxFontSize
                     });
                 }
             };
             if (mmFontUtils && mmFontUtils.withCanvasLetterSpacing) {
-                mmFontUtils.withCanvasLetterSpacing(ctx, mmLetterSpacing, drawMinMaxPair);
+                mmFontUtils.withCanvasLetterSpacing(labelCtx, mmLetterSpacing, drawMinMaxPair);
             } else {
                 drawMinMaxPair();
             }
@@ -510,12 +514,13 @@ const gaugePlugin = {
                 ctx.stroke();
                 var textX = centerX + Math.cos(zeroAngle) * textR;
                 var textY = centerY + Math.sin(zeroAngle) * textR;
-                ctx.textAlign = 'center';
-                ctx.textBaseline = 'middle';
-                ctx.font = '600 ' + Math.max(10, minMaxFontSize - 2) + 'px ' + valueFontFamily;
-                ctx.fillText('0', textX, textY);
+                labelCtx.textAlign = 'center';
+                labelCtx.textBaseline = 'middle';
+                labelCtx.font = '600 ' + Math.max(10, minMaxFontSize - 2) + 'px ' + valueFontFamily;
+                labelCtx.fillText('0', textX, textY);
             }
         }
+        labelCtx.restore();
 
         ctx.restore();
     }

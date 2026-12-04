@@ -158,6 +158,82 @@ export function generateCompletePluginSystem(chartConfig: any): string {
     // Always include Chart.js 4-way padding, title alignment, and asymmetric tick padding runtime patches
     pluginCode += generatePaddingAndFontPatchesCode();
 
+    // Include Chart.js layer overlay sync + Title/Tooltip context routing for layered HTML exports
+    pluginCode += `
+    // Chart Layer Overlay Plugin & Patches for HTML Export
+    (function() {
+      if (typeof Chart === 'undefined') return;
+      function syncOverlay(chart, overlay) {
+        if (!overlay || !chart || !chart.canvas) return;
+        var base = chart.canvas;
+        if (overlay.width !== base.width) overlay.width = base.width;
+        if (overlay.height !== base.height) overlay.height = base.height;
+        var w = chart.width || base.clientWidth;
+        var h = chart.height || base.clientHeight;
+        if (w > 0 && h > 0) {
+          overlay.style.width = w + 'px';
+          overlay.style.height = h + 'px';
+        }
+        var octx = overlay.getContext('2d');
+        if (!octx) return;
+        octx.setTransform(1, 0, 0, 1, 0, 0);
+        octx.clearRect(0, 0, overlay.width, overlay.height);
+        var dpr = chart.currentDevicePixelRatio || (chart.width > 0 ? base.width / chart.width : 1);
+        octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      var chartLayerOverlayPlugin = {
+        id: 'chartLayerOverlay',
+        beforeInit: function(chart) {
+          if (chart.$overlayClearPatched) return;
+          var origClear = chart.clear.bind(chart);
+          chart.clear = function() {
+            var r = origClear();
+            syncOverlay(chart, chart.$labelOverlayCanvas);
+            syncOverlay(chart, chart.$titleOverlayCanvas);
+            return r;
+          };
+          chart.$overlayClearPatched = true;
+        }
+      };
+      if (Chart.register) Chart.register(chartLayerOverlayPlugin);
+      var titlePlugin = Chart.Title || (Chart.registry && Chart.registry.plugins && Chart.registry.plugins.get && Chart.registry.plugins.get('title'));
+      var TitleEl = titlePlugin && titlePlugin._element;
+      if (TitleEl && !TitleEl.prototype._layerOverlayPatched) {
+        var origTitleDraw = TitleEl.prototype.draw;
+        TitleEl.prototype.draw = function() {
+          var octx = this.chart && this.chart.$titleOverlayCanvas && this.chart.$titleOverlayCanvas.getContext('2d');
+          if (!octx) return origTitleDraw.apply(this, arguments);
+          var prev = this.ctx;
+          this.ctx = octx;
+          try { return origTitleDraw.apply(this, arguments); } finally { this.ctx = prev; }
+        };
+        TitleEl.prototype._layerOverlayPatched = true;
+      }
+      var tipPlugin = Chart.Tooltip || (Chart.registry && Chart.registry.plugins && Chart.registry.plugins.get && Chart.registry.plugins.get('tooltip'));
+      var TipEl = tipPlugin && tipPlugin._element;
+      if (TipEl && !TipEl.prototype._layerOverlayPatched) {
+        var origTipDraw = TipEl.prototype.draw;
+        TipEl.prototype.draw = function(ctx) {
+          var octx = (this.chart && ((this.chart.$titleOverlayCanvas && this.chart.$titleOverlayCanvas.getContext('2d')) || (this.chart.$labelOverlayCanvas && this.chart.$labelOverlayCanvas.getContext('2d')))) || ctx;
+          var args = Array.prototype.slice.call(arguments);
+          args[0] = octx;
+          return origTipDraw.apply(this, args);
+        };
+        TipEl.prototype._layerOverlayPatched = true;
+      }
+      window.__attachChartLayerOverlays = function(chart) {
+        if (!chart) return;
+        var lEl = document.getElementById('chartLabelOverlayCanvas');
+        var tEl = document.getElementById('chartTitleOverlayCanvas');
+        chart.$labelOverlayCanvas = lEl || null;
+        chart.$titleOverlayCanvas = tEl || null;
+        if (lEl || tEl) {
+          try { chart.update('none'); } catch(e) {}
+        }
+      };
+    })();
+    `;
+
     // Note: SubTitle plugin is built into Chart.js (chart.umd.js includes it)
     // No need to generate custom subtitle plugin code
 

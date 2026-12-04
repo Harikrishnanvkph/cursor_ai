@@ -5,6 +5,7 @@ import {
   drawCanvasTextDecoration,
   withCanvasLetterSpacing,
 } from '@/lib/utils/font-decoration';
+import { getLabelOverlayCtx } from '@/lib/plugins/chart-layer-overlay';
 
 /**
  * Gauge Plugin — Renders a gauge/meter overlay on a doughnut chart.
@@ -133,6 +134,7 @@ export const gaugePlugin: Plugin = {
     if (!pluginOptions || !pluginOptions.enabled) return;
 
     const ctx = chart.ctx;
+    const labelCtx = getLabelOverlayCtx(chart);
     const meta = chart.getDatasetMeta(0);
     if (!meta || !meta.data || meta.data.length === 0) return;
 
@@ -212,6 +214,7 @@ export const gaugePlugin: Plugin = {
 
     // ── 1. Draw curved slice labels along the arc ──────────
     if (dataset.data.length >= 2) {
+      labelCtx.save();
       let cumulativeAngle = Math.PI; // Start from left (π)
 
       for (let i = 0; i < dataset.data.length; i++) {
@@ -257,15 +260,15 @@ export const gaugePlugin: Plugin = {
           labelRadius = outerRadius + 15; // outside the gauge
         }
 
-        ctx.font = buildCanvasFont({
+        labelCtx.font = buildCanvasFont({
           style: sliceLabelFontStyle,
           weight: sliceLabelFontWeight,
           size: sliceLabelFontSize,
           family: sliceLabelFontFamily,
         });
-        ctx.fillStyle = sliceLabelColor;
-        ctx.textBaseline = 'middle';
-        ctx.textAlign = 'center';
+        labelCtx.fillStyle = sliceLabelColor;
+        labelCtx.textBaseline = 'middle';
+        labelCtx.textAlign = 'center';
 
         let labelText = '';
         const chartLabel = chart.data.labels?.[i];
@@ -292,31 +295,31 @@ export const gaugePlugin: Plugin = {
         labelText = applyTextTransform(labelText, sliceLabelTextTransform);
 
         // Measure text to decide: curved per-character or straight
-        const textMetrics = withCanvasLetterSpacing(ctx, sliceLabelLetterSpacing, () => ctx.measureText(labelText));
+        const textMetrics = withCanvasLetterSpacing(labelCtx, sliceLabelLetterSpacing, () => labelCtx.measureText(labelText));
         const arcLength = sliceAngle * labelRadius;
 
         if (textMetrics.width > arcLength * 0.9 || labelText.length <= 4) {
           // Short text or tight arc: render straight at the midpoint
           const lx = centerX + Math.cos(midAngle) * labelRadius;
           const ly = centerY + Math.sin(midAngle) * labelRadius;
-          ctx.save();
-          ctx.translate(lx, ly);
+          labelCtx.save();
+          labelCtx.translate(lx, ly);
           // Rotate so text is tangent to the arc
-          ctx.rotate(midAngle + Math.PI / 2);
-          withCanvasLetterSpacing(ctx, sliceLabelLetterSpacing, () => {
-            ctx.fillText(labelText, 0, 0);
-            drawCanvasTextDecoration(ctx, labelText, 0, 0, {
+          labelCtx.rotate(midAngle + Math.PI / 2);
+          withCanvasLetterSpacing(labelCtx, sliceLabelLetterSpacing, () => {
+            labelCtx.fillText(labelText, 0, 0);
+            drawCanvasTextDecoration(labelCtx, labelText, 0, 0, {
               underline: sliceLabelUnderline,
               strikethrough: sliceLabelStrikethrough,
               color: sliceLabelColor,
               fontSize: sliceLabelFontSize,
             });
           });
-          ctx.restore();
+          labelCtx.restore();
         } else {
           // Longer text: draw each character along the curved path
           drawCurvedText(
-            ctx,
+            labelCtx,
             labelText,
             centerX,
             centerY,
@@ -332,6 +335,7 @@ export const gaugePlugin: Plugin = {
 
         cumulativeAngle += sliceAngle;
       }
+      labelCtx.restore();
     }
 
     // ── 2. Draw needle ────────────────────────────────────
@@ -416,6 +420,7 @@ export const gaugePlugin: Plugin = {
     ctx.fill();
 
     // ── 3. Draw value text ─────────────────────────────────
+    labelCtx.save();
     if (showValue) {
       const valuePosition = pluginOptions.valuePosition || 'bottom';
       const gaugeNumFormat = pluginOptions.numberFormat || (chart.options as any)?.numberFormat;
@@ -450,46 +455,46 @@ export const gaugePlugin: Plugin = {
       }
 
       gaugeValueText = applyTextTransform(gaugeValueText, pluginOptions.valueTextTransform);
-      ctx.font = buildCanvasFont({
+      labelCtx.font = buildCanvasFont({
         style: pluginOptions.valueFontStyle,
         weight: valueFontWeight,
         size: valueFontSize,
         family: valueFontFamily,
       });
-      ctx.fillStyle = valueColor;
-      ctx.textBaseline = 'middle';
+      labelCtx.fillStyle = valueColor;
+      labelCtx.textBaseline = 'middle';
 
       let valX = centerX;
       let valY = centerY;
 
       switch (valuePosition) {
         case 'bottom':
-          ctx.textAlign = 'center';
+          labelCtx.textAlign = 'center';
           valY = centerY + valueFontSize * 1.2 + centerOffsetY;
           break;
         case 'center':
-          ctx.textAlign = 'center';
+          labelCtx.textAlign = 'center';
           valY = centerY - (outerRadius - innerRadius) / 2 + centerOffsetY;
           break;
         case 'top':
-          ctx.textAlign = 'center';
+          labelCtx.textAlign = 'center';
           valY = centerY - outerRadius - valueFontSize * 0.6 + centerOffsetY;
           break;
         case 'left':
-          ctx.textAlign = 'right';
+          labelCtx.textAlign = 'right';
           valX = centerX - outerRadius - 12;
           valY = centerY + centerOffsetY;
           break;
         case 'right':
-          ctx.textAlign = 'left';
+          labelCtx.textAlign = 'left';
           valX = centerX + outerRadius + 12;
           valY = centerY + centerOffsetY;
           break;
       }
 
-      withCanvasLetterSpacing(ctx, pluginOptions.valueLetterSpacing, () => {
-        ctx.fillText(gaugeValueText, valX, valY);
-        drawCanvasTextDecoration(ctx, gaugeValueText, valX, valY, {
+      withCanvasLetterSpacing(labelCtx, pluginOptions.valueLetterSpacing, () => {
+        labelCtx.fillText(gaugeValueText, valX, valY);
+        drawCanvasTextDecoration(labelCtx, gaugeValueText, valX, valY, {
           underline: Boolean(pluginOptions.valueUnderline),
           strikethrough: Boolean(pluginOptions.valueStrikethrough),
           color: valueColor,
@@ -508,24 +513,24 @@ export const gaugePlugin: Plugin = {
       const mmTransform = pluginOptions.minMaxTextTransform;
       const mmLetterSpacing = pluginOptions.minMaxLetterSpacing;
 
-      ctx.font = buildCanvasFont({
+      labelCtx.font = buildCanvasFont({
         style: mmFontStyle,
         weight: mmFontWeight,
         size: minMaxFontSize,
         family: mmFontFamily,
       });
-      ctx.fillStyle = minMaxColor;
+      labelCtx.fillStyle = minMaxColor;
 
       // Min label — bottom-left of the gauge arc
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'top';
+      labelCtx.textAlign = 'center';
+      labelCtx.textBaseline = 'top';
       const labelY = centerY + 8;
       const labelSpread = outerRadius * 0.85;
       const minText = applyTextTransform(String(minLabel), mmTransform);
       const maxText = applyTextTransform(String(maxLabel), mmTransform);
-      withCanvasLetterSpacing(ctx, mmLetterSpacing, () => {
-        ctx.fillText(minText, centerX - labelSpread, labelY);
-        drawCanvasTextDecoration(ctx, minText, centerX - labelSpread, labelY, {
+      withCanvasLetterSpacing(labelCtx, mmLetterSpacing, () => {
+        labelCtx.fillText(minText, centerX - labelSpread, labelY);
+        drawCanvasTextDecoration(labelCtx, minText, centerX - labelSpread, labelY, {
           underline: mmUnderline,
           strikethrough: mmStrikethrough,
           color: minMaxColor,
@@ -533,8 +538,8 @@ export const gaugePlugin: Plugin = {
         });
 
         // Max label — bottom-right of the gauge arc
-        ctx.fillText(maxText, centerX + labelSpread, labelY);
-        drawCanvasTextDecoration(ctx, maxText, centerX + labelSpread, labelY, {
+        labelCtx.fillText(maxText, centerX + labelSpread, labelY);
+        drawCanvasTextDecoration(labelCtx, maxText, centerX + labelSpread, labelY, {
           underline: mmUnderline,
           strikethrough: mmStrikethrough,
           color: minMaxColor,
@@ -580,12 +585,13 @@ export const gaugePlugin: Plugin = {
         const textX = centerX + Math.cos(zeroAngle) * textR;
         const textY = centerY + Math.sin(zeroAngle) * textR;
 
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.font = `600 ${Math.max(10, minMaxFontSize - 2)}px ${valueFontFamily}`;
-        ctx.fillText('0', textX, textY);
+        labelCtx.textAlign = 'center';
+        labelCtx.textBaseline = 'middle';
+        labelCtx.font = `600 ${Math.max(10, minMaxFontSize - 2)}px ${valueFontFamily}`;
+        labelCtx.fillText('0', textX, textY);
       }
     }
+    labelCtx.restore();
 
     ctx.restore();
   }

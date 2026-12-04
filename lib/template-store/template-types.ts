@@ -1,3 +1,5 @@
+import type { MissingRecordBehavior } from '../data-binding/binding-types'
+
 // Template text area types
 export interface TemplateTextArea {
     id: string
@@ -34,6 +36,8 @@ export interface TemplateTextArea {
         blur?: number
     }
     visible: boolean
+    /** Behavior when all targeted binding records in `content` are missing */
+    missingBehavior?: MissingRecordBehavior
 }
 
 // Template layout types

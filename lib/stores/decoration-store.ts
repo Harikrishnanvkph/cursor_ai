@@ -4,6 +4,11 @@ import { create } from "zustand"
 import { persist } from "zustand/middleware"
 import { createExpiringStorage } from "@/lib/storage-utils"
 import { decorationFileRegistry } from "@/lib/stores/decoration-file-registry"
+import type { DataBindingConfig, MissingRecordBehavior } from "@/lib/data-binding/binding-types"
+import {
+  incrementBindingConfigPosition,
+  incrementBindingPositionInText,
+} from "@/lib/data-binding/expression-parser"
 
 // ═══════════════════════════════════════════════════════
 // Types
@@ -45,6 +50,26 @@ export type DecorationShapeType =
   | `emoji-${string}`
   | `num-${number}`
 
+export type DecorationLayer = 'front' | 'behind-title' | 'behind-labels' | 'behind-chart'
+
+export const DECORATION_LAYER_ORDER: DecorationLayer[] = [
+  'behind-chart',
+  'behind-labels',
+  'behind-title',
+  'front',
+]
+
+export const DECORATION_LAYER_Z_INDEX: Record<DecorationLayer, number> = {
+  'behind-chart': 1,
+  'behind-labels': 8,
+  'behind-title': 12,
+  'front': 20,
+}
+
+export function getShapeLayer(shape: Pick<DecorationShape, 'layer'>): DecorationLayer {
+  return shape.layer || 'front'
+}
+
 export type DrawingMode = DecorationShapeType | 'marquee-select' | null
 
 export interface Point {
@@ -79,6 +104,7 @@ export interface DecorationShape {
   visible: boolean
   locked: boolean
   zIndex: number
+  layer?: DecorationLayer
 
   // Specialized attributes (optional)
   text?: string
@@ -96,6 +122,26 @@ export interface DecorationShape {
   imageUrl?: string
   imageFit?: 'cover' | 'contain' | 'fill'
   borderRadius?: number
+  /** Dynamic data binding for deco-image shapes (inline `{{...}}` tokens live in `text` for textbox/callout shapes) */
+  imageBinding?: DataBindingConfig
+  /** Dynamic color binding for shape fill color (e.g. `{{rank(1).color}}`) */
+  fillColorBinding?: DataBindingConfig
+  /** Dynamic color binding for shape stroke/border color */
+  strokeColorBinding?: DataBindingConfig
+  /** Dynamic color binding for textbox/callout text color */
+  textColorBinding?: DataBindingConfig
+  /** Dynamic proportional fill binding (0..100%) for rectangle progress bars */
+  progressBinding?: DataBindingConfig
+  /** Track/background color for progress-bar rectangles */
+  trackColor?: string
+  /** Dynamic semantic icon binding (e.g. `ai.stat(1).icon` or `rank(1).icon`) for deco-svg shapes */
+  iconBinding?: DataBindingConfig
+  /** Fallback or user-selected semantic icon catalog ID for deco-svg shapes */
+  iconName?: string
+  /** Behavior when imageBinding points to an existing record with no image URL */
+  emptyImageBehavior?: 'placeholder' | 'hide' | 'monogram'
+  /** Behavior when targeted binding record is missing */
+  missingBehavior?: MissingRecordBehavior
 
   svgContent?: string
   originalSvg?: string
@@ -148,6 +194,7 @@ interface DecorationStore {
   updateShape: (id: string, updates: Partial<DecorationShape>, skipHistory?: boolean) => void
   updateShapes: (updatesList: { id: string, updates: Partial<DecorationShape> }[], skipHistory?: boolean) => void
   removeShape: (id: string) => void
+  removeShapes: (ids: string[]) => void
   clearShapes: () => void
 
   // Selection
@@ -164,9 +211,15 @@ interface DecorationStore {
 
   // Convenience actions
   duplicateShape: (id: string) => void
+  duplicateShapes: (ids: string[]) => string[]
+  /** Duplicate shape shifted vertically and increment positional bindings (rank(k) -> rank(k+1)) */
+  duplicateShapeIncrementRank: (id: string) => void
   toggleLock: (id: string) => void
   bringToFront: (id: string) => void
   sendToBack: (id: string) => void
+  bringForward: (id: string) => void
+  sendBackward: (id: string) => void
+  setShapeLayer: (id: string, layer: DecorationLayer) => void
 
   // Undo/Redo Engine
   pastShapes: DecorationShape[][]
@@ -236,7 +289,7 @@ const syncShapesToActiveStore = (shapes: DecorationShape[]) => {
       if (chartMode === 'single') {
         const activeDs = chartData.datasets[activeDatasetIndex];
         if (activeDs) {
-          const activeConfig = activeDs.chartConfig || {};
+          const activeConfig = activeDs.chartConfig || chartStore.chartConfig || {};
           if (JSON.stringify(activeConfig.decorationShapes || []) === JSON.stringify(shapes)) {
             return;
           }
@@ -261,7 +314,7 @@ const syncShapesToActiveStore = (shapes: DecorationShape[]) => {
       } else if (chartMode === 'grouped') {
         const activeGroup = groups.find((g: any) => g.id === activeGroupId);
         if (activeGroup) {
-          const activeConfig = activeGroup.chartConfig || {};
+          const activeConfig = activeGroup.chartConfig || chartStore.chartConfig || {};
           if (JSON.stringify(activeConfig.decorationShapes || []) === JSON.stringify(shapes)) {
             return;
           }
@@ -272,12 +325,20 @@ const syncShapesToActiveStore = (shapes: DecorationShape[]) => {
           const newGroups = groups.map((g: any) =>
             g.id === activeGroupId ? { ...g, chartConfig: newConfig } : g
           );
+          const newDatasets = (chartData.datasets || []).map((ds: any) =>
+            (ds.groupId === activeGroupId || (!ds.groupId && activeGroupId === 'default'))
+              ? { ...ds, chartConfig: newConfig }
+              : ds
+          );
+          const newChartData = { ...chartData, datasets: newDatasets };
           
           const temporal = useChartStore.temporal?.getState();
           if (temporal) temporal.pause();
           useChartStore.setState({
             chartConfig: newConfig,
-            groups: newGroups
+            groups: newGroups,
+            chartData: newChartData,
+            groupedModeData: newChartData
           });
           if (temporal) temporal.resume();
         }
@@ -303,6 +364,24 @@ const syncShapesToActiveStore = (shapes: DecorationShape[]) => {
           currentTemplate: updatedTemplate,
           templateInBackground: updatedTemplate
         });
+      } else {
+        const { useFormatGalleryStore } = require("@/lib/stores/format-gallery-store");
+        const formatStore = useFormatGalleryStore.getState();
+        const selectedFormatSnapshot = formatStore.selectedFormatSnapshot;
+        if (selectedFormatSnapshot?.skeleton) {
+          if (JSON.stringify(selectedFormatSnapshot.skeleton.decorations || []) === JSON.stringify(shapes)) {
+            return;
+          }
+          useFormatGalleryStore.setState({
+            selectedFormatSnapshot: {
+              ...selectedFormatSnapshot,
+              skeleton: {
+                ...selectedFormatSnapshot.skeleton,
+                decorations: shapes
+              }
+            }
+          });
+        }
       }
     } catch (e) {
       console.error("Failed to sync shapes to template store:", e);
@@ -369,7 +448,7 @@ export const useDecorationStore = create<DecorationStore>()(
           const currShapes = JSON.parse(JSON.stringify(state.shapes))
           return {
             isUndoing: true,
-            shapes: nextShapes,
+            ...syncShapes(state, nextShapes),
             pastShapes: newPastShapes,
             futureShapes: [currShapes, ...state.futureShapes],
             selectedShapeId: null,
@@ -389,7 +468,7 @@ export const useDecorationStore = create<DecorationStore>()(
           const currShapes = JSON.parse(JSON.stringify(state.shapes))
           return {
             isUndoing: true,
-            shapes: nextShapes,
+            ...syncShapes(state, nextShapes),
             pastShapes: [...state.pastShapes, currShapes],
             futureShapes: newFutureShapes,
             selectedShapeId: null,
@@ -500,6 +579,30 @@ export const useDecorationStore = create<DecorationStore>()(
         syncShapesToActiveStore(get().shapes)
       },
 
+      removeShapes: (ids) => {
+        if (ids.length === 0) return
+        const idSet = new Set(ids)
+        get().commitHistory()
+
+        const candidateUrls = get().shapes
+          .filter(s => idSet.has(s.id) && s.type === 'deco-image' && s.imageUrl?.startsWith('blob:'))
+          .map(s => s.imageUrl!)
+
+        set((state) => {
+          const newShapes = state.shapes.filter(s => !idSet.has(s.id))
+          const nextSelectedIds = state.selectedShapeIds.filter(sid => !idSet.has(sid))
+          return {
+            ...syncShapes(state, newShapes),
+            selectedShapeIds: nextSelectedIds,
+            selectedShapeId: nextSelectedIds.length === 1 ? nextSelectedIds[0] : (state.selectedShapeId && !idSet.has(state.selectedShapeId) ? state.selectedShapeId : null),
+          }
+        })
+        if (candidateUrls.length > 0) {
+          revokeUnreferencedBlobUrls(candidateUrls, get())
+        }
+        syncShapesToActiveStore(get().shapes)
+      },
+
       clearShapes: () => {
         get().commitHistory()
 
@@ -581,6 +684,93 @@ export const useDecorationStore = create<DecorationStore>()(
         syncShapesToActiveStore(get().shapes)
       },
 
+      duplicateShapes: (ids) => {
+        const idSet = new Set(ids)
+        const targets = get().shapes.filter(s => idSet.has(s.id))
+        if (targets.length === 0) return []
+        get().commitHistory()
+
+        const offset = 20
+        const seed = Date.now()
+        const newIds: string[] = []
+        const copies = targets.map((shape, idx) => {
+          const newId = `deco-${seed}-${idx}-${Math.random().toString(36).substring(2, 7)}`
+          newIds.push(newId)
+          return {
+            ...shape,
+            id: newId,
+            x: shape.x + offset,
+            y: shape.y + offset,
+            points: shape.points?.map(p => ({ x: p.x + offset, y: p.y + offset })),
+          }
+        })
+
+        set((state) => {
+          const newShapes = [...state.shapes, ...copies]
+          return {
+            ...syncShapes(state, newShapes),
+            selectedShapeId: newIds.length === 1 ? newIds[0] : null,
+            selectedShapeIds: newIds,
+          }
+        })
+        syncShapesToActiveStore(get().shapes)
+        return newIds
+      },
+
+      duplicateShapeIncrementRank: (id) => {
+        get().commitHistory()
+        set((state) => {
+          const shape = state.shapes.find(s => s.id === id)
+          if (!shape) return {}
+
+          const newId = generateId()
+          const dy = Math.max(24, Math.round((shape.height || 36) + 12))
+          const nextText = typeof shape.text === 'string'
+            ? incrementBindingPositionInText(shape.text, 1)
+            : shape.text
+          const nextImageBinding = shape.imageBinding
+            ? incrementBindingConfigPosition(shape.imageBinding, 1)
+            : shape.imageBinding
+          const nextFillColorBinding = shape.fillColorBinding
+            ? incrementBindingConfigPosition(shape.fillColorBinding, 1)
+            : shape.fillColorBinding
+          const nextStrokeColorBinding = shape.strokeColorBinding
+            ? incrementBindingConfigPosition(shape.strokeColorBinding, 1)
+            : shape.strokeColorBinding
+          const nextTextColorBinding = shape.textColorBinding
+            ? incrementBindingConfigPosition(shape.textColorBinding, 1)
+            : shape.textColorBinding
+          const nextProgressBinding = shape.progressBinding
+            ? incrementBindingConfigPosition(shape.progressBinding, 1)
+            : shape.progressBinding
+          const nextIconBinding = shape.iconBinding
+            ? incrementBindingConfigPosition(shape.iconBinding, 1)
+            : shape.iconBinding
+
+          const newShape: DecorationShape = {
+            ...shape,
+            id: newId,
+            y: shape.y + dy,
+            points: shape.points?.map(p => ({ x: p.x, y: p.y + dy })),
+            text: nextText,
+            imageBinding: nextImageBinding,
+            fillColorBinding: nextFillColorBinding,
+            strokeColorBinding: nextStrokeColorBinding,
+            textColorBinding: nextTextColorBinding,
+            progressBinding: nextProgressBinding,
+            iconBinding: nextIconBinding,
+          }
+
+          const newShapes = [...state.shapes, newShape]
+          return {
+            ...syncShapes(state, newShapes),
+            selectedShapeId: newId,
+            selectedShapeIds: [newId],
+          }
+        })
+        syncShapesToActiveStore(get().shapes)
+      },
+
       toggleLock: (id) => {
         get().commitHistory()
         set((state) => {
@@ -593,8 +783,9 @@ export const useDecorationStore = create<DecorationStore>()(
       bringToFront: (id) => {
         get().commitHistory()
         set((state) => {
-          const maxZ = Math.max(...state.shapes.map(s => s.zIndex), 0)
-          const newShapes = state.shapes.map(s => s.id === id ? { ...s, zIndex: maxZ + 1 } : s);
+          const frontShapes = state.shapes.filter(s => getShapeLayer(s) === 'front')
+          const maxZ = Math.max(...frontShapes.map(s => s.zIndex), 0)
+          const newShapes = state.shapes.map(s => s.id === id ? { ...s, layer: 'front' as DecorationLayer, zIndex: maxZ + 1 } : s);
           return syncShapes(state, newShapes);
         })
         syncShapesToActiveStore(get().shapes)
@@ -603,9 +794,89 @@ export const useDecorationStore = create<DecorationStore>()(
       sendToBack: (id) => {
         get().commitHistory()
         set((state) => {
-          const minZ = Math.min(...state.shapes.map(s => s.zIndex), 0)
-          const newShapes = state.shapes.map(s => s.id === id ? { ...s, zIndex: minZ - 1 } : s);
+          const backShapes = state.shapes.filter(s => getShapeLayer(s) === 'behind-chart')
+          const minZ = backShapes.length > 0 ? Math.min(...backShapes.map(s => s.zIndex)) : 1
+          const newShapes = state.shapes.map(s => s.id === id ? { ...s, layer: 'behind-chart' as DecorationLayer, zIndex: minZ - 1 } : s);
           return syncShapes(state, newShapes);
+        })
+        syncShapesToActiveStore(get().shapes)
+      },
+
+      setShapeLayer: (id, layer) => {
+        get().commitHistory()
+        set((state) => {
+          const targetShapes = state.shapes.filter(s => s.id !== id && getShapeLayer(s) === layer)
+          const maxZ = targetShapes.length > 0 ? Math.max(...targetShapes.map(s => s.zIndex)) : 0
+          const newShapes = state.shapes.map(s => s.id === id ? { ...s, layer, zIndex: maxZ + 1 } : s);
+          return syncShapes(state, newShapes);
+        })
+        syncShapesToActiveStore(get().shapes)
+      },
+
+      bringForward: (id) => {
+        get().commitHistory()
+        set((state) => {
+          const target = state.shapes.find(s => s.id === id)
+          if (!target) return {}
+          const currLayer = getShapeLayer(target)
+          const sameLayer = state.shapes
+            .filter(s => getShapeLayer(s) === currLayer)
+            .sort((a, b) => a.zIndex - b.zIndex)
+          const idx = sameLayer.findIndex(s => s.id === id)
+          if (idx !== -1 && idx < sameLayer.length - 1) {
+            const above = sameLayer[idx + 1]
+            const nextTargetZ = above.zIndex === target.zIndex ? above.zIndex + 1 : above.zIndex
+            const nextAboveZ = above.zIndex === target.zIndex ? above.zIndex : target.zIndex
+            const newShapes = state.shapes.map(s => {
+              if (s.id === id) return { ...s, zIndex: nextTargetZ }
+              if (s.id === above.id) return { ...s, zIndex: nextAboveZ }
+              return s
+            })
+            return syncShapes(state, newShapes)
+          }
+          const layerIdx = DECORATION_LAYER_ORDER.indexOf(currLayer)
+          if (layerIdx < DECORATION_LAYER_ORDER.length - 1) {
+            const nextLayer = DECORATION_LAYER_ORDER[layerIdx + 1]
+            const nextBandShapes = state.shapes.filter(s => getShapeLayer(s) === nextLayer)
+            const minZ = nextBandShapes.length > 0 ? Math.min(...nextBandShapes.map(s => s.zIndex)) : 1
+            const newShapes = state.shapes.map(s => s.id === id ? { ...s, layer: nextLayer, zIndex: minZ - 1 } : s)
+            return syncShapes(state, newShapes)
+          }
+          return {}
+        })
+        syncShapesToActiveStore(get().shapes)
+      },
+
+      sendBackward: (id) => {
+        get().commitHistory()
+        set((state) => {
+          const target = state.shapes.find(s => s.id === id)
+          if (!target) return {}
+          const currLayer = getShapeLayer(target)
+          const sameLayer = state.shapes
+            .filter(s => getShapeLayer(s) === currLayer)
+            .sort((a, b) => a.zIndex - b.zIndex)
+          const idx = sameLayer.findIndex(s => s.id === id)
+          if (idx > 0) {
+            const below = sameLayer[idx - 1]
+            const nextTargetZ = below.zIndex === target.zIndex ? below.zIndex - 1 : below.zIndex
+            const nextBelowZ = below.zIndex === target.zIndex ? below.zIndex : target.zIndex
+            const newShapes = state.shapes.map(s => {
+              if (s.id === id) return { ...s, zIndex: nextTargetZ }
+              if (s.id === below.id) return { ...s, zIndex: nextBelowZ }
+              return s
+            })
+            return syncShapes(state, newShapes)
+          }
+          const layerIdx = DECORATION_LAYER_ORDER.indexOf(currLayer)
+          if (layerIdx > 0) {
+            const prevLayer = DECORATION_LAYER_ORDER[layerIdx - 1]
+            const prevBandShapes = state.shapes.filter(s => getShapeLayer(s) === prevLayer)
+            const maxZ = prevBandShapes.length > 0 ? Math.max(...prevBandShapes.map(s => s.zIndex)) : 0
+            const newShapes = state.shapes.map(s => s.id === id ? { ...s, layer: prevLayer, zIndex: maxZ + 1 } : s)
+            return syncShapes(state, newShapes)
+          }
+          return {}
         })
         syncShapesToActiveStore(get().shapes)
       },
@@ -642,7 +913,11 @@ export const useDecorationStore = create<DecorationStore>()(
           
           return modeUpdate;
         });
-        syncShapesToActiveStore(shapes);
+        // Only sync into the active backing store when updating the currently active mode
+        // so hydrating templateShapes from format selection never clobbers chartShapes/chartConfig.
+        if (!mode || mode === get().activeMode) {
+          syncShapesToActiveStore(shapes);
+        }
       }
     }),
     {

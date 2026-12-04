@@ -48,7 +48,8 @@ class DataService {
   private async request<T>(
     endpoint: string,
     options: RequestInit = {},
-    useCache = true
+    useCache = true,
+    timeoutMs = 10000
   ): Promise<ApiResponse<T>> {
     const url = `${this.baseUrl}${endpoint}`;
     const cacheKey = this.getCacheKey(options.method || 'GET', url);
@@ -69,7 +70,7 @@ class DataService {
 
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 10000); // 10s timeout to avoid infinite hangs
+      const timeoutId = setTimeout(() => controller.abort(), timeoutMs); // configurable timeout to avoid infinite hangs
 
       const response = await fetch(url, {
         ...options,
@@ -494,7 +495,7 @@ class DataService {
     return this.request('/api/data/upload-image', {
       method: 'POST',
       body: JSON.stringify({ base64Data, filename }),
-    }, false);
+    }, false, 45000);
   }
 
   async getMyImages(): Promise<ApiResponse<any[]>> {

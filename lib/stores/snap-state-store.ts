@@ -227,78 +227,97 @@ export const useSnapStateStore = create<SnapStateStore>()(
         const { snapState } = get();
         if (!snapState) return false;
 
-        try {
-          const { useChartStore } = require("@/lib/chart-store");
-          const { useUIStore } = require("@/lib/stores/ui-store");
-          const { useDecorationStore } = require("@/lib/stores/decoration-store");
-          const { useFormatGalleryStore } = require("@/lib/stores/format-gallery-store");
+        const applySnapRestore = (): boolean => {
+          try {
+            const { useChartStore } = require("@/lib/chart-store");
+            const { useUIStore } = require("@/lib/stores/ui-store");
+            const { useDecorationStore } = require("@/lib/stores/decoration-store");
+            const { useFormatGalleryStore } = require("@/lib/stores/format-gallery-store");
+            const { useTemplateStore } = require("@/lib/template-store");
+
+            // 1. Restore chart store state
+            useChartStore.setState({
+              chartType: snapState.chartType,
+              chartData: JSON.parse(JSON.stringify(snapState.chartData)),
+              chartConfig: JSON.parse(JSON.stringify(snapState.chartConfig)),
+              chartMode: snapState.chartMode,
+              singleModeData: snapState.singleModeData ? JSON.parse(JSON.stringify(snapState.singleModeData)) : snapState.singleModeData,
+              groupedModeData: snapState.groupedModeData ? JSON.parse(JSON.stringify(snapState.groupedModeData)) : snapState.groupedModeData,
+              groups: snapState.groups ? JSON.parse(JSON.stringify(snapState.groups)) : snapState.groups,
+              activeDatasetIndex: snapState.activeDatasetIndex ?? 0,
+              activeGroupId: snapState.activeGroupId ?? 'default',
+              chartTitle: snapState.chartTitle ?? null,
+              fillArea: snapState.fillArea ?? true,
+              showBorder: snapState.showBorder ?? true,
+              showLabels: snapState.showLabels ?? false,
+              showImages: snapState.showImages ?? true,
+              hasJSON: snapState.hasJSON ?? true,
+              currentSnapshotId: snapState.currentSnapshotId ?? null,
+              originalCloudDimensions: snapState.originalCloudDimensions ?? null,
+            });
+
+            // 2. Restore canvas background
+            if (snapState.canvasBgType) {
+              useUIStore.getState().setCanvasBg(snapState.canvasBgType as any, snapState.canvasBgColor);
+            }
+
+            // 3. Restore format / template BEFORE decorations so editorMode subscribers don't overwrite shapes
+            if (snapState.isFormatMode) {
+              if (snapState.selectedFormatId) {
+                useFormatGalleryStore.setState({
+                  selectedFormatId: snapState.selectedFormatId,
+                  selectedFormatSnapshot: snapState.selectedFormatSnapshot ? JSON.parse(JSON.stringify(snapState.selectedFormatSnapshot)) : null,
+                  contentPackage: snapState.contentPackage ? JSON.parse(JSON.stringify(snapState.contentPackage)) : null,
+                  contextualImageUrl: snapState.contextualImageUrl ?? null,
+                });
+              }
+              if (snapState.editorMode) {
+                useTemplateStore.getState().performEditorModeChange(snapState.editorMode as any);
+              }
+              if (snapState.generateMode) {
+                useTemplateStore.getState().setGenerateMode(snapState.generateMode as any);
+              }
+            } else if (snapState.editorMode) {
+              useTemplateStore.getState().performEditorModeChange(snapState.editorMode as any);
+            }
+
+            // 4. Restore decorations into the active mode
+            const targetDecoMode = (snapState.isFormatMode || snapState.editorMode === 'template') ? 'template' : 'chart';
+            const decoStore = useDecorationStore.getState();
+            decoStore.setActiveMode(targetDecoMode);
+            if (snapState.decorations && snapState.decorations.length > 0) {
+              decoStore.setShapes(JSON.parse(JSON.stringify(snapState.decorations)), targetDecoMode);
+            } else {
+              decoStore.setShapes([], targetDecoMode);
+            }
+            decoStore.clearShapeHistory();
+
+            // 5. Reset and remove all undo and redo history
+            setTimeout(() => {
+              try {
+                (useChartStore as any).temporal?.getState()?.clear();
+              } catch (e) {
+                console.warn('[SnapStateStore] Error clearing temporal history:', e);
+              }
+            }, 0);
+
+            return true;
+          } catch (err) {
+            console.error("[SnapStateStore] Failed to restore snap state:", err);
+            return false;
+          }
+        };
+
+        if (snapState.editorMode === 'template' || snapState.isFormatMode) {
           const { useTemplateStore } = require("@/lib/template-store");
-
-          // 1. Restore chart store state
-          useChartStore.setState({
-            chartType: snapState.chartType,
-            chartData: JSON.parse(JSON.stringify(snapState.chartData)),
-            chartConfig: JSON.parse(JSON.stringify(snapState.chartConfig)),
-            chartMode: snapState.chartMode,
-            singleModeData: snapState.singleModeData ? JSON.parse(JSON.stringify(snapState.singleModeData)) : snapState.singleModeData,
-            groupedModeData: snapState.groupedModeData ? JSON.parse(JSON.stringify(snapState.groupedModeData)) : snapState.groupedModeData,
-            groups: snapState.groups ? JSON.parse(JSON.stringify(snapState.groups)) : snapState.groups,
-            activeDatasetIndex: snapState.activeDatasetIndex ?? 0,
-            activeGroupId: snapState.activeGroupId ?? 'default',
-            chartTitle: snapState.chartTitle ?? null,
-            fillArea: snapState.fillArea ?? true,
-            showBorder: snapState.showBorder ?? true,
-            showLabels: snapState.showLabels ?? false,
-            showImages: snapState.showImages ?? true,
-            hasJSON: snapState.hasJSON ?? true,
-            currentSnapshotId: snapState.currentSnapshotId ?? null,
-            originalCloudDimensions: snapState.originalCloudDimensions ?? null,
+          let result = true;
+          const deferred = useTemplateStore.getState().requestTemplateTransition(() => {
+            result = applySnapRestore();
           });
-
-          // 2. Restore canvas background
-          if (snapState.canvasBgType) {
-            useUIStore.getState().setCanvasBg(snapState.canvasBgType as any, snapState.canvasBgColor);
-          }
-
-          // 3. Restore decorations
-          if (snapState.decorations && snapState.decorations.length > 0) {
-            useDecorationStore.getState().setShapes(JSON.parse(JSON.stringify(snapState.decorations)));
-          } else {
-            useDecorationStore.getState().clearShapes?.();
-          }
-
-          // 4. Restore format / template
-          if (snapState.isFormatMode) {
-            if (snapState.selectedFormatId) {
-              useFormatGalleryStore.setState({
-                selectedFormatId: snapState.selectedFormatId,
-                selectedFormatSnapshot: snapState.selectedFormatSnapshot ? JSON.parse(JSON.stringify(snapState.selectedFormatSnapshot)) : null,
-                contentPackage: snapState.contentPackage ? JSON.parse(JSON.stringify(snapState.contentPackage)) : null,
-                contextualImageUrl: snapState.contextualImageUrl ?? null,
-              });
-            }
-            if (snapState.editorMode) {
-              useTemplateStore.getState().setEditorMode(snapState.editorMode as any);
-            }
-            if (snapState.generateMode) {
-              useTemplateStore.getState().setGenerateMode(snapState.generateMode as any);
-            }
-          }
-
-          // 5. Reset and remove all undo and redo history
-          setTimeout(() => {
-            try {
-              (useChartStore as any).temporal?.getState()?.clear();
-            } catch (e) {
-              console.warn('[SnapStateStore] Error clearing temporal history:', e);
-            }
-          }, 0);
-
-          return true;
-        } catch (err) {
-          console.error("[SnapStateStore] Failed to restore snap state:", err);
-          return false;
+          return deferred ? true : result;
         }
+
+        return applySnapRestore();
       },
 
       hasSnapState: () => {

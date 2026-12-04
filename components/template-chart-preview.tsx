@@ -19,7 +19,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { ZoomIn, ZoomOut, Ellipsis, Download, Hand, Pencil, Check, Loader2, ChartColumn, RulerDimensionLine, Search, Undo2, Redo2, Sparkles, ScanSearch } from "lucide-react"
 import { useLoupeStore } from "@/lib/stores/loupe-store"
 import { ChartLoupeOverlay } from "@/components/chart-preview/chart-loupe-overlay"
-import { downloadTemplateExport, downloadFormatExport } from "@/lib/template-export"
+import { downloadTemplateExport, downloadFormatExport, captureElementToDataUrl } from "@/lib/template-export"
 import { FileDown, FileImage, FileCode, Cloud, Camera, ImageIcon, RotateCcw, FileText } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { useChartExport } from "@/lib/hooks/use-chart-export"
@@ -56,12 +56,19 @@ import { ChartTypeSelector } from "@/components/chart-preview/chart-type-selecto
 import { getPatternCSS } from "@/lib/utils"
 import { renderFormat, extractContentFromChartData } from "@/lib/variant-engine"
 import { FormatRenderer } from "@/components/gallery/FormatRenderer"
+import { CanvasOverlayProvider } from "@/components/shared/canvas-overlay-context"
 import { getProxiedImageUrl, requiresProxy } from "@/lib/utils/image-proxy-utils"
 
 import ChartGenerator from "@/lib/chart_generator"
 import { useUIStore } from "@/lib/stores/ui-store"
 import { DecorationShapeRenderer } from "@/components/decorations/DecorationShapeRenderer"
 import { useDecorationStore } from "@/lib/stores/decoration-store"
+import {
+  BindingContextProvider,
+  hasBindingTokens,
+  resolveTemplateString,
+  useLiveChartBindingContext,
+} from "@/lib/data-binding"
 
 interface TemplateChartPreviewProps {
   onToggleSidebar?: () => void
@@ -94,6 +101,8 @@ export function TemplateChartPreview({
 }: TemplateChartPreviewProps) {
   const canvasBgType = useUIStore(s => s.canvasBgType);
   const canvasBgColor = useUIStore(s => s.canvasBgColor);
+  const liveBindingContext = useLiveChartBindingContext();
+  const [overlayEl, setOverlayEl] = useState<HTMLDivElement | null>(null);
 
   const sidebarContext = useEditorSidebarContext();
   const effectiveLeftSidebarCollapsed = isLeftSidebarCollapsed !== undefined 
@@ -430,165 +439,13 @@ export function TemplateChartPreview({
           const target = exportCanvasRef.current
           if (!target) { console.error('Export target not found'); return }
 
-          // Temporarily strip CSS transforms so snapshot captures at native size
-          const origTransform = target.style.transform
-          const origTransformOrigin = target.style.transformOrigin
-          target.style.transform = 'none'
-          target.style.transformOrigin = 'top left'
-
-          await new Promise(resolve => setTimeout(resolve, 100))
-
-          let dataUrl = ''
-
-          const { domToPng, domToJpeg } = await import('modern-screenshot')
-          
-          // Boost chart canvases to exportScale resolution so the chart is crystal clear
-          const { Chart: ChartJS } = await import('chart.js')
-          const chartBackups: { chart: any; origDpr: number; origWidth: number; origHeight: number }[] = []
-          const canvases = target.querySelectorAll('canvas')
-
-          for (let i = 0; i < canvases.length; i++) {
-            const canvas = canvases[i]
-            let chart = ChartJS.getChart(canvas)
-            if (!chart) {
-              const globalChart = useChartStore.getState().globalChartRef?.current
-              if (globalChart && (globalChart.canvas === canvas || canvases.length === 1)) {
-                chart = globalChart
-              }
-            }
-            if (chart) {
-              const origDpr = chart.options.devicePixelRatio || window.devicePixelRatio || 1
-              const origWidth = chart.width
-              const origHeight = chart.height
-              chartBackups.push({
-                chart,
-                origDpr,
-                origWidth,
-                origHeight
-              })
-              chart.options.devicePixelRatio = exportScale
-              chart.resize(origWidth, origHeight)
-              chart.update('none')
-            }
-          }
-
-          await new Promise(resolve => setTimeout(resolve, 80))
-
-          // 1. Pre-process canvases: safely snapshot them to image elements
-          const canvasReplacements: { canvas: HTMLCanvasElement, img: HTMLImageElement }[] = []
-          for (let i = 0; i < canvases.length; i++) {
-            const canvas = canvases[i]
-            try {
-              const data = canvas.toDataURL('image/png')
-              const img = document.createElement('img')
-              img.src = data
-              img.className = canvas.className
-              img.style.cssText = canvas.style.cssText
-              img.style.width = `${canvas.clientWidth || canvas.offsetWidth}px`
-              img.style.height = `${canvas.clientHeight || canvas.offsetHeight}px`
-              canvas.parentNode?.insertBefore(img, canvas)
-              canvas.style.display = 'none'
-              canvasReplacements.push({ canvas, img })
-            } catch (e) {
-              console.warn("Failed to snapshot canvas:", e)
-            }
-          }
-
-          // 2. Pre-process all <img> elements (inline icons, flags, logos) to base64 data URLs
-          const allImages = Array.from(target.querySelectorAll('img')).filter(
-            img => !canvasReplacements.some(cr => cr.img === img)
-          )
-          const imageSrcRestores: { img: HTMLImageElement; origSrc: string }[] = []
-
-          await Promise.all(
-            allImages.map(async (img) => {
-              const src = img.src || img.getAttribute('src') || ''
-              if (!src || src.startsWith('data:')) return
-
-              try {
-                const proxiedUrl = requiresProxy(src) ? getProxiedImageUrl(src) : src
-                const response = await fetch(proxiedUrl)
-                const blob = await response.blob()
-                const dataUrl = await new Promise<string>((resolve) => {
-                  const reader = new FileReader()
-                  reader.onloadend = () => resolve((reader.result as string) || '')
-                  reader.onerror = () => resolve('')
-                  reader.readAsDataURL(blob)
-                })
-
-                if (dataUrl) {
-                  imageSrcRestores.push({ img, origSrc: src })
-                  img.src = dataUrl
-                }
-              } catch (err) {
-                console.warn('Failed to pre-convert image to data URL:', src, err)
-              }
-            })
-          )
-
-          try {
-            if (typeof document !== 'undefined' && 'fonts' in document) {
-              try {
-                await Promise.race([
-                  (document.fonts as any).ready,
-                  new Promise(resolve => setTimeout(resolve, 1500))
-                ])
-              } catch (_) {}
-            }
-
-            const options = {
-              scale: exportScale,
-              width: renderedFormat.skeleton.dimensions.width,
-              height: renderedFormat.skeleton.dimensions.height,
-              filter: (node: Node) => {
-                if (node instanceof HTMLElement) {
-                  if (
-                    node.getAttribute('data-export-ignore') === 'true' ||
-                    node.classList.contains('format-zone-toolbar') ||
-                    node.classList.contains('format-zone-selection-border') ||
-                    node.classList.contains('format-zone-type-badge')
-                  ) {
-                    return false
-                  }
-                }
-                return true
-              },
-              style: {
-                transform: 'none',
-                transformOrigin: 'top left'
-              }
-            }
-
-            if (format === 'jpeg') {
-              dataUrl = await domToJpeg(target, options)
-            } else {
-              dataUrl = await domToPng(target, options)
-            }
-          } finally {
-            // Restore original image sources
-            for (const { img, origSrc } of imageSrcRestores) {
-              img.src = origSrc
-            }
-
-            // Restore original canvases
-            for (const { canvas, img } of canvasReplacements) {
-              canvas.style.display = ''
-              if (img && img.parentNode) {
-                img.parentNode.removeChild(img)
-              }
-            }
-
-            // Restore original chart DPR
-            for (const { chart, origDpr, origWidth, origHeight } of chartBackups) {
-              chart.options.devicePixelRatio = origDpr
-              chart.resize(origWidth, origHeight)
-              chart.update('none')
-            }
-          }
-
-          // Restore transforms
-          target.style.transform = origTransform
-          target.style.transformOrigin = origTransformOrigin
+          const dataUrl = await captureElementToDataUrl(target, {
+            width: renderedFormat.skeleton.dimensions.width,
+            height: renderedFormat.skeleton.dimensions.height,
+            scale: exportScale,
+            format,
+            quality: 1,
+          })
 
           const link = document.createElement('a')
           link.href = dataUrl
@@ -840,14 +697,24 @@ export function TemplateChartPreview({
           wordBreak: 'break-word' as const,
           whiteSpace: isHTML ? 'normal' : 'pre-wrap',
           padding: '8px',
+          zIndex: 15,
           // overflow is now handled by CSS class .template-text-area for smart scrollbar behavior
           border: 'none',
           ...backgroundStyle
         }
 
+        const rawAreaContent = textArea.content || ''
+        const areaBindingRes = hasBindingTokens(rawAreaContent)
+          ? resolveTemplateString(rawAreaContent, liveBindingContext, { escapeHtmlValues: isHTML })
+          : null
+        const resolvedAreaContent = areaBindingRes ? areaBindingRes.text : rawAreaContent
+        const isHiddenByMissing = Boolean(areaBindingRes?.allRecordsMissing && textArea.missingBehavior === 'hide')
+        if (isHiddenByMissing && readOnly) return null
+
         return (
           <div
             key={textArea.id}
+            data-export-ignore={isHiddenByMissing ? 'true' : undefined}
             className={`absolute template-text-area transition-all duration-200 ${
               !readOnly && selectedTextAreaId === textArea.id
                 ? 'ring-2 ring-blue-500 ring-opacity-50'
@@ -857,6 +724,7 @@ export function TemplateChartPreview({
             }`}
             style={{
               ...baseStyle,
+              opacity: isHiddenByMissing ? 0.35 : undefined,
               cursor: panMode ? (isDragging ? 'grabbing' : 'grab') : (readOnly ? 'default' : 'pointer'),
               pointerEvents: readOnly ? 'none' : (drawingMode === 'marquee-select' ? 'none' : 'auto')
             }}
@@ -868,7 +736,7 @@ export function TemplateChartPreview({
             {/* Render HTML or plain text based on contentType */}
             {isHTML ? (
               <div
-                dangerouslySetInnerHTML={{ __html: sanitizeHTML(textArea.content || 'Click to edit HTML') }}
+                dangerouslySetInnerHTML={{ __html: sanitizeHTML(resolvedAreaContent || 'Click to edit HTML') }}
                 style={{
                   width: '100%',
                   height: '100%',
@@ -884,7 +752,7 @@ export function TemplateChartPreview({
                 className="html-content-area"
               />
             ) : (
-              textArea.content || 'Click to edit text'
+              resolvedAreaContent || 'Click to edit text'
             )}
           </div>
         )
@@ -1804,6 +1672,20 @@ export function TemplateChartPreview({
                 onMouseMove={handleMouseMove}
                 onMouseUp={handleMouseUp}
                 onMouseLeave={handleMouseUp}
+                onClick={(e) => {
+                  if (readOnly || panMode) return
+                  // Clicking empty workspace outside the canvas clears any active zone/shape/text selection and hides floating toolbars
+                  if (
+                    exportCanvasRef.current &&
+                    !exportCanvasRef.current.contains(e.target as Node) &&
+                    !(overlayEl && overlayEl.contains(e.target as Node))
+                  ) {
+                    useFormatGalleryStore.getState().setSelectedZoneId(null)
+                    useFormatGalleryStore.getState().setEditingZoneId(null)
+                    useDecorationStore.getState().setSelectedShapeId(null)
+                    setSelectedTextAreaId(null)
+                  }
+                }}
                 style={{
                   scrollbarWidth: 'thin',
                   scrollbarColor: '#cbd5e1 #f1f5f9',
@@ -1817,16 +1699,22 @@ export function TemplateChartPreview({
                   backgroundPosition: canvasBgType === 'transparent' ? '0 0, 0 10px, 10px -10px, -10px 0px' : undefined,
                 }}
               >
-          {/* Layout wrapper — sized to the scaled template so the scrollable
-              area matches the visual size (CSS transform doesn't affect layout). */}
+          {/* Layout wrapper — sized to whole screen pixels so mx-auto never lands on a half-pixel. */}
+          {(() => {
+            const displayWidth = Math.round(width * scale)
+            const displayHeight = Math.round(height * scale)
+            const exactScale = width > 0 ? displayWidth / width : scale
+            const panX = Math.round(panOffset.x)
+            const panY = Math.round(panOffset.y)
+            return (
           <div
             className={cn(
               "relative mx-auto flex-shrink-0",
               hideToolbar && panOffset.x === 0 && panOffset.y === 0 && "shadow-[0_4px_20px_-2px_rgba(15,23,42,0.08),0_1px_3px_0_rgba(15,23,42,0.04)] ring-1 ring-slate-900/[0.04]"
             )}
             style={{
-              width: width * scale,
-              height: height * scale,
+              width: displayWidth,
+              height: displayHeight,
             }}
           >
             <div
@@ -1835,24 +1723,24 @@ export function TemplateChartPreview({
               style={{
                 width: width,
                 height: height,
-                transform: `translate3d(${panOffset.x}px, ${panOffset.y}px, 0px) scale(${scale})`,
+                transform: `translate3d(${panX}px, ${panY}px, 0px) scale(${exactScale})`,
                 transformOrigin: 'top left',
                 willChange: isDragging ? 'transform' : 'auto',
-                backfaceVisibility: 'hidden',
-                WebkitBackfaceVisibility: 'hidden',
+                backfaceVisibility: isDragging ? 'hidden' : 'visible',
+                WebkitBackfaceVisibility: isDragging ? 'hidden' : 'visible',
               }}
             >
-
-
+              <CanvasOverlayProvider container={overlayEl} scale={exactScale}>
               {renderedFormat ? (
-                <>
+                <BindingContextProvider value={liveBindingContext}>
                   <FormatRenderer
                     rendered={renderedFormat}
                     scale={1}
-                    zoomLevel={scale}
+                    zoomLevel={exactScale}
                     interactive={!readOnly}
                     panMode={panMode}
                     forceRealChart={true}
+                    bindingContext={liveBindingContext}
                   />
                   {/* Decoration Shapes Layer (format mode) */}
                   <DecorationShapeRenderer
@@ -1860,11 +1748,12 @@ export function TemplateChartPreview({
                     containerHeight={height}
                     panMode={panMode}
                     readOnly={readOnly}
-                    zoom={scale}
+                    zoom={exactScale}
+                    bindingContext={liveBindingContext}
                   />
-                </>
+                </BindingContextProvider>
               ) : (currentTemplate || templateInBackground) ? (
-                <>
+                <BindingContextProvider value={liveBindingContext}>
                   {/* Template Background */}
                   {renderTemplateBackground()}
 
@@ -1880,9 +1769,10 @@ export function TemplateChartPreview({
                     containerHeight={height}
                     panMode={panMode}
                     readOnly={readOnly}
-                    zoom={scale}
+                    zoom={exactScale}
+                    bindingContext={liveBindingContext}
                   />
-                </>
+                </BindingContextProvider>
               ) : (
                 <div className="flex flex-col items-center justify-center w-full h-full p-8 text-center bg-white/70 dark:bg-slate-900/70 backdrop-blur-sm rounded-xl border border-dashed border-slate-300 dark:border-slate-700 min-h-[360px]">
                   <div className="w-12 h-12 rounded-xl bg-blue-50 dark:bg-blue-950/50 flex items-center justify-center text-blue-500 mb-3 shadow-inner">
@@ -1911,8 +1801,23 @@ export function TemplateChartPreview({
                   </Button>
                 </div>
               )}
+              </CanvasOverlayProvider>
             </div>
+            {/* Unscaled 1:1 screen-space portal target for floating toolbars — avoids Chromium's nested scale(z) + scale(1/z) blur */}
+            <div
+              ref={setOverlayEl}
+              data-export-ignore="true"
+              className="absolute pointer-events-none z-[60]"
+              style={{
+                left: panX,
+                top: panY,
+                width: displayWidth,
+                height: displayHeight,
+              }}
+            />
           </div>
+            )
+          })()}
           {/* Amazon Loupe Magnifier Overlay */}
           <ChartLoupeOverlay targetContainerRef={containerRef} />
               </div>

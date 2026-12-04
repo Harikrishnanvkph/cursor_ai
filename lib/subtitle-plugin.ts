@@ -2,6 +2,7 @@
 // Renders subtitle below the title with customizable styling
 
 import { Chart, Plugin } from 'chart.js';
+import { getTitleOverlayCtx } from '@/lib/plugins/chart-layer-overlay';
 
 export const subtitlePlugin: Plugin = {
   id: 'subtitle',
@@ -16,7 +17,7 @@ export const subtitlePlugin: Plugin = {
     const text = subtitleConfig.text || '';
     if (!text) return;
 
-    const ctx = chart.ctx;
+    const ctx = getTitleOverlayCtx(chart);
     const chartArea = chart.chartArea;
 
     // Get title position to calculate subtitle position

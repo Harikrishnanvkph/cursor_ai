@@ -2,6 +2,12 @@ import { ExtendedChartDataset, ExtendedChartData, ChartGroup, SupportedChartType
 import { generateColorPalette, darkenColor, applyOpacityToColor } from '../utils/color-utils';
 import { getDefaultImageType, getDefaultImageSize, getDefaultImageConfig } from '../plugins/universal-image-plugin';
 import { areDatasetChangesMeaningful } from '../utils/dataset-utils';
+import {
+    ensurePointIds,
+    generatePointId,
+    reconcilePointIdentity,
+    sanitizePointMetadataEntry,
+} from '../data-binding/data-normalizer';
 
 export const DatasetService = {
     addDataset: (
@@ -113,6 +119,22 @@ export const DatasetService = {
                 incomingLabels = ['Slice 1', 'Slice 2', 'Slice 3', 'Slice 4', 'Slice 5'];
             }
             finalDataset.sliceLabels = incomingLabels;
+        }
+
+        // Ensure stable pointIds and lean sanitized pointMetadata on incoming datasets
+        const incomingDataLen = Array.isArray(finalDataset.data) ? finalDataset.data.length : 0;
+        if (incomingDataLen > 0) {
+            finalDataset.pointIds = ensurePointIds(
+                finalDataset.pointIds,
+                incomingDataLen,
+                finalDataset.sourceId || finalDataset.label || `ds_${existingDatasets.length}`,
+                true
+            );
+        }
+        if (Array.isArray(finalDataset.pointMetadata)) {
+            finalDataset.pointMetadata = finalDataset.pointMetadata.map((entry) =>
+                sanitizePointMetadataEntry(entry)
+            );
         }
 
         const newChartData = {
@@ -309,13 +331,18 @@ export const DatasetService = {
             updatedDataset.pointImages = [...(dataset.pointImages || []), null];
             updatedDataset.pointImageConfig = [
                 ...(dataset.pointImageConfig || []),
-                {
-                    type: getDefaultImageType(currentState.chartType),
-                    size: getDefaultImageSize(currentState.chartType),
-                    position: "center",
-                    arrow: false,
-                },
+                getDefaultImageConfig(currentState.chartType),
             ];
+            const basePointIds = ensurePointIds(
+                dataset.pointIds,
+                dataset.data.length,
+                dataset.sourceId || dataset.label || `ds_${index}`,
+                true
+            );
+            updatedDataset.pointIds = [...basePointIds, generatePointId()];
+            if (Array.isArray(dataset.pointMetadata)) {
+                updatedDataset.pointMetadata = [...dataset.pointMetadata, {}];
+            }
             changeDescription = `Added point to dataset ${index}`;
         }
         // Remove Point
@@ -329,6 +356,12 @@ export const DatasetService = {
                 : dataset.borderColor;
             updatedDataset.pointImages = (dataset.pointImages || []).slice(0, -1);
             updatedDataset.pointImageConfig = (dataset.pointImageConfig || []).slice(0, -1);
+            if (Array.isArray(dataset.pointIds)) {
+                updatedDataset.pointIds = dataset.pointIds.slice(0, -1);
+            }
+            if (Array.isArray(dataset.pointMetadata)) {
+                updatedDataset.pointMetadata = dataset.pointMetadata.slice(0, -1);
+            }
             changeDescription = `Removed point from dataset ${index}`;
         }
         // Randomize Colors
@@ -582,5 +615,264 @@ export const DatasetService = {
             ...modeDataUpdate,
             hasJSON: shouldSetHasJSON,
         };
+    },
+
+    /**
+     * Builds an atomic dataset patch for appending a single slice/point while keeping
+     * parallel arrays (`data`, `sliceLabels`, `backgroundColor`, `borderColor`,
+     * `pointImages`, `pointImageConfig`, `pointIds`, `pointMetadata`) strictly aligned.
+     */
+    buildAppendSlicePatch: (
+        ds: ExtendedChartDataset,
+        options: {
+            value: any;
+            label: string;
+            chartType: SupportedChartType;
+            color?: string;
+            borderColor?: string;
+            includeSliceLabels?: boolean;
+            includeBorderColor?: boolean;
+            useDefaultImageConfigHelper?: boolean;
+        }
+    ): Partial<ExtendedChartDataset> => {
+        const prevLen = Array.isArray(ds.data) ? ds.data.length : 0;
+        const newData = [...(ds.data || []), options.value];
+        const color = options.color || '#1E90FF';
+        const newBg = Array.isArray(ds.backgroundColor)
+            ? [...ds.backgroundColor, color]
+            : Array(newData.length).fill((ds.backgroundColor as string) || color);
+
+        const basePointIds = ensurePointIds(
+            ds.pointIds,
+            prevLen,
+            ds.sourceId || ds.label || 'ds',
+            true
+        );
+
+        const nextImageConfig = options.useDefaultImageConfigHelper
+            ? getDefaultImageConfig(options.chartType)
+            : getDefaultImageConfig(options.chartType);
+
+        const patch: Partial<ExtendedChartDataset> = {
+            data: newData,
+            backgroundColor: newBg,
+            pointImages: [...(ds.pointImages || Array(prevLen).fill(null)), null],
+            pointImageConfig: [...(ds.pointImageConfig || []), nextImageConfig],
+            pointIds: [...basePointIds, generatePointId()],
+        };
+
+        if (options.includeSliceLabels) {
+            patch.sliceLabels = [...(ds.sliceLabels || []), options.label];
+        }
+
+        if (options.includeBorderColor) {
+            const border = options.borderColor || darkenColor(color, 20);
+            patch.borderColor = Array.isArray(ds.borderColor)
+                ? [...ds.borderColor, border]
+                : Array(newData.length).fill((ds.borderColor as string) || border);
+        }
+
+        if (Array.isArray(ds.pointMetadata)) {
+            const paddedMeta = Array.from({ length: prevLen }, (_, idx) => ds.pointMetadata?.[idx] ?? {});
+            patch.pointMetadata = [...paddedMeta, {}];
+        }
+
+        return patch;
+    },
+
+    /**
+     * Builds an atomic dataset patch for removing a single slice/point at `sliceIndex`,
+     * keeping `pointIds` and `pointMetadata` aligned with the remaining rows.
+     */
+    buildRemoveSlicePatch: (
+        ds: ExtendedChartDataset,
+        sliceIndex: number,
+        options?: { includeSliceLabels?: boolean; includeBorderColor?: boolean }
+    ): Partial<ExtendedChartDataset> => {
+        const prevLen = Array.isArray(ds.data) ? ds.data.length : 0;
+        const basePointIds = ensurePointIds(
+            ds.pointIds,
+            prevLen,
+            ds.sourceId || ds.label || 'ds',
+            true
+        );
+
+        const patch: Partial<ExtendedChartDataset> = {
+            data: (ds.data || []).filter((_: any, i: number) => i !== sliceIndex),
+            backgroundColor: (Array.isArray(ds.backgroundColor)
+                ? ds.backgroundColor.filter((_: any, i: number) => i !== sliceIndex)
+                : ds.backgroundColor) as any,
+            pointImages: (ds.pointImages || []).filter((_: any, i: number) => i !== sliceIndex),
+            pointImageConfig: (ds.pointImageConfig || []).filter((_: any, i: number) => i !== sliceIndex),
+            pointIds: basePointIds.filter((_, i) => i !== sliceIndex),
+        };
+
+        if (options?.includeSliceLabels) {
+            patch.sliceLabels = (ds.sliceLabels || []).filter((_: any, i: number) => i !== sliceIndex);
+        }
+
+        if (options?.includeBorderColor) {
+            patch.borderColor = (Array.isArray(ds.borderColor)
+                ? ds.borderColor.filter((_: any, i: number) => i !== sliceIndex)
+                : ds.borderColor) as any;
+        }
+
+        if (Array.isArray(ds.pointMetadata)) {
+            patch.pointMetadata = ds.pointMetadata.filter((_: any, i: number) => i !== sliceIndex);
+        }
+
+        return patch;
+    },
+
+    /**
+     * Builds an atomic dataset patch for bulk slice edits (drag-reorder, row insert/delete,
+     * label edits, or spreadsheet paste). When `rowSourceIndices` is provided from the UI,
+     * row-level parallel arrays (`pointIds`, `pointMetadata`, `pointImages`, `pointImageConfig`,
+     * `backgroundColor`, `borderColor`) move strictly with their source row. When all source
+     * indices are null (e.g. full spreadsheet paste), falls back to label-based identity
+     * reconciliation so existing `pointIds` and `pointMetadata` survive re-imports.
+     */
+    buildBulkEditSlicesPatch: (
+        ds: ExtendedChartDataset,
+        newSliceLabels: string[],
+        newValuesForDataset: any[],
+        chartType: SupportedChartType,
+        rowSourceIndices?: Array<number | null>
+    ): Partial<ExtendedChartDataset> => {
+        const prevLen = Array.isArray(ds.data) ? ds.data.length : 0;
+        const nextLen = newSliceLabels.length;
+        const prevPointIds = ensurePointIds(
+            ds.pointIds,
+            prevLen,
+            ds.sourceId || ds.label || 'ds',
+            true
+        );
+        const prevMeta = Array.isArray(ds.pointMetadata) ? ds.pointMetadata : undefined;
+        const prevImages = Array.isArray(ds.pointImages) ? ds.pointImages : [];
+        const prevImageConfigs = Array.isArray(ds.pointImageConfig) ? ds.pointImageConfig : [];
+        const prevBg = Array.isArray(ds.backgroundColor)
+            ? ds.backgroundColor
+            : Array(prevLen).fill((ds.backgroundColor as string) || '#1E90FF');
+        const prevBorders = Array.isArray(ds.borderColor) ? ds.borderColor : null;
+
+        const hasExplicitRowMapping =
+            Array.isArray(rowSourceIndices) &&
+            rowSourceIndices.length === nextLen &&
+            rowSourceIndices.some((srcIdx) => srcIdx !== null && srcIdx >= 0 && srcIdx < prevLen);
+
+        if (hasExplicitRowMapping && rowSourceIndices) {
+            const seenIds = new Set<string>();
+            const nextPointIds: string[] = [];
+            const nextMeta: Array<Record<string, any>> | undefined = prevMeta ? [] : undefined;
+            const nextImages: Array<string | null> = [];
+            const nextImageConfigs: any[] = [];
+            const nextBg: string[] = [];
+            const nextBorders: string[] | undefined = prevBorders ? [] : undefined;
+
+            for (let r = 0; r < nextLen; r++) {
+                const srcIdx = rowSourceIndices[r];
+                const validSrc = srcIdx !== null && srcIdx >= 0 && srcIdx < prevLen ? srcIdx : null;
+
+                let id = validSrc !== null ? prevPointIds[validSrc] : undefined;
+                if (!id || seenIds.has(id)) {
+                    id = generatePointId();
+                }
+                seenIds.add(id);
+                nextPointIds.push(id);
+
+                if (nextMeta && prevMeta) {
+                    nextMeta.push(validSrc !== null && prevMeta[validSrc] ? { ...prevMeta[validSrc] } : {});
+                }
+
+                nextImages.push(validSrc !== null ? (prevImages[validSrc] ?? null) : null);
+                nextImageConfigs.push(
+                    validSrc !== null && prevImageConfigs[validSrc]
+                        ? { ...prevImageConfigs[validSrc] }
+                        : getDefaultImageConfig(chartType)
+                );
+
+                const rowColor = validSrc !== null && prevBg[validSrc] ? String(prevBg[validSrc]) : '#1E90FF';
+                nextBg.push(rowColor);
+                if (nextBorders && prevBorders) {
+                    nextBorders.push(
+                        validSrc !== null && prevBorders[validSrc]
+                            ? String(prevBorders[validSrc])
+                            : darkenColor(rowColor, 20)
+                    );
+                }
+            }
+
+            const patch: Partial<ExtendedChartDataset> = {
+                sliceLabels: newSliceLabels,
+                data: newValuesForDataset,
+                pointImageConfig: nextImageConfigs,
+                pointImages: nextImages,
+                backgroundColor: nextBg,
+                pointIds: nextPointIds,
+            };
+            if (nextBorders) {
+                patch.borderColor = nextBorders;
+            }
+            if (nextMeta) {
+                patch.pointMetadata = nextMeta;
+            }
+            return patch;
+        }
+
+        // Full replacement (e.g., spreadsheet paste) or legacy caller without rowSourceIndices:
+        // reconcile identity by label so bindings survive re-imports cleanly.
+        const reconciled = reconcilePointIdentity({
+            previousLabels: ds.sliceLabels || [],
+            previousPointIds: prevPointIds,
+            previousMetadata: prevMeta || [],
+            nextLabels: newSliceLabels,
+            datasetKey: ds.sourceId || ds.label || 'ds',
+        });
+
+        let pic = [...prevImageConfigs];
+        if (nextLen > pic.length) {
+            pic = [...pic, ...Array.from({ length: nextLen - pic.length }, () => getDefaultImageConfig(chartType))];
+        } else if (nextLen < pic.length) {
+            pic = pic.slice(0, nextLen);
+        }
+
+        let bg = [...prevBg];
+        if (nextLen > bg.length) {
+            bg = [...bg, ...Array(nextLen - bg.length).fill('#1E90FF')];
+        } else if (nextLen < bg.length) {
+            bg = bg.slice(0, nextLen);
+        }
+
+        let pis = [...prevImages];
+        if (nextLen > pis.length) {
+            pis = [...pis, ...Array(nextLen - pis.length).fill(null)];
+        } else if (nextLen < pis.length) {
+            pis = pis.slice(0, nextLen);
+        }
+
+        const patch: Partial<ExtendedChartDataset> = {
+            sliceLabels: newSliceLabels,
+            data: newValuesForDataset,
+            pointImageConfig: pic,
+            pointImages: pis,
+            backgroundColor: bg,
+            pointIds: reconciled.pointIds,
+        };
+
+        if (prevBorders) {
+            let borders = [...prevBorders];
+            if (nextLen > borders.length) {
+                borders = [...borders, ...Array(nextLen - borders.length).fill(darkenColor('#1E90FF', 20))];
+            } else if (nextLen < borders.length) {
+                borders = borders.slice(0, nextLen);
+            }
+            patch.borderColor = borders;
+        }
+
+        if (prevMeta || reconciled.pointMetadata.some((m) => Object.keys(m).length > 0)) {
+            patch.pointMetadata = reconciled.pointMetadata;
+        }
+
+        return patch;
     }
 };

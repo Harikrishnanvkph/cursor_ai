@@ -28,6 +28,7 @@ import type {
   ContentStat,
 } from '@/lib/format-types'
 import { deepCloneConfig } from '@/lib/utils/config-freeze'
+import { hasBindingTokens } from '@/lib/data-binding/expression-parser'
 
 // ========================================
 // CONTENT EXTRACTION — Build LLMContentPackage from existing chart data
@@ -516,17 +517,28 @@ function renderTextZone(zone: TextZone, content: LLMContentPackage): RenderedZon
     effectiveMaxLength = charsPerLine * maxLines
   }
 
+  const zoneRawContent = (zone as any).content !== undefined ? String((zone as any).content) : ''
+  const isBoundZone = zone.contentMode === 'bound' || hasBindingTokens(zoneRawContent)
+  const isRoleEditedInContentBank = Boolean(
+    zone.role && content.editedRoles && (content.editedRoles as Record<string, boolean>)[zone.role]
+  )
+
   let text = ''
   if (zone.id && content.zoneOverrides && content.zoneOverrides[zone.id] !== undefined) {
     text = String(content.zoneOverrides[zone.id])
-  } else if (zone.id && (content as any)[zone.id] !== undefined) {
+  } else if (isBoundZone) {
+    // Data-bound blueprint zones preserve their binding expressions over AI-generated fields
+    text = zoneRawContent
+  } else if (zone.id && (content as any)[zone.id] !== undefined && !isRoleEditedInContentBank) {
     text = String((content as any)[zone.id])
-  } else if ((zone as any).content) {
+  } else if ((zone as any).content && !isRoleEditedInContentBank) {
     text = String((zone as any).content)
   } else {
     switch (zone.role) {
       case 'title':
-        if (content.titles) {
+        if (isRoleEditedInContentBank && content.title !== undefined) {
+          text = content.title
+        } else if (content.titles) {
           if (effectiveMaxLength > 0 && effectiveMaxLength <= 40) {
             text = content.titles.punchy || content.title
           } else if (effectiveMaxLength > 0 && effectiveMaxLength <= 80) {
@@ -540,7 +552,9 @@ function renderTextZone(zone: TextZone, content: LLMContentPackage): RenderedZon
         break
 
       case 'subtitle':
-        if (content.subtitles) {
+        if (isRoleEditedInContentBank && content.subtitle !== undefined) {
+          text = content.subtitle
+        } else if (content.subtitles) {
           if (effectiveMaxLength > 0 && effectiveMaxLength <= 55) {
             text = content.subtitles.short || content.subtitle || ''
           } else {
@@ -552,7 +566,9 @@ function renderTextZone(zone: TextZone, content: LLMContentPackage): RenderedZon
         break
 
       case 'body':
-        if (content.narratives) {
+        if (isRoleEditedInContentBank && content.body !== undefined) {
+          text = content.body
+        } else if (content.narratives) {
           if ((zone.style as any)?.layout === 'bullets' || (zone as any).contentType === 'bullets') {
             text = content.narratives.bulletPoints ? content.narratives.bulletPoints.map(b => `• ${b}`).join('\n') : content.body || ''
           } else if (effectiveMaxLength > 0 && effectiveMaxLength <= 130) {
@@ -570,7 +586,9 @@ function renderTextZone(zone: TextZone, content: LLMContentPackage): RenderedZon
         break
 
       case 'callout':
-        if (content.callouts) {
+        if (isRoleEditedInContentBank && content.callout !== undefined) {
+          text = content.callout
+        } else if (content.callouts) {
           text = content.callouts.keyInsight || content.callout || content.callouts.takeaway || ''
         } else {
           text = content.callout || ''
@@ -582,14 +600,17 @@ function renderTextZone(zone: TextZone, content: LLMContentPackage): RenderedZon
     }
   }
 
-  const isOverridden = (zone.id && content.zoneOverrides && content.zoneOverrides[zone.id] !== undefined) ||
+  const isOverridden = isRoleEditedInContentBank ||
+                       (zone.id && content.zoneOverrides && content.zoneOverrides[zone.id] !== undefined) ||
                        (zone.id && (content as any)[zone.id] !== undefined) ||
                        (zone as any).content !== undefined
   const hasHtml = /<[a-z][\s\S]*>/i.test(text)
+  const containsBinding = hasBindingTokens(text)
 
-  // Only truncate default auto-generated plain text, never truncate user overrides or rich HTML
-  if (!isOverridden && !hasHtml && effectiveMaxLength > 0 && text.length > effectiveMaxLength) {
-    text = text.substring(0, effectiveMaxLength - 1) + '…'
+  // Only truncate default auto-generated plain text when autoFit is off, or well past auto-fit capacity
+  const charCap = zone.style?.autoFit === false ? effectiveMaxLength : Math.round(effectiveMaxLength * 2.2)
+  if (!isOverridden && !hasHtml && !containsBinding && effectiveMaxLength > 0 && text.length > charCap) {
+    text = text.substring(0, charCap - 1) + '…'
   }
 
   return {
@@ -663,6 +684,15 @@ function renderStatZone(zone: StatZone, content: LLMContentPackage): RenderedZon
     return {
       zone,
       resolvedValue: String(content.zoneOverrides[zone.id]),
+      resolvedLabel: (zone as any).label || (zone as any).style?.label || '',
+    }
+  }
+
+  // Blueprint data-bound stat zones let FormatRenderer resolve valueBinding / labelBinding cleanly
+  if (zone.contentMode === 'bound' || zone.valueBinding || zone.labelBinding) {
+    return {
+      zone,
+      resolvedValue: (zone as any).content !== undefined ? String((zone as any).content) : '',
       resolvedLabel: (zone as any).label || (zone as any).style?.label || '',
     }
   }
@@ -772,6 +802,14 @@ function renderImageZone(
   // Check zoneOverrides for image
   if (zone.id && content.zoneOverrides && content.zoneOverrides[zone.id]) {
     result.resolvedImageUrl = content.zoneOverrides[zone.id]
+    return result
+  }
+
+  // Blueprint data-bound image zones let FormatRenderer resolve imageBinding (do not clobber with contextual photo)
+  if (zone.contentMode === 'bound' || zone.imageBinding) {
+    if (zone.imageUrl) {
+      result.resolvedImageUrl = zone.imageUrl
+    }
     return result
   }
 

@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils"
 import { useState, useEffect, useRef } from "react"
 import { useShallow } from "zustand/react/shallow"
 import { useUIStore } from "@/lib/stores/ui-store"
+import { useDecorationStore } from "@/lib/stores/decoration-store"
 import { ChevronLeft, ChevronRight, Settings, SlidersHorizontal, Save, Trash2, X, Loader2, PanelRight } from "lucide-react"
 import { HistoryDropdown } from "@/components/history-dropdown"
 import { useAuth } from "@/components/auth/AuthProvider"
@@ -159,7 +160,8 @@ export function ChartLayout({ leftSidebarOpen, setLeftSidebarOpen }: { leftSideb
 
       // Save ONLY the active chart snapshot WITHOUT template
       const liveStore = useChartStore.getState()
-      const chartDataToSave = prepareChartDataForSave(
+      const chartShapes = JSON.parse(JSON.stringify(useDecorationStore.getState().chartShapes || []))
+      const rawChartData = prepareChartDataForSave(
         liveStore.chartData,
         liveStore.chartMode,
         liveStore.activeDatasetIndex,
@@ -168,11 +170,24 @@ export function ChartLayout({ leftSidebarOpen, setLeftSidebarOpen }: { leftSideb
         newConversationId,
         true
       )
+      const chartDataToSave = {
+        ...rawChartData,
+        datasets: Array.isArray(rawChartData?.datasets)
+          ? rawChartData.datasets.map((ds: any) => ({
+              ...ds,
+              chartConfig: { ...(ds.chartConfig || {}), decorationShapes: chartShapes }
+            }))
+          : rawChartData?.datasets
+      }
+      const configToSave = {
+        ...JSON.parse(JSON.stringify(liveStore.getActiveChartConfig() || {})),
+        decorationShapes: chartShapes
+      }
       const snapshotResult = await dataService.saveChartSnapshot(
         newConversationId,
         liveStore.chartType,
         chartDataToSave,
-        liveStore.getActiveChartConfig(),
+        configToSave,
         null,  // NO template structure
         null   // NO template content
       )
@@ -277,7 +292,8 @@ export function ChartLayout({ leftSidebarOpen, setLeftSidebarOpen }: { leftSideb
       }
       const newConversationId = response.data.id
       const liveStore = useChartStore.getState()
-      const chartDataToSave = prepareChartDataForSave(
+      const chartShapes = JSON.parse(JSON.stringify(useDecorationStore.getState().chartShapes || []))
+      const rawChartData = prepareChartDataForSave(
         liveStore.chartData,
         liveStore.chartMode,
         liveStore.activeDatasetIndex,
@@ -286,11 +302,24 @@ export function ChartLayout({ leftSidebarOpen, setLeftSidebarOpen }: { leftSideb
         newConversationId,
         true
       )
+      const chartDataToSave = {
+        ...rawChartData,
+        datasets: Array.isArray(rawChartData?.datasets)
+          ? rawChartData.datasets.map((ds: any) => ({
+              ...ds,
+              chartConfig: { ...(ds.chartConfig || {}), decorationShapes: chartShapes }
+            }))
+          : rawChartData?.datasets
+      }
+      const configToSave = {
+        ...JSON.parse(JSON.stringify(liveStore.getActiveChartConfig() || {})),
+        decorationShapes: chartShapes
+      }
       const snapshotResult = await dataService.saveChartSnapshot(
         newConversationId,
         liveStore.chartType,
         chartDataToSave,
-        liveStore.getActiveChartConfig(),
+        configToSave,
         null,  // NO template
         null
       )

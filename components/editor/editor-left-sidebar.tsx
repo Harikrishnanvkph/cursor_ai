@@ -174,14 +174,17 @@ export function EditorLeftSidebar() {
                 <button
                   key={tab.id}
                   onClick={() => {
-                    setSidebarView('tools')
                     if (tab.id === 'templates') {
-                      const templateStore = useTemplateStore.getState()
-                      ensureDefaultFormatSelected()
-                      templateStore.setGenerateMode('format')
-                      templateStore.setEditorMode('template')
-                      setActiveTab('tpl_templates')
+                      useTemplateStore.getState().requestTemplateTransition(() => {
+                        setSidebarView('tools')
+                        const templateStore = useTemplateStore.getState()
+                        ensureDefaultFormatSelected()
+                        templateStore.setGenerateMode('format')
+                        templateStore.performEditorModeChange('template')
+                        setActiveTab('tpl_templates')
+                      })
                     } else {
+                      setSidebarView('tools')
                       setActiveTab(tab.id)
                     }
                     // Do NOT expand the sidebar here — expanding should only happen

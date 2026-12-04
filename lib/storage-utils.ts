@@ -393,7 +393,9 @@ export async function saveChartToBackend(): Promise<boolean> {
 
     // Get current chart data from useChartStore
     const { useChartStore } = await import('./chart-store');
+    const { useDecorationStore } = await import('./stores/decoration-store');
     const { chartType, chartData: chartDataValue, chartConfig } = useChartStore.getState();
+    const chartShapes = JSON.parse(JSON.stringify(useDecorationStore.getState().chartShapes || []));
     if (!chartType || !chartDataValue) {
       console.log('No chart data to save');
       return false;
@@ -419,7 +421,7 @@ export async function saveChartToBackend(): Promise<boolean> {
 
     // Normalize chartConfig before saving: convert dynamicDimension to manualDimensions
     const normalizedConfig = (() => {
-      const config = { ...chartConfig };
+      const config = { ...chartConfig, decorationShapes: chartShapes };
 
       // If dynamicDimension is active, convert it to manualDimensions
       if (config.dynamicDimension === true) {
@@ -446,11 +448,21 @@ export async function saveChartToBackend(): Promise<boolean> {
       return config;
     })();
 
+    const chartDataWithDecorations = {
+      ...chartDataValue,
+      datasets: Array.isArray(chartDataValue?.datasets)
+        ? chartDataValue.datasets.map((ds: any) => ({
+            ...ds,
+            chartConfig: { ...(ds.chartConfig || {}), decorationShapes: chartShapes }
+          }))
+        : chartDataValue?.datasets
+    };
+
     // Save chart snapshot
     const snapshotResult = await dataService.saveChartSnapshot(
       conversationId,
       chartType,
-      chartDataValue,
+      chartDataWithDecorations,
       normalizedConfig
     );
 

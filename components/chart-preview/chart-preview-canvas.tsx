@@ -5,6 +5,8 @@ import ChartGenerator from "@/lib/chart_generator"
 import { parseDimension } from "@/lib/utils/dimension-utils"
 import { DecorationShapeRenderer } from "@/components/decorations/DecorationShapeRenderer"
 import { useDecorationStore } from "@/lib/stores/decoration-store"
+import { useLiveChartBindingContext } from "@/lib/data-binding"
+import { CanvasOverlayProvider } from "@/components/shared/canvas-overlay-context"
 import { cn } from "@/lib/utils"
 
 interface ChartPreviewCanvasProps {
@@ -37,9 +39,11 @@ export const ChartPreviewCanvas = React.memo(({
     const decorationShapes = useDecorationStore(s => s.shapes);
     const hasDecorations = decorationShapes.length > 0;
     const drawingMode = useDecorationStore(s => s.drawingMode);
+    const liveBindingContext = useLiveChartBindingContext();
 
     // Track container dimensions for DecorationShapeRenderer
     const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
+    const [overlayEl, setOverlayEl] = useState<HTMLDivElement | null>(null);
     const containerRef = React.useRef<HTMLDivElement>(null);
 
     // Attach pinch-to-zoom touch handlers for mobile
@@ -105,8 +109,8 @@ export const ChartPreviewCanvas = React.memo(({
                         transform: `translate3d(${Math.round((rWidth - displayWidth) / 2) + Math.round(panOffset.x)}px, ${Math.round((rHeight - displayHeight) / 2) + Math.round(panOffset.y)}px, 0px) scale(${exactScale})`,
                         transformOrigin: 'top left',
                         willChange: isDragging ? 'transform' : 'auto',
-                        backfaceVisibility: 'hidden',
-                        WebkitBackfaceVisibility: 'hidden',
+                        backfaceVisibility: isDragging ? 'hidden' : 'visible',
+                        WebkitBackfaceVisibility: isDragging ? 'hidden' : 'visible',
                         zIndex: 10,
                         cursor: panMode ? (isDragging ? 'grabbing' : 'grab') : 'default',
                         pointerEvents: 'auto'
@@ -141,14 +145,13 @@ export const ChartPreviewCanvas = React.memo(({
                         </div>
                         {/* Decoration Shapes Layer (chart mode) */}
                         {(hasDecorations || drawingMode) && containerSize.width > 0 && (
-                            <div className="absolute inset-0" style={{ width: '100%', height: '100%', top: 0, left: 0, zIndex: 20, pointerEvents: drawingMode ? 'auto' : 'none' }}>
-                                <DecorationShapeRenderer
-                                    containerWidth={containerSize.width}
-                                    containerHeight={containerSize.height}
-                                    panMode={panMode}
-                                    zoom={zoom}
-                                />
-                            </div>
+                            <DecorationShapeRenderer
+                                containerWidth={containerSize.width}
+                                containerHeight={containerSize.height}
+                                panMode={panMode}
+                                zoom={zoom}
+                                bindingContext={liveBindingContext}
+                            />
                         )}
                     </div>
                 </div>
@@ -204,8 +207,8 @@ export const ChartPreviewCanvas = React.memo(({
                     transform: `translate3d(${Math.round(panOffset.x)}px, ${Math.round(panOffset.y)}px, 0px) scale(${exactScale})`,
                     transformOrigin: 'top left',
                     willChange: isDragging ? 'transform' : 'auto',
-                    backfaceVisibility: 'hidden',
-                    WebkitBackfaceVisibility: 'hidden',
+                    backfaceVisibility: isDragging ? 'hidden' : 'visible',
+                    WebkitBackfaceVisibility: isDragging ? 'hidden' : 'visible',
                     zIndex: 10,
                     cursor: panMode ? (isDragging ? 'grabbing' : 'grab') : 'default',
                     pointerEvents: 'auto'
@@ -242,18 +245,31 @@ export const ChartPreviewCanvas = React.memo(({
                         />
                         {/* Decoration Shapes Layer (chart mode, fixed dimensions) */}
                         {(hasDecorations || drawingMode) && (
-                            <div className="absolute inset-0" style={{ zIndex: 20, pointerEvents: drawingMode ? 'auto' : 'none' }}>
+                            <CanvasOverlayProvider container={overlayEl} scale={exactScale}>
                                 <DecorationShapeRenderer
                                     containerWidth={chartWidth}
                                     containerHeight={chartHeight}
                                     panMode={panMode}
                                     zoom={exactScale}
+                                    bindingContext={liveBindingContext}
                                 />
-                            </div>
+                            </CanvasOverlayProvider>
                         )}
                     </div>
                 </div>
             </div>
+            {/* Unscaled 1:1 screen-space portal target for decoration toolbars */}
+            <div
+                ref={setOverlayEl}
+                data-export-ignore="true"
+                className="absolute pointer-events-none z-[60]"
+                style={{
+                    left: Math.round(panOffset.x),
+                    top: Math.round(panOffset.y),
+                    width: displayWidth,
+                    height: displayHeight,
+                }}
+            />
         </div>
     );
 });

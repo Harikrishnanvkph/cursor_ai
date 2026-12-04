@@ -22,6 +22,7 @@ import {
   LayoutGrid,
   ArrowLeftRight,
   Palette,
+  SquareDashed,
   LayoutTemplate,
   Component,
   History,
@@ -51,7 +52,7 @@ const CHART_TABS = [
   { id: "styling", label: "Style", icon: Palette },
   { id: "axes", label: "Axes", icon: Grid },
   { id: "decorations", label: "Graphics", icon: Component },
-  { id: "templates", label: "Templates", icon: FileText },
+  { id: "templates", label: "Template", icon: FileText },
   { id: "advanced", label: "More", icon: SlidersHorizontal },
 ]
 
@@ -59,11 +60,12 @@ const CHART_TABS = [
 // Template/Format Mode Tabs (NEW)
 // ═══════════════════════════════════════════
 const TEMPLATE_TABS = [
-  { id: "tpl_templates", label: "Templates", icon: FileText },
+  { id: "tpl_templates", label: "Template", icon: FileText },
   { id: "tpl_format_zones", label: "Selected Template", icon: LayoutGrid },
-  { id: "tpl_chart_zone", label: "Chart Zone", icon: BarChart3 },
+  { id: "tpl_theme", label: "Theme", icon: Palette },
+  { id: "tpl_chart_zone", label: "Chart", icon: BarChart3 },
   { id: "tpl_decorations", label: "Graphics", icon: Component },
-  { id: "tpl_background", label: "Background", icon: Palette },
+  { id: "tpl_background", label: "Bg", icon: SquareDashed },
 ]
 
 // Export for use in editor/page.tsx
@@ -232,11 +234,13 @@ export function Sidebar({ activeTab, onTabChange, onToggleLeftSidebar, isLeftSid
                   key={tab.id}
                   onClick={() => {
                     if (tab.id === 'templates') {
-                      const templateStore = useTemplateStore.getState()
-                      ensureDefaultFormatSelected(useChartStore.getState().chartType || 'bar')
-                      templateStore.setGenerateMode('format')
-                      templateStore.setEditorMode('template')
-                      onTabChange('tpl_templates')
+                      useTemplateStore.getState().requestTemplateTransition(() => {
+                        const templateStore = useTemplateStore.getState()
+                        ensureDefaultFormatSelected(useChartStore.getState().chartType || 'bar')
+                        templateStore.setGenerateMode('format')
+                        templateStore.performEditorModeChange('template')
+                        onTabChange('tpl_templates')
+                      })
                     } else {
                       onTabChange(tab.id)
                     }

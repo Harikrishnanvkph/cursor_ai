@@ -3,6 +3,8 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react"
 import { useShallow } from "zustand/react/shallow"
 import { useFormatGalleryStore } from "@/lib/stores/format-gallery-store"
+import { useChartStore } from "@/lib/chart-store"
+import { extractContentFromChartData } from "@/lib/variant-engine"
 import {
   Sparkles,
   X,
@@ -21,6 +23,7 @@ import {
   ChevronDown,
   ChevronUp,
   RefreshCw,
+  RotateCcw,
   Info
 } from "lucide-react"
 import { toast } from "sonner"
@@ -153,6 +156,10 @@ export function ContentBankDrawer() {
     isContentBankOpen,
     closeContentBank,
     contentPackage,
+    originalContentPackage,
+    contentEdited,
+    zoneContentOverrides,
+    resetContentBank,
     selectedZoneId,
     setSelectedZoneId,
     setZoneContentOverride,
@@ -166,6 +173,10 @@ export function ContentBankDrawer() {
     isContentBankOpen: s.isContentBankOpen,
     closeContentBank: s.closeContentBank,
     contentPackage: s.contentPackage,
+    originalContentPackage: s.originalContentPackage,
+    contentEdited: s.contentEdited,
+    zoneContentOverrides: s.zoneContentOverrides,
+    resetContentBank: s.resetContentBank,
     selectedZoneId: s.selectedZoneId,
     setSelectedZoneId: s.setSelectedZoneId,
     setZoneContentOverride: s.setZoneContentOverride,
@@ -176,6 +187,25 @@ export function ContentBankDrawer() {
     selectedFormatId: s.selectedFormatId,
     setContextualImageUrl: s.setContextualImageUrl,
   })))
+
+  const hasEditedContent =
+    contentEdited ||
+    Boolean(contentPackage?.editedRoles && Object.keys(contentPackage.editedRoles).length > 0) ||
+    Object.keys(zoneContentOverrides || {}).length > 0
+
+  const handleResetContentBank = () => {
+    let fallbackPkg: any = undefined
+    if (!originalContentPackage) {
+      const { chartType, chartData, chartConfig } = useChartStore.getState()
+      if (chartData?.datasets?.length > 0) {
+        try {
+          fallbackPkg = extractContentFromChartData(chartType, chartData as any, chartConfig)
+        } catch {}
+      }
+    }
+    resetContentBank(fallbackPkg)
+    toast.success("Content Bank reset to original data")
+  }
 
   const [activeTab, setActiveTab] = useState<TabType>("all")
   const [copiedId, setCopiedId] = useState<string | null>(null)
@@ -416,13 +446,26 @@ function getBlockFormattedContent(block: ContentBankTextBlock, asHtml = true): s
             </div>
             <h3 className="text-sm font-bold text-gray-900 leading-none">AI Content Bank</h3>
           </div>
-          <button
-            onClick={closeContentBank}
-            className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors"
-            title="Close Drawer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1.5">
+            {hasEditedContent && (
+              <button
+                type="button"
+                onClick={handleResetContentBank}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200/80 transition-colors cursor-pointer"
+                title="Reset all edited text back to original AI / chart data"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset Data</span>
+              </button>
+            )}
+            <button
+              onClick={closeContentBank}
+              className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors"
+              title="Close Drawer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Target Zone Quick-Selector */}

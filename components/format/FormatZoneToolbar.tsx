@@ -8,9 +8,23 @@
  */
 
 import React, { useCallback } from "react"
+import { createPortal } from "react-dom"
 import { useFormatGalleryStore } from "@/lib/stores/format-gallery-store"
 import { RichTextToolbar, type RichTextToolbarStyleState, type RichTextToolbarCallbacks } from "./RichTextToolbar"
 import { ensureGoogleFontLoaded } from "@/lib/typography-registry"
+import { DataBindingPopover } from "@/components/data-binding"
+import { expressionToConfig, hasBindingTokens, resolveTemplateString, useLiveChartBindingContext } from "@/lib/data-binding"
+import { useCanvasOverlay } from "@/components/shared/canvas-overlay-context"
+import { toast } from "sonner"
+
+function appendBindingToken(current: string, expression: string): string {
+  const trimmed = current.trim()
+  if (!trimmed) return expression
+  if (/<\/p>\s*$/i.test(current)) {
+    return current.replace(/<\/p>\s*$/i, ` ${expression}</p>`)
+  }
+  return `${current} ${expression}`
+}
 
 interface FormatZoneToolbarProps {
   zoneId: string
@@ -42,11 +56,23 @@ export function FormatZoneToolbar({
     userFormats,
     selectedFormatSnapshot,
     selectedFormatId,
+    contentPackage,
+    setContentPackage,
     updateZoneStyle,
+    updateZoneContent,
+    updateZoneProps,
     openRichEditor,
     editingZoneId,
     setEditingZoneId
   } = useFormatGalleryStore()
+
+  const liveBindingContext = useLiveChartBindingContext()
+  const overlay = useCanvasOverlay()
+  const [isBindingOpen, setIsBindingOpen] = React.useState(false)
+
+  React.useEffect(() => {
+    setIsBindingOpen(false)
+  }, [zoneId])
 
   const format = selectedFormatSnapshot || [...formats, ...userFormats].find(f => f.id === selectedFormatId)
   const skeleton = format?.skeleton as any
@@ -108,20 +134,24 @@ export function FormatZoneToolbar({
     onAlignChange: (align: 'left' | 'center' | 'right') => {
       updateZoneStyle(zoneId, { textAlign: align })
     },
-    onEdit: () => openRichEditor(zoneId),
+    onEdit: () => {
+      if (isText && hasBindingTokens(currentZoneText)) {
+        toast.info("This text is bound to dynamic data. Click Unbind to edit freely.")
+        return
+      }
+      openRichEditor(zoneId)
+    },
   }
 
-  // ── Adaptive Scaling for all Screen Sizes & Zoom Levels ────
-  // When viewed on laptops, the 1200x800 canvas is scaled down via CSS
-  // transform: scale(zoomLevel) to fit the viewport (e.g. 0.35x - 0.55x).
-  // Without counter-scaling, the toolbar shrinks to microscopic sizes.
-  // By counter-scaling by 1 / effectiveZoom, the toolbar retains a consistent,
-  // touch-friendly, legible physical screen size (standard 40-44px height, 14-16px icons).
-  const effectiveZoom = Math.max(0.15, Math.min(3.0, zoomLevel ?? scale ?? 1))
+  // ── Adaptive Scaling / 1:1 Screen-Space Overlay Positioning ────
+  // When an unscaled CanvasOverlayProvider container is present, we portal the toolbar
+  // into it at exact whole screen pixels with NO CSS transform: scale(), completely
+  // eliminating Chromium's nested scale(z) + scale(1/z) blurry/shady rasterization.
+  const effectiveZoom = Math.max(0.15, Math.min(3.0, overlay?.scale ?? zoomLevel ?? scale ?? 1))
   const counterScale = 1 / effectiveZoom
 
   // Standard physical screen dimensions for the toolbar (in screen px)
-  const screenToolbarWidth = isEditing ? 360 : 300
+  const screenToolbarWidth = isEditing ? 404 : 344
   const screenToolbarHeight = 44
   const screenGap = 10
 
@@ -136,7 +166,7 @@ export function FormatZoneToolbar({
   // If there is enough room above the zone within the canvas (plus margin), place above.
   // Otherwise, place it below the zone.
   const canFitAbove = (y - canvasToolbarHeight - canvasGap) >= (6 * counterScale)
-  const toolbarY = canFitAbove
+  const rawToolbarY = canFitAbove
     ? y - canvasToolbarHeight - canvasGap
     : y + zHeight + canvasGap
 
@@ -144,27 +174,157 @@ export function FormatZoneToolbar({
   // Align with the left edge of the zone, but clamp so it never overflows canvas bounds.
   const minX = 8 * counterScale
   const maxX = Math.max(minX, cWidth - canvasToolbarWidth - 8 * counterScale)
-  const toolbarX = Math.max(minX, Math.min(x, maxX))
+  const snapToScreenPx = (v: number) => Math.round(v * effectiveZoom) / effectiveZoom
+  const toolbarX = snapToScreenPx(Math.max(minX, Math.min(x, maxX)))
+  const toolbarY = snapToScreenPx(rawToolbarY)
 
-  return (
+  const screenToolbarX = Math.round(toolbarX * effectiveZoom)
+  const screenToolbarY = Math.round(toolbarY * effectiveZoom)
+  const isPortaled = Boolean(overlay?.container)
+
+  const currentZoneText =
+    contentPackage?.zoneOverrides?.[zoneId] !== undefined
+      ? String(contentPackage.zoneOverrides[zoneId])
+      : zone.content !== undefined
+      ? String(zone.content)
+      : contentPackage && zone.role && (contentPackage as any)[zone.role] !== undefined
+      ? String((contentPackage as any)[zone.role])
+      : ""
+
+  const isZoneBound = isText
+    ? hasBindingTokens(currentZoneText)
+    : Boolean(zone.valueBinding)
+
+  const zoneAnchorStyle: React.CSSProperties = {
+    left: Math.round(x * effectiveZoom) - screenToolbarX,
+    top: Math.round(y * effectiveZoom) - screenToolbarY,
+    width: Math.round(Math.max(40, zoneWidth) * effectiveZoom),
+    height: Math.round(Math.max(24, zHeight) * effectiveZoom),
+  }
+
+  const toolbarNode = (
     <div
-      className="format-zone-toolbar absolute z-[60] pointer-events-auto"
+      className="format-zone-toolbar absolute z-[60]"
       data-export-ignore="true"
-      style={{
-        left: toolbarX,
-        top: toolbarY,
-        transform: `scale(${counterScale})`,
-        transformOrigin: 'top left',
-        width: 'max-content',
-      }}
+      style={
+        isPortaled
+          ? {
+              left: screenToolbarX,
+              top: screenToolbarY,
+              width: 'max-content',
+              pointerEvents: isBindingOpen ? 'none' : 'auto',
+            }
+          : {
+              left: toolbarX,
+              top: toolbarY,
+              transform: `scale(${counterScale})`,
+              transformOrigin: 'top left',
+              width: 'max-content',
+              pointerEvents: isBindingOpen ? 'none' : 'auto',
+            }
+      }
     >
-      <RichTextToolbar
-        style={styleState}
-        callbacks={callbacks}
-        showEdit={true}
-        showLists={false}
-        isEditing={false}
-      />
+      <div className="relative flex items-center gap-1">
+        <div className={isBindingOpen ? "opacity-0 pointer-events-none" : ""}>
+          <RichTextToolbar
+            style={styleState}
+            callbacks={callbacks}
+            showEdit={true}
+            showLists={false}
+            isEditing={false}
+          />
+        </div>
+        <div
+          className={
+            isBindingOpen
+              ? "flex items-center p-0.5 shrink-0 opacity-0 pointer-events-none"
+              : "flex items-center bg-white rounded-xl shadow-lg border border-slate-200 p-0.5 shrink-0"
+          }
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {isText ? (
+            <DataBindingPopover
+              mode="token"
+              allowAppend={Boolean(currentZoneText.trim())}
+              targetKind="text"
+              initialConfig={expressionToConfig(currentZoneText)}
+              isBound={isZoneBound}
+              initialMissingBehavior={zone.missingBehavior}
+              anchorStyle={zoneAnchorStyle}
+              onOpenChange={setIsBindingOpen}
+              side="right"
+              align="center"
+              sideOffset={14}
+              title="Bind dynamic chart data"
+              triggerClassName="h-8 w-8 p-0 rounded-lg"
+              onApply={({ expression, missingBehavior, action }) => {
+                const nextContent =
+                  action === "append"
+                    ? appendBindingToken(currentZoneText, expression)
+                    : expression
+                updateZoneContent(zoneId, nextContent)
+                if (contentPackage) {
+                  setContentPackage({
+                    ...contentPackage,
+                    zoneOverrides: {
+                      ...(contentPackage.zoneOverrides || {}),
+                      [zoneId]: nextContent,
+                    },
+                  })
+                }
+                if (missingBehavior) {
+                  updateZoneProps(zoneId, { missingBehavior })
+                }
+              }}
+              onClear={() => {
+                const detached = hasBindingTokens(currentZoneText)
+                  ? resolveTemplateString(currentZoneText, liveBindingContext).text
+                  : currentZoneText
+                updateZoneContent(zoneId, detached)
+                if (contentPackage) {
+                  setContentPackage({
+                    ...contentPackage,
+                    zoneOverrides: {
+                      ...(contentPackage.zoneOverrides || {}),
+                      [zoneId]: detached,
+                    },
+                  })
+                }
+                updateZoneProps(zoneId, { contentMode: 'static' })
+              }}
+            />
+          ) : (
+            <DataBindingPopover
+              mode="config"
+              targetKind="stat"
+              initialConfig={zone.valueBinding}
+              initialMissingBehavior={zone.missingBehavior}
+              isBound={isZoneBound}
+              anchorStyle={zoneAnchorStyle}
+              onOpenChange={setIsBindingOpen}
+              side="right"
+              align="center"
+              sideOffset={14}
+              title="Bind stat value to chart data"
+              triggerClassName="h-8 w-8 p-0 rounded-lg"
+              onApply={({ config, missingBehavior }) => {
+                updateZoneProps(zoneId, {
+                  valueBinding: config,
+                  missingBehavior,
+                })
+              }}
+              onClear={() => {
+                updateZoneProps(zoneId, { valueBinding: undefined })
+              }}
+            />
+          )}
+        </div>
+      </div>
     </div>
   )
+
+  return isPortaled && overlay?.container
+    ? createPortal(toolbarNode, overlay.container)
+    : toolbarNode
 }

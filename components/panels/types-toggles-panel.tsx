@@ -170,48 +170,53 @@ export function TypesTogglesPanel() {
           <div className="flex flex-col items-center gap-1.5">
             <Switch
               id="fill-toggle"
+              size="sm"
               checked={fillArea}
               onCheckedChange={toggleFillArea}
-              className={isModern ? "scale-[0.85]" : "scale-75 data-[state=unchecked]:bg-input/50"}
+              className={isModern ? undefined : "data-[state=unchecked]:bg-input/50"}
             />
             <Label htmlFor="fill-toggle" className={isModern ? "text-[11px] font-medium text-slate-700 cursor-pointer" : "text-xs text-gray-600"}>Fill</Label>
           </div>
           <div className="flex flex-col items-center gap-1.5">
             <Switch
               id="border-toggle"
+              size="sm"
               checked={showBorder}
               onCheckedChange={toggleShowBorder}
               disabled={!fillArea}
-              className={isModern ? "scale-[0.85] disabled:opacity-50" : "scale-75 data-[state=unchecked]:bg-input/50"}
+              className={isModern ? "disabled:opacity-50" : "data-[state=unchecked]:bg-input/50"}
             />
             <Label htmlFor="border-toggle" className={isModern ? `text-[11px] font-medium cursor-pointer ${!fillArea ? 'text-slate-400' : 'text-slate-700'}` : "text-xs text-gray-600"}>Border</Label>
           </div>
           <div className="flex flex-col items-center gap-1.5">
             <Switch
               id="show-images-toggle"
+              size="sm"
               checked={chartType === 'timeline' ? false : showImages}
               onCheckedChange={toggleShowImages}
               disabled={chartType === 'timeline'}
-              className={isModern ? "scale-[0.85] disabled:opacity-50" : "scale-75 data-[state=unchecked]:bg-input/50 disabled:opacity-50"}
+              className={isModern ? "disabled:opacity-50" : "data-[state=unchecked]:bg-input/50 disabled:opacity-50"}
             />
             <Label htmlFor="show-images-toggle" className={isModern ? `text-[11px] font-medium cursor-pointer ${chartType === 'timeline' ? 'text-slate-400' : 'text-slate-700'}` : `text-xs ${chartType === 'timeline' ? 'text-gray-400' : 'text-gray-600'}`}>Image</Label>
           </div>
           <div className="flex flex-col items-center gap-1.5">
             <Switch
               id="show-labels-toggle"
+              size="sm"
               checked={chartType === 'timeline' ? false : labelChecked}
               onCheckedChange={toggleShowLabels}
               disabled={chartType === 'timeline'}
-              className={isModern ? "scale-[0.85] disabled:opacity-50" : "scale-75 data-[state=unchecked]:bg-input/50 disabled:opacity-50"}
+              className={isModern ? "disabled:opacity-50" : "data-[state=unchecked]:bg-input/50 disabled:opacity-50"}
             />
             <Label htmlFor="show-labels-toggle" className={isModern ? `text-[11px] font-medium cursor-pointer ${chartType === 'timeline' ? 'text-slate-400' : 'text-slate-700'}` : `text-xs ${chartType === 'timeline' ? 'text-gray-400' : 'text-gray-600'}`}>Label</Label>
           </div>
           <div className="flex flex-col items-center gap-1.5">
             <Switch
               id="show-legend-toggle"
+              size="sm"
               checked={legendChecked}
               onCheckedChange={toggleShowLegend}
-              className={isModern ? "scale-[0.85]" : "scale-75 data-[state=unchecked]:bg-input/50"}
+              className={isModern ? undefined : "data-[state=unchecked]:bg-input/50"}
             />
             <Label htmlFor="show-legend-toggle" className={isModern ? "text-[11px] font-medium text-slate-700 cursor-pointer" : "text-xs text-gray-600"}>Legend</Label>
           </div>

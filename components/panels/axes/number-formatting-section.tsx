@@ -196,7 +196,8 @@ export function NumberFormattingSection({
                                     checked={compact || preset === 'compact'}
                                     disabled={preset === 'compact'}
                                     onCheckedChange={(checked) => handleFormatUpdate('compact', checked)}
-                                    className="scale-75 data-[state=checked]:bg-blue-600"
+                                    size="sm"
+                      className="data-[state=checked]:bg-blue-600"
                                 />
                             </div>
                         </div>
@@ -209,7 +210,8 @@ export function NumberFormattingSection({
                             <Switch
                                 checked={useGrouping}
                                 onCheckedChange={(checked) => handleFormatUpdate('useGrouping', checked)}
-                                className="scale-75 data-[state=checked]:bg-blue-600"
+                                size="sm"
+                      className="data-[state=checked]:bg-blue-600"
                             />
                         </div>
 
@@ -224,7 +226,8 @@ export function NumberFormattingSection({
                                 <Switch
                                     checked={syncTooltip}
                                     onCheckedChange={(checked) => handleFormatUpdate('syncTooltip', checked)}
-                                    className="scale-75 data-[state=checked]:bg-blue-600"
+                                    size="sm"
+                      className="data-[state=checked]:bg-blue-600"
                                 />
                             </div>
                         )}

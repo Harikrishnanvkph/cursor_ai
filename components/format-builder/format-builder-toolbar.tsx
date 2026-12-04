@@ -6,8 +6,15 @@ import { Input } from '@/components/ui/input'
 import {
   ZoomIn, ZoomOut, Hand,
   Grid3X3, ArrowLeft, Save, X, Search, Info,
+  FileText, Pencil, Check, ChevronDown,
+  SquareDashedMousePointer,
+  AlignHorizontalJustifyStart, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd,
+  AlignVerticalJustifyStart, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd,
+  AlignHorizontalSpaceAround, AlignVerticalSpaceAround,
+  Maximize2, ArrowLeftRight, Undo2, Redo2, Trash2,
 } from 'lucide-react'
 import { useFormatBuilder } from './format-builder-context'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator
 } from '@/components/ui/dropdown-menu'
@@ -15,6 +22,12 @@ import { Slider } from '@/components/ui/slider'
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover'
 import { CATEGORY_OPTIONS } from './format-builder-utils'
 import type { FormatCategory } from '@/lib/format-types'
+import {
+  convertFromPixels,
+  convertToPixels,
+  getStandardAspectRatio,
+  type DimensionUnit,
+} from '@/lib/utils/dimension-utils'
 
 const ZOOM_VALUES: number[] = (() => {
   let values: number[] = [];
@@ -34,6 +47,18 @@ import { useDecorationStore } from '@/lib/stores/decoration-store'
 import { useFormatGalleryStore } from '@/lib/stores/format-gallery-store'
 import { decorationFileRegistry } from '@/lib/stores/decoration-file-registry'
 
+const POPULAR_DIMENSION_PRESETS = [
+  { label: 'Instagram Post',    aspect: '1:1',    width: 1080, height: 1080 },
+  { label: 'Instagram Portrait',aspect: '4:5',    width: 1080, height: 1350 },
+  { label: 'Story / Reels',     aspect: '9:16',   width: 1080, height: 1920 },
+  { label: 'HD / YouTube',      aspect: '16:9',   width: 1920, height: 1080 },
+  { label: 'X / Twitter Post',  aspect: '16:9',   width: 1200, height: 675  },
+  { label: 'LinkedIn Post',     aspect: '1.91:1', width: 1200, height: 627  },
+  { label: 'Pinterest Pin',     aspect: '2:3',    width: 1000, height: 1500 },
+  { label: 'A4 Portrait',       aspect: '1:√2',   width: 794,  height: 1123 },
+  { label: 'A4 Landscape',      aspect: '√2:1',   width: 1123, height: 794  },
+] as const
+
 export function FormatBuilderToolbar() {
   const router = useRouter()
   const {
@@ -45,15 +70,176 @@ export function FormatBuilderToolbar() {
     zoom, setZoom, showGuides, setShowGuides,
     gridSize, setGridSize,
     panMode, setPanMode,
+    marqueeMode, setMarqueeMode,
     setPanOffset,
+    setDimensions,
+    clearAll,
+    selectedZoneId, selectedZoneIds, alignZone, distributeZones,
     isEditing, editFormat,
     adminMode,
+    isDirty, markSaved, clearDraft,
+    canUndoZones, canRedoZones, undoZones, redoZones,
     blobRegistry,
   } = useFormatBuilder()
+
+  const {
+    selectedShapeId,
+    selectedShapeIds,
+    shapes,
+    updateShape,
+    canUndo: canUndoShapes,
+    canRedo: canRedoShapes,
+    undoShapeAction,
+    redoShapeAction,
+  } = useDecorationStore()
+
+  const [confirmCancelOpen, setConfirmCancelOpen] = React.useState(false)
+  const [confirmClearOpen, setConfirmClearOpen] = React.useState(false)
+  const lastGridSizeRef = React.useRef<number>(gridSize > 0 ? gridSize : 10)
+  if (gridSize > 0) {
+    lastGridSizeRef.current = gridSize
+  }
+  const isGridActive = showGuides && gridSize > 0
+  const handleToggleGrid = () => {
+    if (isGridActive) {
+      setShowGuides(false)
+      setGridSize(0)
+    } else {
+      setShowGuides(true)
+      setGridSize(lastGridSizeRef.current || 10)
+    }
+  }
 
   const [isBusy, setIsBusy] = React.useState(false)
   const [busyMessage, setBusyMessage] = React.useState('')
   const dims = skeleton.dimensions
+
+  // ─── File Menu & Inline Rename State ───
+  const [fileMenuOpen, setFileMenuOpen] = React.useState(false)
+  const [isRenamingInMenu, setIsRenamingInMenu] = React.useState(false)
+  const [isRenamingHeader, setIsRenamingHeader] = React.useState(false)
+  const [showAdditionalInfo, setShowAdditionalInfo] = React.useState(false)
+  const menuRenameInputRef = React.useRef<HTMLInputElement>(null)
+  const headerRenameInputRef = React.useRef<HTMLInputElement>(null)
+
+  React.useEffect(() => {
+    if (isRenamingInMenu) {
+      requestAnimationFrame(() => {
+        menuRenameInputRef.current?.focus()
+        menuRenameInputRef.current?.select()
+      })
+    }
+  }, [isRenamingInMenu])
+
+  React.useEffect(() => {
+    if (isRenamingHeader) {
+      requestAnimationFrame(() => {
+        headerRenameInputRef.current?.focus()
+        headerRenameInputRef.current?.select()
+      })
+    }
+  }, [isRenamingHeader])
+
+  // ─── Dimensions Popover State (px / cm / mm) ───
+  const [dimOpen, setDimOpen] = React.useState(false)
+  const [dimUnit, setDimUnit] = React.useState<DimensionUnit>('px')
+  const [widthInput, setWidthInput] = React.useState(String(dims.width))
+  const [heightInput, setHeightInput] = React.useState(String(dims.height))
+  const [dimError, setDimError] = React.useState('')
+
+  React.useEffect(() => {
+    setWidthInput(String(convertFromPixels(dims.width, dimUnit)))
+    setHeightInput(String(convertFromPixels(dims.height, dimUnit)))
+  }, [dims.width, dims.height, dimUnit, dimOpen])
+
+  const applyManualDimensions = (wStr = widthInput, hStr = heightInput, unit = dimUnit) => {
+    const rawW = parseFloat(wStr)
+    const rawH = parseFloat(hStr)
+    if (isNaN(rawW) || isNaN(rawH) || rawW <= 0 || rawH <= 0) {
+      setDimError('Enter valid positive dimensions')
+      return
+    }
+    const pxW = convertToPixels(rawW, unit)
+    const pxH = convertToPixels(rawH, unit)
+    if (pxW < 200 || pxH < 200) {
+      setDimError('Minimum size is 200 × 200 px')
+      return
+    }
+    if (pxW > 4000 || pxH > 4000) {
+      setDimError('Maximum size is 4000 × 4000 px')
+      return
+    }
+    setDimError('')
+    const aspect = getStandardAspectRatio(pxW, pxH)
+    setDimensions(pxW, pxH, aspect, 'Custom')
+  }
+
+  const handleSwapDimensions = () => {
+    const nextW = dims.height
+    const nextH = dims.width
+    const aspect = getStandardAspectRatio(nextW, nextH)
+    setDimensions(nextW, nextH, aspect, 'Custom')
+  }
+
+  // ─── Unified Align Handler (works on selected zone(s) OR decoration shape(s)) ───
+  const activeZoneCount = selectedZoneIds.length > 0 ? selectedZoneIds.length : (selectedZoneId ? 1 : 0)
+  const activeShapeIds = selectedShapeIds.length > 0 ? selectedShapeIds : (selectedShapeId ? [selectedShapeId] : [])
+  const hasAlignTarget = activeZoneCount > 0 || activeShapeIds.length > 0
+
+  const handleAlign = (alignment: 'left' | 'center-h' | 'right' | 'top' | 'center-v' | 'bottom') => {
+    if (activeZoneCount > 0) {
+      alignZone(alignment)
+    }
+    if (activeShapeIds.length === 0) return
+    const selectedShapes = activeShapeIds.map(id => shapes.find(s => s.id === id)).filter(Boolean) as any[]
+    if (selectedShapes.length === 0) return
+
+    const getBounds = (s: any) => {
+      if (s.points && s.points.length > 0) {
+        const xs = s.points.map((p: any) => p.x)
+        const ys = s.points.map((p: any) => p.y)
+        return { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) }
+      }
+      return { x: s.x, y: s.y, width: s.width, height: s.height }
+    }
+
+    let refLeft = 0
+    let refTop = 0
+    let refRight = dims.width
+    let refBottom = dims.height
+    if (selectedShapes.length > 1) {
+      const boundsArr = selectedShapes.map(getBounds)
+      refLeft = Math.min(...boundsArr.map(b => b.x))
+      refTop = Math.min(...boundsArr.map(b => b.y))
+      refRight = Math.max(...boundsArr.map(b => b.x + b.width))
+      refBottom = Math.max(...boundsArr.map(b => b.y + b.height))
+    }
+    const refCenterX = (refLeft + refRight) / 2
+    const refCenterY = (refTop + refBottom) / 2
+
+    selectedShapes.forEach((shape: any) => {
+      const b = getBounds(shape)
+      let targetX = b.x
+      let targetY = b.y
+      switch (alignment) {
+        case 'left':     targetX = refLeft; break
+        case 'center-h': targetX = refCenterX - b.width / 2; break
+        case 'right':    targetX = refRight - b.width; break
+        case 'top':      targetY = refTop; break
+        case 'center-v': targetY = refCenterY - b.height / 2; break
+        case 'bottom':   targetY = refBottom - b.height; break
+      }
+      const dx = targetX - b.x
+      const dy = targetY - b.y
+      const updates: any = {}
+      if (Math.abs(dx) > 0.001) updates.x = shape.x + dx
+      if (Math.abs(dy) > 0.001) updates.y = shape.y + dy
+      if (shape.points && shape.points.length > 0 && (Math.abs(dx) > 0.001 || Math.abs(dy) > 0.001)) {
+        updates.points = shape.points.map((p: any) => ({ x: p.x + dx, y: p.y + dy }))
+      }
+      if (Object.keys(updates).length > 0) updateShape(shape.id, updates)
+    })
+  }
 
   const currentZoomPct = Math.round(zoom * 100)
 
@@ -287,10 +473,14 @@ export function FormatBuilderToolbar() {
       // Force reload the format gallery store cache to fetch the newly created/updated format
       try {
         await useFormatGalleryStore.getState().loadFormats(true)
+        if (isEditing && editFormat?.id && res.data && useFormatGalleryStore.getState().selectedFormatId === editFormat.id) {
+          useFormatGalleryStore.setState({ selectedFormatSnapshot: JSON.parse(JSON.stringify(res.data)) })
+        }
       } catch (galleryErr) {
         console.error('Failed to reload format gallery store cache:', galleryErr)
       }
 
+      markSaved()
       toast.success(isEditing ? 'Format updated!' : 'Format created!')
       router.push(adminMode ? '/admin/formats' : '/editor')
     } catch (err: any) {
@@ -301,7 +491,46 @@ export function FormatBuilderToolbar() {
     }
   }
 
-  const handleCancel = () => router.push(adminMode ? '/admin/formats' : '/editor')
+  const navigateAway = () => router.push(adminMode ? '/admin/formats' : '/editor')
+  const handleCancel = () => {
+    if (isDirty || (blobRegistry.current && blobRegistry.current.size > 0)) {
+      setConfirmCancelOpen(true)
+      return
+    }
+    navigateAway()
+  }
+
+  const hasShapeSelection = Boolean(selectedShapeId || selectedShapeIds.length > 0)
+  const zoneCount = skeleton.zones.length
+  const decorationCount = shapes.length
+  const hasHistory = canUndoZones || canRedoZones || canUndoShapes() || canRedoShapes()
+  const hasClearableItems = zoneCount > 0 || decorationCount > 0 || Boolean(skeleton.decorations && skeleton.decorations.length > 0) || hasHistory
+  const clearSummaryParts: string[] = []
+  if (zoneCount > 0) clearSummaryParts.push(`${zoneCount} ${zoneCount === 1 ? 'zone' : 'zones'}`)
+  if (decorationCount > 0) clearSummaryParts.push(`${decorationCount} ${decorationCount === 1 ? 'graphic' : 'graphics'}`)
+  const clearSummaryLabel = clearSummaryParts.join(' · ') || (hasHistory ? 'History' : '')
+  const canUndoAny = hasShapeSelection ? canUndoShapes() : (canUndoZones || canUndoShapes())
+  const canRedoAny = hasShapeSelection ? canRedoShapes() : (canRedoZones || canRedoShapes())
+
+  const handleToolbarUndo = () => {
+    if (hasShapeSelection) {
+      if (canUndoShapes()) undoShapeAction()
+      return
+    }
+    if (!undoZones() && canUndoShapes()) {
+      undoShapeAction()
+    }
+  }
+
+  const handleToolbarRedo = () => {
+    if (hasShapeSelection) {
+      if (canRedoShapes()) redoShapeAction()
+      return
+    }
+    if (!redoZones() && canRedoShapes()) {
+      redoShapeAction()
+    }
+  }
 
   return (
     <>
@@ -317,199 +546,697 @@ export function FormatBuilderToolbar() {
         </div>
       )}
 
-      <div className="flex items-center justify-between px-4 py-2 border-b border-gray-800 bg-gray-950 shrink-0">
-        {/* Left: Nav + Zoom + Tools */}
-        <div className="flex items-center gap-1.5">
+      <div className="flex items-center justify-between px-4 py-2 border-b border-gray-800 bg-gray-950 shrink-0 gap-3">
+        {/* ─── LEFT: Back + File Menu (Canva-style) + File Name ─── */}
+        <div className="flex items-center gap-2 min-w-0">
           <button
             onClick={handleCancel}
-            className="p-1.5 rounded-lg hover:bg-gray-800 text-gray-400 hover:text-white transition-colors focus:outline-none focus:ring-0 focus-visible:ring-0"
+            className="p-1.5 rounded-lg hover:bg-gray-800 text-gray-400 hover:text-white transition-colors focus:outline-none focus:ring-0 focus-visible:ring-0 shrink-0"
             title="Back to Formats"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
-          <div className="w-px h-5 bg-gray-800 mx-1" />
 
-          {/* Custom Zoom Dropdown */}
-          <div className="flex items-center flex-shrink-0">
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="sm" className="h-7 w-7 p-0 text-gray-400 hover:text-white hover:bg-gray-800 select-none flex items-center justify-center rounded flex-shrink-0 transition-colors focus:outline-none focus:ring-0 focus-visible:ring-0 focus-visible:ring-offset-0" title={`Zoom (${currentZoomPct}%)`}>
-                  <Search className="h-3.5 w-3.5 text-gray-400 shrink-0" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-52 p-2 z-[150] bg-gray-900 border-gray-800 text-gray-200" onCloseAutoFocus={(e) => e.preventDefault()}>
-                <DropdownMenuItem onClick={handleFitToView} className="text-xs py-1.5 cursor-pointer font-medium text-gray-300 hover:text-white focus:bg-gray-800 focus:text-white">
-                  <span className="flex-1">100% (Fit to View)</span>
-                </DropdownMenuItem>
+          <div className="w-px h-5 bg-gray-800 shrink-0" />
 
-                <DropdownMenuItem onClick={handleFullDimension} className="text-xs py-1.5 cursor-pointer font-medium text-gray-300 hover:text-white focus:bg-gray-800 focus:text-white">
-                  <span className="flex-1">Full Dimension</span>
-                </DropdownMenuItem>
-
-                <DropdownMenuSeparator className="my-1 border-gray-800" />
-
-                <div className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
-                  <Slider
-                    min={0}
-                    max={ZOOM_VALUES.length - 1}
-                    step={1}
-                    value={[closestIndex]}
-                    onValueChange={handleSliderChange}
-                    className="cursor-pointer"
-                  />
-                </div>
-
-                <DropdownMenuSeparator className="my-1 border-gray-800" />
-                <div className="flex items-center justify-between gap-1 px-1 py-0.5">
-                  <DropdownMenuItem
-                    onSelect={(e) => { e.preventDefault(); handleZoomOut(); }}
-                    className="h-8 w-8 flex items-center justify-center rounded cursor-pointer focus:bg-gray-800 text-gray-400 hover:text-white"
-                    title="Zoom Out"
-                  >
-                    <ZoomOut className="h-4 w-4" />
-                  </DropdownMenuItem>
-
-                  <span className="text-xs font-semibold tabular-nums text-gray-200 font-mono select-none px-2">
-                    {currentZoomPct}%
-                  </span>
-
-                  <DropdownMenuItem
-                    onSelect={(e) => { e.preventDefault(); handleZoomIn(); }}
-                    className="h-8 w-8 flex items-center justify-center rounded cursor-pointer focus:bg-gray-800 text-gray-400 hover:text-white"
-                    title="Zoom In"
-                  >
-                    <ZoomIn className="h-4 w-4" />
-                  </DropdownMenuItem>
-                </div>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-          <div className="w-px h-5 bg-gray-800 mx-1" />
-
-          {/* Grid Visibility & Snap size */}
-          <div className="flex items-center gap-1.5">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setShowGuides(g => !g)}
-              className={`h-7 w-7 p-0 ${showGuides ? 'text-blue-400 bg-gray-800' : 'text-gray-500'} hover:text-white hover:bg-gray-800 focus:outline-none focus:ring-0 focus-visible:ring-0 focus-visible:ring-offset-0`}
-              title={showGuides ? 'Hide grid' : 'Show grid'}
-            >
-              <Grid3X3 className="h-3.5 w-3.5" />
-            </Button>
-            <select
-              value={gridSize}
-              onChange={e => setGridSize(parseInt(e.target.value))}
-              className="h-6 text-[10px] bg-transparent border border-gray-700 rounded px-1 text-gray-400 focus:outline-none focus:ring-0 focus-visible:ring-0"
-              title="Grid snap size"
-            >
-              <option value="0">Off</option>
-              <option value="5">5px</option>
-              <option value="10">10px</option>
-              <option value="20">20px</option>
-              <option value="50">50px</option>
-            </select>
-          </div>
-
-          <div className="w-px h-5 bg-gray-800 mx-1" />
-
-          {/* Pan Tool */}
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              setPanMode(prev => {
-                const next = !prev
-                if (next) {
-                  useDecorationStore.setState({ drawingMode: null })
-                }
-                return next
-              })
+          {/* Canva-style File Menu Popover */}
+          <Popover
+            open={fileMenuOpen}
+            onOpenChange={(open) => {
+              setFileMenuOpen(open)
+              if (!open) setIsRenamingInMenu(false)
             }}
-            className={`h-7 w-7 p-0 ${panMode ? 'text-blue-400 bg-gray-800' : 'text-gray-500'} hover:text-white hover:bg-gray-800 focus:outline-none focus:ring-0 focus-visible:ring-0 focus-visible:ring-offset-0`}
-            title={panMode ? 'Disable pan tool' : 'Enable pan tool'}
           >
-            <Hand className="h-3.5 w-3.5" />
-          </Button>
-        </div>
-
-        {/* Right: Name + Actions */}
-        <div className="flex items-center gap-2">
-          {/* Format Info Popover */}
-          <Popover>
             <PopoverTrigger asChild>
               <Button
-                variant="outline"
+                variant="ghost"
                 size="sm"
-                className="h-8 px-2.5 bg-gray-900 border-gray-700 text-gray-400 hover:text-white hover:bg-gray-800 rounded focus:outline-none focus:ring-0 focus-visible:ring-0 focus-visible:ring-offset-0 flex items-center gap-1.5 text-xs font-medium"
-                title="Format Info"
+                className={`h-8 px-2.5 gap-1.5 text-xs font-medium rounded-md shrink-0 transition-colors focus:outline-none focus:ring-0 focus-visible:ring-0 ${
+                  fileMenuOpen
+                    ? 'bg-gray-800 text-white'
+                    : 'text-gray-200 hover:text-white hover:bg-gray-800'
+                }`}
+                title="File menu (Rename, Save/Update, Clear All, Cancel, Additional Info)"
               >
-                <Info className="h-3.5 w-3.5" />
-                <span>Info</span>
+                <FileText className="h-3.5 w-3.5 text-orange-400 shrink-0" />
+                <span>File</span>
               </Button>
             </PopoverTrigger>
-            <PopoverContent align="end" className="w-80 p-4 bg-gray-900 border-gray-800 text-gray-200 z-[150] shadow-2xl rounded-lg">
-              <h4 className="text-xs font-semibold text-gray-400 uppercase mb-3 tracking-wider">Format Info</h4>
-              <div className="space-y-3">
-                <div>
-                  <label className="text-[10px] text-gray-500 uppercase mb-1 block">Description</label>
-                  <textarea
-                    value={formatDesc}
-                    onChange={e => setFormatDesc(e.target.value)}
-                    placeholder="Brief description…"
-                    rows={3}
-                    className="w-full text-xs bg-gray-950 border border-gray-850 rounded-md px-2 py-1.5 text-white placeholder:text-gray-600 resize-none focus:outline-none focus:border-gray-700"
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] text-gray-500 uppercase mb-1 block">Category</label>
-                  <select
-                    value={category}
-                    onChange={e => setCategory(e.target.value as FormatCategory)}
-                    className="w-full h-8 text-xs bg-gray-950 border border-gray-850 rounded-md px-2 text-white focus:outline-none focus:border-gray-700"
-                  >
-                    {CATEGORY_OPTIONS.map(c => (
-                      <option key={c.value} value={c.value}>{c.label}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="text-[10px] text-gray-500 uppercase mb-1 block">Tags (comma-separated)</label>
-                  <Input
-                    value={tagsInput}
-                    onChange={e => setTagsInput(e.target.value)}
-                    placeholder="dark, stats, minimal"
-                    className="h-8 text-xs bg-gray-950 border-gray-850 text-white placeholder:text-gray-600 focus-visible:ring-1 focus-visible:ring-gray-700 focus:border-gray-700"
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] text-gray-500 uppercase mb-1 block">Sort Order</label>
-                  <Input
-                    type="number"
-                    value={sortOrder}
-                    onChange={e => setSortOrder(parseInt(e.target.value) || 0)}
-                    className="h-8 text-xs bg-gray-950 border-gray-850 text-white w-20 focus-visible:ring-1 focus-visible:ring-gray-700 focus:border-gray-700"
-                  />
-                </div>
+            <PopoverContent
+              align="start"
+              sideOffset={8}
+              className="w-80 p-0 bg-gray-900 border-gray-800 text-gray-200 z-[150] shadow-2xl rounded-xl overflow-hidden"
+            >
+              {/* Header: Format Title + Inline Rename Pencil */}
+              <div className="p-3.5 border-b border-gray-800 bg-gray-950/60">
+                {isRenamingInMenu ? (
+                  <div className="flex items-center gap-1.5">
+                    <Input
+                      ref={menuRenameInputRef}
+                      value={formatName}
+                      onChange={e => setFormatName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === 'Escape') {
+                          setIsRenamingInMenu(false)
+                        }
+                      }}
+                      placeholder="Format name"
+                      className="h-8 text-xs bg-gray-900 border-orange-500/60 text-white focus-visible:ring-0"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setIsRenamingInMenu(false)}
+                      className="h-8 w-8 shrink-0 rounded-md bg-orange-500/20 hover:bg-orange-500/30 text-orange-300 border border-orange-500/40 flex items-center justify-center transition-colors"
+                      title="Done renaming"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold text-white truncate">
+                        {formatName.trim() || 'Untitled Format'}
+                      </p>
+                      <p className="text-[10px] text-gray-500 font-mono mt-0.5">
+                        {dims.width} × {dims.height} px · {dims.aspect}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsRenamingInMenu(true)}
+                      className="p-1.5 rounded-md text-gray-400 hover:text-white hover:bg-gray-800 transition-colors shrink-0"
+                      title="Rename format"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Primary File Actions (Same Row: Save/Update + Cancel) */}
+              <div className="p-2 flex items-center gap-1.5 border-b border-gray-800">
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => {
+                    setFileMenuOpen(false)
+                    handleSave()
+                  }}
+                  className="flex-1 flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-white bg-orange-600 hover:bg-orange-500 transition-colors disabled:opacity-50"
+                >
+                  <Save className="w-3.5 h-3.5 shrink-0" />
+                  <span>{isEditing ? 'Update Format' : 'Create Format'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => {
+                    setFileMenuOpen(false)
+                    handleCancel()
+                  }}
+                  className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium text-gray-300 bg-gray-800/80 hover:bg-red-500/20 hover:text-red-300 border border-gray-700/80 hover:border-red-500/40 transition-colors disabled:opacity-50 shrink-0"
+                >
+                  <X className="w-3.5 h-3.5 shrink-0" />
+                  <span>Cancel</span>
+                </button>
+              </div>
+
+              {/* Canvas Clear Action */}
+              <div className="p-1.5 border-b border-gray-800">
+                <button
+                  type="button"
+                  disabled={isBusy || !hasClearableItems}
+                  onClick={() => {
+                    setFileMenuOpen(false)
+                    setConfirmClearOpen(true)
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-red-300 hover:bg-red-500/15 hover:text-red-200 transition-colors disabled:opacity-40 disabled:pointer-events-none"
+                  title={hasClearableItems ? 'Remove all zones, graphics, and undo/redo history' : 'Canvas and history are already empty'}
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Trash2 className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                    <span>Clear All</span>
+                  </span>
+                  <span className="text-[10px] text-gray-500 font-mono">
+                    {clearSummaryLabel || 'Empty'}
+                  </span>
+                </button>
+              </div>
+
+              {/* Collapsible Additional Info */}
+              <div className="p-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowAdditionalInfo(prev => !prev)}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-gray-300 hover:bg-gray-800 hover:text-white transition-colors"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Info className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                    <span>Additional Info</span>
+                  </span>
+                  <ChevronDown className={`w-3.5 h-3.5 text-gray-500 transition-transform ${showAdditionalInfo ? 'rotate-180' : ''}`} />
+                </button>
+
+                {showAdditionalInfo && (
+                  <div className="px-2.5 pb-2.5 pt-2 space-y-2.5 border-t border-gray-800/80 mt-1">
+                    <div>
+                      <label className="text-[10px] text-gray-500 uppercase mb-1 block">Description</label>
+                      <textarea
+                        value={formatDesc}
+                        onChange={e => setFormatDesc(e.target.value)}
+                        placeholder="Brief description…"
+                        rows={2}
+                        className="w-full text-xs bg-gray-950 border border-gray-800 rounded-md px-2 py-1.5 text-white placeholder:text-gray-600 resize-none focus:outline-none focus:border-gray-600"
+                      />
+                    </div>
+                    <div className={adminMode ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-1 gap-2'}>
+                      <div>
+                        <label className="text-[10px] text-gray-500 uppercase mb-1 block">Category</label>
+                        <select
+                          value={category}
+                          onChange={e => setCategory(e.target.value as FormatCategory)}
+                          className="w-full h-7 text-xs bg-gray-950 border border-gray-800 rounded-md px-2 text-white focus:outline-none focus:border-gray-600"
+                        >
+                          {CATEGORY_OPTIONS.map(c => (
+                            <option key={c.value} value={c.value}>{c.label}</option>
+                          ))}
+                        </select>
+                      </div>
+                      {adminMode && (
+                        <div>
+                          <label className="text-[10px] text-gray-500 uppercase mb-1 block">Sort Order</label>
+                          <Input
+                            type="number"
+                            value={sortOrder}
+                            onChange={e => setSortOrder(parseInt(e.target.value) || 0)}
+                            className="h-7 text-xs bg-gray-950 border-gray-800 text-white focus-visible:ring-0 focus:border-gray-600"
+                          />
+                        </div>
+                      )}
+                    </div>
+                    <div>
+                      <label className="text-[10px] text-gray-500 uppercase mb-1 block">Tags (comma-separated)</label>
+                      <Input
+                        value={tagsInput}
+                        onChange={e => setTagsInput(e.target.value)}
+                        placeholder="dark, stats, minimal"
+                        className="h-7 text-xs bg-gray-950 border-gray-800 text-white placeholder:text-gray-600 focus-visible:ring-0 focus:border-gray-600"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
             </PopoverContent>
           </Popover>
 
-          <Input
-            value={formatName}
-            onChange={e => setFormatName(e.target.value)}
-            placeholder="Format name"
-            className="h-8 w-[200px] text-sm bg-gray-900 border-gray-700 text-white placeholder:text-gray-600 focus:outline-none focus-visible:ring-1 focus-visible:ring-gray-700"
-            disabled={isBusy}
-          />
-          <Button variant="ghost" size="sm" onClick={handleCancel} disabled={isBusy} className="h-8 text-xs text-gray-400 hover:text-white hover:bg-gray-800 focus:outline-none focus:ring-0 focus-visible:ring-0 focus-visible:ring-offset-0">
-            <X className="h-3.5 w-3.5 mr-1" /> Cancel
+          {/* File Name beside File Button (click to rename inline) */}
+          {isRenamingHeader ? (
+            <Input
+              ref={headerRenameInputRef}
+              value={formatName}
+              onChange={e => setFormatName(e.target.value)}
+              onBlur={() => setIsRenamingHeader(false)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === 'Escape') {
+                  setIsRenamingHeader(false)
+                }
+              }}
+              placeholder="Format name"
+              disabled={isBusy}
+              className="h-7 w-[220px] text-xs bg-gray-900 border-orange-500/60 text-white placeholder:text-gray-600 focus-visible:ring-0"
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => setIsRenamingHeader(true)}
+              className="text-xs font-medium text-gray-300 hover:text-white hover:bg-gray-800/70 px-2 py-1 rounded-md truncate max-w-[240px] transition-colors text-left"
+              title="Click to rename format"
+            >
+              {formatName.trim() || 'Untitled Format'}
+            </button>
+          )}
+        </div>
+
+        {/* ─── RIGHT: Undo/Redo + Canvas Tool Icons + Size Button at Right-Most ─── */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {/* Undo / Redo */}
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={!canUndoAny}
+            onClick={handleToolbarUndo}
+            className="h-7 w-7 p-0 text-gray-400 hover:text-white hover:bg-gray-800 disabled:opacity-30"
+            title="Undo (Ctrl+Z)"
+          >
+            <Undo2 className="h-3.5 w-3.5" />
           </Button>
-          <Button size="sm" onClick={handleSave} disabled={isBusy} className="h-8 text-xs bg-orange-600 hover:bg-orange-700 text-white focus:outline-none focus:ring-0 focus-visible:ring-0 focus-visible:ring-offset-0">
-            <Save className="h-3.5 w-3.5 mr-1" /> {isEditing ? 'Update' : 'Create'}
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={!canRedoAny}
+            onClick={handleToolbarRedo}
+            className="h-7 w-7 p-0 text-gray-400 hover:text-white hover:bg-gray-800 disabled:opacity-30"
+            title="Redo (Ctrl+Shift+Z)"
+          >
+            <Redo2 className="h-3.5 w-3.5" />
           </Button>
+
+          <div className="w-px h-5 bg-gray-800 mx-0.5" />
+
+          {/* Custom Zoom Dropdown */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="sm" className="h-7 w-7 p-0 text-gray-400 hover:text-white hover:bg-gray-800 select-none flex items-center justify-center rounded flex-shrink-0 transition-colors focus:outline-none focus:ring-0 focus-visible:ring-0 focus-visible:ring-offset-0" title={`Zoom (${currentZoomPct}%)`}>
+                <Search className="h-3.5 w-3.5 shrink-0" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-52 p-2 z-[150] bg-gray-900 border-gray-800 text-gray-200" onCloseAutoFocus={(e) => e.preventDefault()}>
+              <DropdownMenuItem onClick={handleFitToView} className="text-xs py-1.5 cursor-pointer font-medium text-gray-300 hover:text-white focus:bg-gray-800 focus:text-white">
+                <span className="flex-1">100% (Fit to View)</span>
+              </DropdownMenuItem>
+
+              <DropdownMenuItem onClick={handleFullDimension} className="text-xs py-1.5 cursor-pointer font-medium text-gray-300 hover:text-white focus:bg-gray-800 focus:text-white">
+                <span className="flex-1">Full Dimension</span>
+              </DropdownMenuItem>
+
+              <DropdownMenuSeparator className="my-1 border-gray-800" />
+
+              <div className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
+                <Slider
+                  min={0}
+                  max={ZOOM_VALUES.length - 1}
+                  step={1}
+                  value={[closestIndex]}
+                  onValueChange={handleSliderChange}
+                  className="cursor-pointer"
+                />
+              </div>
+
+              <DropdownMenuSeparator className="my-1 border-gray-800" />
+              <div className="flex items-center justify-between gap-1 px-1 py-0.5">
+                <DropdownMenuItem
+                  onSelect={(e) => { e.preventDefault(); handleZoomOut(); }}
+                  className="h-8 w-8 flex items-center justify-center rounded cursor-pointer focus:bg-gray-800 text-gray-400 hover:text-white"
+                  title="Zoom Out"
+                >
+                  <ZoomOut className="h-4 w-4" />
+                </DropdownMenuItem>
+
+                <span className="text-xs font-semibold tabular-nums text-gray-200 font-mono select-none px-2">
+                  {currentZoomPct}%
+                </span>
+
+                <DropdownMenuItem
+                  onSelect={(e) => { e.preventDefault(); handleZoomIn(); }}
+                  className="h-8 w-8 flex items-center justify-center rounded cursor-pointer focus:bg-gray-800 text-gray-400 hover:text-white"
+                  title="Zoom In"
+                >
+                  <ZoomIn className="h-4 w-4" />
+                </DropdownMenuItem>
+              </div>
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          {/* Seamless Split Grid Toggle + Size Dropdown (Left: direct On/Off toggle, Right: size menu) */}
+          <div
+            className={`inline-flex items-center h-7 px-0.5 rounded transition-colors ${
+              isGridActive
+                ? 'text-blue-400 bg-gray-800/80 hover:bg-gray-800'
+                : 'text-gray-400 hover:bg-gray-800'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={handleToggleGrid}
+              className={`h-full pl-1 pr-0.5 flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-0 ${
+                isGridActive ? 'hover:text-blue-300' : 'hover:text-white'
+              }`}
+              title={isGridActive ? `Grid On (${gridSize}px) — Click to turn Off` : `Grid Off — Click to turn On (${lastGridSizeRef.current}px)`}
+              aria-label={isGridActive ? 'Turn grid off' : 'Turn grid on'}
+            >
+              <Grid3X3 className="h-3.5 w-3.5 shrink-0" />
+            </button>
+
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  className={`h-full pl-0.5 pr-1 flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-0 ${
+                    isGridActive ? 'hover:text-blue-300' : 'hover:text-white'
+                  }`}
+                  title="Grid size options"
+                  aria-label="Open grid size options"
+                >
+                  <ChevronDown className="h-3 w-3 opacity-70 shrink-0" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-32 p-1 z-[150] bg-gray-900 border-gray-800 text-gray-200">
+                <DropdownMenuItem
+                  onClick={() => {
+                    setShowGuides(false)
+                    setGridSize(0)
+                  }}
+                  className="text-xs py-1.5 cursor-pointer flex items-center justify-between text-gray-300 hover:text-white focus:bg-gray-800 focus:text-white"
+                >
+                  <span>Off</span>
+                  {!isGridActive && <Check className="w-3.5 h-3.5 text-orange-400" />}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator className="my-1 border-gray-800" />
+                {[5, 10, 20].map((size) => (
+                  <DropdownMenuItem
+                    key={size}
+                    onClick={() => {
+                      lastGridSizeRef.current = size
+                      setShowGuides(true)
+                      setGridSize(size)
+                    }}
+                    className="text-xs py-1.5 cursor-pointer flex items-center justify-between text-gray-300 hover:text-white focus:bg-gray-800 focus:text-white font-mono"
+                  >
+                    <span>{size}px</span>
+                    {showGuides && gridSize === size && <Check className="w-3.5 h-3.5 text-orange-400" />}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+
+          <div className="w-px h-5 bg-gray-800 mx-0.5" />
+
+          {/* Pan Tool (Icon-only) */}
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              const next = !panMode
+              setPanMode(next)
+              if (next) {
+                setMarqueeMode(false)
+                useDecorationStore.setState({ drawingMode: null })
+              }
+            }}
+            className={`h-7 w-7 p-0 ${panMode ? 'text-blue-400 bg-gray-800' : 'text-gray-400'} hover:text-white hover:bg-gray-800 focus:outline-none focus:ring-0 focus-visible:ring-0 focus-visible:ring-offset-0`}
+            title={panMode ? 'Disable pan tool' : 'Pan canvas'}
+          >
+            <Hand className="h-3.5 w-3.5" />
+          </Button>
+
+          {/* Marquee Multi-Select Tool (Icon-only) */}
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              const next = !marqueeMode
+              setMarqueeMode(next)
+              if (next) {
+                setPanMode(false)
+                useDecorationStore.setState({ drawingMode: null })
+              }
+            }}
+            className={`h-7 w-7 p-0 ${marqueeMode ? 'text-orange-400 bg-orange-500/15 border border-orange-500/40' : 'text-gray-400 border border-transparent'} hover:text-white hover:bg-gray-800 focus:outline-none focus:ring-0 focus-visible:ring-0 focus-visible:ring-offset-0`}
+            title={marqueeMode ? 'Disable marquee selection' : 'Marquee select (click & drag to select multiple zones)'}
+          >
+            <SquareDashedMousePointer className="h-3.5 w-3.5" />
+          </Button>
+
+          {/* Align Popover Button (Icon-only) */}
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button
+                variant="ghost"
+                size="sm"
+                className={`relative h-7 w-7 p-0 ${hasAlignTarget ? 'text-gray-200 hover:text-white hover:bg-gray-800' : 'text-gray-500 hover:text-gray-300 hover:bg-gray-800/60'} focus:outline-none focus:ring-0 focus-visible:ring-0 focus-visible:ring-offset-0`}
+                title="Align selected zones or shapes"
+              >
+                <AlignHorizontalJustifyStart className="h-3.5 w-3.5" />
+                {activeZoneCount > 1 && (
+                  <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-orange-400" />
+                )}
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-64 p-3 bg-gray-900 border-gray-800 text-gray-200 z-[150] shadow-2xl rounded-lg space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400">Alignment</span>
+                <span className="text-[10px] text-gray-500">
+                  {activeZoneCount > 1
+                    ? `${activeZoneCount} zones (group)`
+                    : activeZoneCount === 1
+                      ? '1 zone (to canvas)'
+                      : activeShapeIds.length > 1
+                        ? `${activeShapeIds.length} shapes (group)`
+                        : activeShapeIds.length === 1
+                          ? '1 shape (to canvas)'
+                          : 'Select an item'}
+                </span>
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="text-[9px] uppercase text-gray-500 block">Horizontal</span>
+                <div className="grid grid-cols-3 gap-1">
+                  {([
+                    { key: 'left', icon: AlignHorizontalJustifyStart, label: 'Left' },
+                    { key: 'center-h', icon: AlignHorizontalJustifyCenter, label: 'Center' },
+                    { key: 'right', icon: AlignHorizontalJustifyEnd, label: 'Right' },
+                  ] as const).map(({ key, icon: Icon, label }) => (
+                    <button
+                      key={key}
+                      type="button"
+                      disabled={!hasAlignTarget}
+                      onClick={() => handleAlign(key)}
+                      className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded border text-[10px] transition-colors ${
+                        hasAlignTarget
+                          ? 'border-gray-700 bg-gray-950/60 text-gray-300 hover:bg-gray-800 hover:text-white hover:border-gray-600'
+                          : 'border-gray-800/70 text-gray-600 cursor-not-allowed'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      <span>{label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="text-[9px] uppercase text-gray-500 block">Vertical</span>
+                <div className="grid grid-cols-3 gap-1">
+                  {([
+                    { key: 'top', icon: AlignVerticalJustifyStart, label: 'Top' },
+                    { key: 'center-v', icon: AlignVerticalJustifyCenter, label: 'Middle' },
+                    { key: 'bottom', icon: AlignVerticalJustifyEnd, label: 'Bottom' },
+                  ] as const).map(({ key, icon: Icon, label }) => (
+                    <button
+                      key={key}
+                      type="button"
+                      disabled={!hasAlignTarget}
+                      onClick={() => handleAlign(key)}
+                      className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded border text-[10px] transition-colors ${
+                        hasAlignTarget
+                          ? 'border-gray-700 bg-gray-950/60 text-gray-300 hover:bg-gray-800 hover:text-white hover:border-gray-600'
+                          : 'border-gray-800/70 text-gray-600 cursor-not-allowed'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      <span>{label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {activeZoneCount >= 3 && (
+                <div className="space-y-1.5 pt-2 border-t border-gray-800">
+                  <span className="text-[9px] uppercase text-gray-500 block">Distribute Evenly</span>
+                  <div className="grid grid-cols-2 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => distributeZones('horizontal')}
+                      className="flex items-center justify-center gap-1.5 py-1.5 rounded border border-gray-700 bg-gray-950/60 text-gray-300 hover:bg-gray-800 hover:text-white text-[10px] transition-colors"
+                    >
+                      <AlignHorizontalSpaceAround className="w-3.5 h-3.5" />
+                      Horizontal
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => distributeZones('vertical')}
+                      className="flex items-center justify-center gap-1.5 py-1.5 rounded border border-gray-700 bg-gray-950/60 text-gray-300 hover:bg-gray-800 hover:text-white text-[10px] transition-colors"
+                    >
+                      <AlignVerticalSpaceAround className="w-3.5 h-3.5" />
+                      Vertical
+                    </button>
+                  </div>
+                </div>
+              )}
+            </PopoverContent>
+          </Popover>
+
+          <div className="w-px h-5 bg-gray-800 mx-0.5" />
+
+          {/* Square Dimensions Popover — Right-Most */}
+          <Popover open={dimOpen} onOpenChange={setDimOpen}>
+            <PopoverTrigger asChild>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 px-2.5 bg-gray-900 border-gray-700 text-gray-300 hover:text-white hover:bg-gray-800 rounded focus:outline-none focus:ring-0 focus-visible:ring-0 focus-visible:ring-offset-0 flex items-center gap-1.5 text-xs font-medium"
+                title={`Canvas Size: ${dims.width} × ${dims.height} px (${dims.aspect})`}
+              >
+                <Maximize2 className="h-3.5 w-3.5 text-orange-400 shrink-0" />
+                <span className="font-mono text-[11px]">{dims.width}×{dims.height}</span>
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-[340px] p-4 bg-gray-900 border-gray-800 text-gray-200 z-[150] shadow-2xl rounded-lg space-y-3.5">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h4 className="text-xs font-semibold text-gray-200 uppercase tracking-wider">Canvas Dimensions</h4>
+                  <p className="text-[10px] text-gray-500 font-mono mt-0.5">
+                    {dims.width} × {dims.height} px · {dims.aspect}
+                  </p>
+                </div>
+                {/* Unit Switcher: px | cm | mm */}
+                <div className="flex items-center bg-gray-950 border border-gray-800 rounded-md p-0.5 text-[10px] font-semibold">
+                  {(['px', 'cm', 'mm'] as DimensionUnit[]).map((u) => (
+                    <button
+                      key={u}
+                      type="button"
+                      onClick={() => {
+                        setDimUnit(u)
+                        setDimError('')
+                      }}
+                      className={`px-2 py-0.5 rounded uppercase transition-colors ${
+                        dimUnit === u
+                          ? 'bg-orange-500/20 text-orange-300 border border-orange-500/40'
+                          : 'text-gray-500 hover:text-gray-300 border border-transparent'
+                      }`}
+                    >
+                      {u}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Manual Width & Height Inputs */}
+              <div className="flex items-end gap-1.5">
+                <div className="flex-1">
+                  <label className="text-[10px] text-gray-500 uppercase mb-1 block">Width ({dimUnit})</label>
+                  <Input
+                    type="number"
+                    step={dimUnit === 'px' ? 1 : 0.1}
+                    value={widthInput}
+                    onChange={(e) => setWidthInput(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && applyManualDimensions()}
+                    className="h-8 text-xs bg-gray-950 border-gray-800 text-white font-mono"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSwapDimensions}
+                  className="h-8 w-8 shrink-0 flex items-center justify-center rounded-md border border-gray-800 bg-gray-950 text-gray-400 hover:text-white hover:bg-gray-800 transition-colors"
+                  title="Swap width and height"
+                >
+                  <ArrowLeftRight className="w-3.5 h-3.5" />
+                </button>
+                <div className="flex-1">
+                  <label className="text-[10px] text-gray-500 uppercase mb-1 block">Height ({dimUnit})</label>
+                  <Input
+                    type="number"
+                    step={dimUnit === 'px' ? 1 : 0.1}
+                    value={heightInput}
+                    onChange={(e) => setHeightInput(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && applyManualDimensions()}
+                    className="h-8 text-xs bg-gray-950 border-gray-800 text-white font-mono"
+                  />
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => applyManualDimensions()}
+                  className="h-8 px-3 text-xs bg-orange-600 hover:bg-orange-500 text-white shrink-0"
+                >
+                  Apply
+                </Button>
+              </div>
+
+              {dimError && (
+                <p className="text-[10px] text-red-400 -mt-1">{dimError}</p>
+              )}
+
+              {/* Popular Post & Print Aspect Ratio Presets */}
+              <div className="space-y-1.5 pt-2 border-t border-gray-800">
+                <span className="text-[10px] text-gray-500 uppercase font-semibold tracking-wider block">
+                  Popular Post &amp; Print Ratios
+                </span>
+                <div className="grid grid-cols-2 gap-1.5 max-h-[210px] overflow-y-auto pr-0.5">
+                  {POPULAR_DIMENSION_PRESETS.map((p) => {
+                    const isActive = dims.width === p.width && dims.height === p.height
+                    return (
+                      <button
+                        key={p.label}
+                        type="button"
+                        onClick={() => {
+                          setDimensions(p.width, p.height, p.aspect, p.label)
+                          setDimError('')
+                        }}
+                        className={`text-left px-2.5 py-1.5 rounded-md border transition-all ${
+                          isActive
+                            ? 'bg-orange-500/15 border-orange-500/45 text-orange-300'
+                            : 'bg-gray-950/70 border-gray-800 text-gray-300 hover:border-gray-600 hover:bg-gray-800/70'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[11px] font-medium truncate">{p.label}</span>
+                          <span className={`text-[9px] font-mono px-1 rounded shrink-0 ${
+                            isActive ? 'bg-orange-500/25 text-orange-200' : 'bg-gray-800 text-gray-400'
+                          }`}>
+                            {p.aspect}
+                          </span>
+                        </div>
+                        <div className="text-[9px] text-gray-500 font-mono mt-0.5">
+                          {dimUnit === 'px'
+                            ? `${p.width} × ${p.height} px`
+                            : `${convertFromPixels(p.width, dimUnit)} × ${convertFromPixels(p.height, dimUnit)} ${dimUnit}`}
+                        </div>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            </PopoverContent>
+          </Popover>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={confirmCancelOpen}
+        title="Discard unsaved changes?"
+        description="You have unsaved changes in this custom format. Leaving now will discard them."
+        confirmText="Discard Changes"
+        cancelText="Keep Editing"
+        variant="destructive"
+        onConfirm={() => {
+          setConfirmCancelOpen(false)
+          clearDraft()
+          navigateAway()
+        }}
+        onCancel={() => setConfirmCancelOpen(false)}
+      />
+
+      <ConfirmDialog
+        open={confirmClearOpen}
+        title="Clear everything on canvas?"
+        description={
+          clearSummaryParts.length > 0
+            ? `This will remove all ${clearSummaryParts.join(' and ')} from the canvas and clear undo/redo history while keeping your format name and dimensions. This cannot be undone.`
+            : 'This will clear your undo/redo history while keeping your format name and dimensions. This cannot be undone.'
+        }
+        confirmText="Clear All"
+        cancelText="Keep"
+        variant="destructive"
+        onConfirm={() => {
+          setConfirmClearOpen(false)
+          clearAll()
+        }}
+        onCancel={() => setConfirmClearOpen(false)}
+      />
     </>
   )
 }

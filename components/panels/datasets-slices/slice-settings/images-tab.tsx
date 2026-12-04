@@ -368,7 +368,7 @@ export function ImagesTab({
                                         <Switch
                                             checked={imageConfig.arrowLine !== false}
                                             onCheckedChange={(checked) => handleImageConfigChange(idx, 'arrowLine', checked)}
-                                            className="scale-75"
+                                            size="sm"
                                         />
                                         <Label className="text-xs font-medium text-gray-700">Arrow Line</Label>
                                     </div>
@@ -377,7 +377,7 @@ export function ImagesTab({
                                             checked={imageConfig.arrowHead !== false}
                                             onCheckedChange={(checked) => handleImageConfigChange(idx, 'arrowHead', checked)}
                                             disabled={imageConfig.arrowLine === false}
-                                            className="scale-75"
+                                            size="sm"
                                         />
                                         <Label className="text-xs font-medium text-gray-700">Arrow Head</Label>
                                     </div>
@@ -425,7 +425,8 @@ export function ImagesTab({
                                             // Update BOTH properties atomically to prevent race condition
                                             handleImageConfigChange(idx, { fillSlice: checked, fillBar: checked })
                                         }}
-                                        className="scale-75 data-[state=checked]:bg-blue-600"
+                                        size="sm"
+                        className="data-[state=checked]:bg-blue-600"
                                     />
                                 </div>
                                 <div className="space-y-1">
@@ -687,7 +688,7 @@ export function ImagesTab({
                                                         <Switch
                                                             checked={imageConfig.arrowLine !== false}
                                                             onCheckedChange={(checked) => handleImageConfigChange(pointIndex, 'arrowLine', checked)}
-                                                            className="scale-75"
+                                                            size="sm"
                                                         />
                                                         <Label className="text-xs font-medium text-gray-700">Arrow Line</Label>
                                                     </div>
@@ -696,7 +697,7 @@ export function ImagesTab({
                                                             checked={imageConfig.arrowHead !== false}
                                                             onCheckedChange={(checked) => handleImageConfigChange(pointIndex, 'arrowHead', checked)}
                                                             disabled={imageConfig.arrowLine === false}
-                                                            className="scale-75"
+                                                            size="sm"
                                                         />
                                                         <Label className="text-xs font-medium text-gray-700">Arrow Head</Label>
                                                     </div>
@@ -749,7 +750,8 @@ export function ImagesTab({
                                                                 handleImageConfigChange(pointIndex, 'fillBar', checked)
                                                             }
                                                         }}
-                                                        className="scale-75 data-[state=checked]:bg-blue-600"
+                                                        size="sm"
+                        className="data-[state=checked]:bg-blue-600"
                                                     />
                                                 </div>
                                                 <div className="space-y-1">

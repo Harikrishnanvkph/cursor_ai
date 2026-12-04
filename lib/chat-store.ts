@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { useChartStore, type SupportedChartType, type ExtendedChartData } from './chart-store';
 import { getDefaultConfigForType, type ExtendedChartOptions } from './chart-defaults';
+import { getDefaultImageConfig } from './plugins/universal-image-plugin';
 import { useTemplateStore } from './template-store';
 import { createExpiringStorage } from './storage-utils';
 import { useFormatGalleryStore } from './stores/format-gallery-store';
@@ -9,6 +10,7 @@ import { extractFormatStructure, formatStructureForPrompt } from './format-utils
 import type { ChartOptions } from 'chart.js';
 import { extractContentFromChartData, suggestChartTypes } from './variant-engine';
 import { useChartStyleStore } from './stores/chart-style-store';
+import { reconcilePointIdentity } from './data-binding/data-normalizer';
 
 // Helper function to get the initial chat greeting
 const getInitialMessage = (): ChatMessage => {
@@ -332,7 +334,9 @@ export const useChatStore = create<ChatStore>()(
         }
         const controller = new AbortController();
         currentRequestController = controller;
+        let timedOut = false;
         const timeoutId = setTimeout(() => {
+          timedOut = true;
           try { controller.abort(); } catch { }
         }, REQUEST_TIMEOUT_MS);
 
@@ -344,16 +348,22 @@ export const useChatStore = create<ChatStore>()(
         // Check if user has explicit format intent in prompt even if in chart mode
         const formatIntentRegex = /\b(infographic|format\s+layout|social\s+(post|card)|presentation\s+slide|poster\s+layout|story\s+card|banner\s+layout)\b/i;
         const hasFormatIntent = formatIntentRegex.test(input || '');
+        const galleryStore = useFormatGalleryStore.getState();
 
-        if (templateStore.generateMode === 'format' || (templateStore.generateMode === 'chart' && hasFormatIntent)) {
+        if (
+          templateStore.generateMode === 'format' ||
+          templateStore.generateMode === 'template' ||
+          Boolean(galleryStore.selectedFormatId) ||
+          (templateStore.generateMode === 'chart' && hasFormatIntent)
+        ) {
           if (templateStore.generateMode !== 'format') {
             // Auto-promote to format mode so UI and response handler process formatContent
             templateStore.setGenerateMode('format');
           }
           try {
-            const galleryStore = useFormatGalleryStore.getState();
             if (galleryStore.selectedFormatId) {
-              const format = galleryStore.formats.find((f: any) => f.id === galleryStore.selectedFormatId) || 
+              const format = galleryStore.selectedFormatSnapshot ||
+                             galleryStore.formats.find((f: any) => f.id === galleryStore.selectedFormatId) || 
                              galleryStore.userFormats.find((f: any) => f.id === galleryStore.selectedFormatId);
               if (format) {
                 // Extract full format skeleton structure for the AI
@@ -680,6 +690,97 @@ export const useChatStore = create<ChatStore>()(
               ? modifyName
               : (typeof result.title === 'string' && result.title.trim() ? result.title.trim() : 'Untitled Chart');
 
+            // Attach grounding metadata onto chartData (and preserve prior grounding on modify if omitted)
+            let reconciledChartData: any = assistantMsg.chartSnapshot.chartData;
+            if (reconciledChartData && typeof reconciledChartData === 'object') {
+              const incomingGrounding = reconciledChartData.grounding || result.grounding;
+              const fallbackGrounding = isModifyAction ? chartStore.chartData?.grounding : undefined;
+              const resolvedGrounding = incomingGrounding || fallbackGrounding;
+
+              // On AI modification, reconcile incoming labels/metadata against outgoing pointIds & pointMetadata
+              // so stable `id("...")` bindings and user-edited metadata survive AI updates.
+              let nextDatasets = reconciledChartData.datasets;
+              if (!isModifyAction && Array.isArray(nextDatasets) && nextDatasets.length > 0) {
+                const defaultImgCfg = getDefaultImageConfig(finalChartType);
+                nextDatasets = nextDatasets.map((ds: any) => {
+                  if (!ds || typeof ds !== 'object') return ds;
+                  const dataLen = Array.isArray(ds.data) ? ds.data.length : 0;
+                  if (dataLen === 0) return ds;
+                  const existing = Array.isArray(ds.pointImageConfig) ? ds.pointImageConfig : [];
+                  const normalizedCfg = Array.from({ length: dataLen }, (_, i) => {
+                    const entry = existing[i];
+                    if (!entry || typeof entry !== 'object') {
+                      return { ...defaultImgCfg };
+                    }
+                    const isCallout = entry.position === 'callout';
+                    return {
+                      ...defaultImgCfg,
+                      ...entry,
+                      fillBar: entry.fillBar !== undefined ? entry.fillBar : !isCallout,
+                      fillSlice: entry.fillSlice !== undefined ? entry.fillSlice : !isCallout,
+                      imageFit: entry.imageFit || defaultImgCfg.imageFit,
+                    };
+                  });
+                  return { ...ds, pointImageConfig: normalizedCfg };
+                });
+              } else if (isModifyAction && Array.isArray(nextDatasets) && nextDatasets.length > 0) {
+                const outgoingDatasets =
+                  chartStore.chartMode === 'single'
+                    ? [chartStore.chartData.datasets[chartStore.activeDatasetIndex]].filter(Boolean)
+                    : chartStore.chartData.datasets.filter(
+                        (d: any) => d.groupId === chartStore.activeGroupId || (!d.groupId && chartStore.activeGroupId === 'default')
+                      );
+                const outgoingTopLabels = (chartStore.chartData.labels || []).map((l: any) => String(l ?? ''));
+                const incomingTopLabels = (reconciledChartData.labels || []).map((l: any) => String(l ?? ''));
+
+                nextDatasets = nextDatasets.map((inDs: any, idx: number) => {
+                  const prevDs =
+                    outgoingDatasets.find(
+                      (d: any) =>
+                        d?.label && inDs?.label &&
+                        String(d.label).trim().toLowerCase() === String(inDs.label).trim().toLowerCase()
+                    ) || outgoingDatasets[idx] || outgoingDatasets[0];
+
+                  if (!prevDs) return inDs;
+
+                  const prevLabels =
+                    Array.isArray(prevDs.sliceLabels) && prevDs.sliceLabels.length > 0
+                      ? prevDs.sliceLabels.map((l: any) => String(l ?? ''))
+                      : outgoingTopLabels;
+                  const nextLabels =
+                    Array.isArray(inDs.sliceLabels) && inDs.sliceLabels.length > 0
+                      ? inDs.sliceLabels.map((l: any) => String(l ?? ''))
+                      : incomingTopLabels.length > 0
+                        ? incomingTopLabels
+                        : (inDs.data || []).map((_: any, i: number) => `Item ${i + 1}`);
+
+                  const reconciled = reconcilePointIdentity({
+                    previousLabels: prevLabels,
+                    previousPointIds: prevDs.pointIds,
+                    previousMetadata: prevDs.pointMetadata,
+                    nextLabels,
+                    nextMetadata: inDs.pointMetadata,
+                    datasetKey: modifyCloudId || prevDs.sourceId || `ds_${idx}`,
+                  });
+
+                  return {
+                    ...inDs,
+                    pointIds: reconciled.pointIds,
+                    ...(reconciled.pointMetadata.some((m) => Object.keys(m).length > 0)
+                      ? { pointMetadata: reconciled.pointMetadata }
+                      : {}),
+                  };
+                });
+              }
+
+              reconciledChartData = {
+                ...reconciledChartData,
+                datasets: nextDatasets,
+                ...(resolvedGrounding ? { grounding: resolvedGrounding } : {}),
+              };
+              assistantMsg.chartSnapshot.chartData = reconciledChartData;
+            }
+
             chartStore.setFullChart({
               ...assistantMsg.chartSnapshot,
               replaceMode: true,
@@ -711,6 +812,11 @@ export const useChatStore = create<ChatStore>()(
                 // Build content package from AI resource bundle or fallback extraction
                 let contentPackage = null;
                 if (result.formatContent && result.chartData) {
+                  const prevCustomZones = result.action === 'modify' ? formatStore.contentPackage?.customZones : undefined;
+                  const mergedCustomZones = {
+                    ...(prevCustomZones || {}),
+                    ...(result.formatContent.customZones || {}),
+                  };
                   contentPackage = {
                     ...result.formatContent,
                     title: result.formatContent.titles?.standard || result.formatContent.title || result.title,
@@ -720,6 +826,7 @@ export const useChatStore = create<ChatStore>()(
                     chartConfig: result.chartConfig || {},
                     suggestedChartTypes: suggestChartTypes?.(result.chartType) || [result.chartType],
                     contentBank: result.contentBank || result.formatContent.contentBank,
+                    ...(Object.keys(mergedCustomZones).length > 0 ? { customZones: mergedCustomZones } : {}),
                   };
                   console.log(`Format mode: Applied AI content package on ${result.action}`);
                 } else if (result.chartData) {
@@ -745,6 +852,19 @@ export const useChatStore = create<ChatStore>()(
                       templateStore.setEditorMode('template');
                       templateStore.setGenerateMode('format');
                       formatStore.closeGallery(); // Close gallery so rendered format shows
+                      // Ensure blueprint decorations are hydrated for pre-selected formats
+                      const rawDecos = (format.skeleton as any)?.decorations;
+                      if (Array.isArray(rawDecos) && rawDecos.length > 0) {
+                        try {
+                          const { useDecorationStore } = require('@/lib/stores/decoration-store');
+                          const decoState = useDecorationStore.getState();
+                          if (decoState.templateShapes.length === 0) {
+                            decoState.setShapes(JSON.parse(JSON.stringify(rawDecos)), 'template');
+                          }
+                        } catch (decoErr) {
+                          console.warn('Could not hydrate blueprint decorations on create:', decoErr);
+                        }
+                      }
                     }
                   } else if (contentPackage) {
                     // No format pre-selected → set content and open gallery for browsing
@@ -807,7 +927,7 @@ export const useChatStore = create<ChatStore>()(
           // Charts are only saved to localStorage until user clicks Save
 
         } catch (error: any) {
-          if (error?.name === 'AbortError') {
+          if (error?.name === 'AbortError' && !timedOut) {
             set({ isProcessing: false });
             return;
           }
@@ -817,14 +937,14 @@ export const useChatStore = create<ChatStore>()(
           // Provide more specific error messages based on error type
           let errorMessage = "Sorry, I couldn't process that. Please try again.";
 
-          if (error.message?.includes('Empty response from AI service')) {
+          if (timedOut || error.message?.includes('timeout') || error.name === 'TimeoutError') {
+            errorMessage = "Request timed out. The AI service is taking longer than usual. Please try again.";
+          } else if (error.message?.includes('Empty response from AI service')) {
             errorMessage = "The AI service returned an empty response. This might be due to rate limiting or a temporary service issue. Please try again in a moment.";
           } else if (error.message?.includes('Failed to parse') && error.message?.includes('JSON')) {
             errorMessage = "The AI service returned an invalid response format. Please try rephrasing your request or try again later.";
           } else if (error.message?.includes('Authentication')) {
             errorMessage = "Authentication failed. Please sign in again.";
-          } else if (error.message?.includes('timeout') || error.name === 'TimeoutError') {
-            errorMessage = "Request timed out. The AI service is taking longer than usual. Please try again.";
           } else if (error.message?.includes('rate limit')) {
             errorMessage = "Too many requests. Please wait a moment before trying again.";
           } else if (error.message?.includes('API key')) {

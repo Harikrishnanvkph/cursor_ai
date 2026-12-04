@@ -1,5 +1,6 @@
 import { ChartState } from './chart-state-service'; // Helper type
 import { PairedPoint } from '../utils/dataset-utils';
+import { ensurePointIds } from '../data-binding/data-normalizer';
 
 export class ChartTransformService {
 
@@ -14,12 +15,14 @@ export class ChartTransformService {
 
         const newBackups = new Map(state.datasetBackups);
         newBackups.set(index, {
-            labels: [...(state.chartData.labels || [])] as string[],
+            labels: [...(dataset.sliceLabels || state.chartData.labels || [])] as string[],
             data: JSON.parse(JSON.stringify(dataset.data)),
             backgroundColor: Array.isArray(dataset.backgroundColor) ? [...dataset.backgroundColor] : dataset.backgroundColor,
             borderColor: Array.isArray(dataset.borderColor) ? [...dataset.borderColor] : dataset.borderColor,
             pointImages: dataset.pointImages ? [...dataset.pointImages] : [],
-            pointImageConfig: dataset.pointImageConfig ? JSON.parse(JSON.stringify(dataset.pointImageConfig)) : []
+            pointImageConfig: dataset.pointImageConfig ? JSON.parse(JSON.stringify(dataset.pointImageConfig)) : [],
+            pointIds: dataset.pointIds ? [...dataset.pointIds] : ensurePointIds(undefined, dataset.data.length, `ds_${index}`, true),
+            pointMetadata: dataset.pointMetadata ? JSON.parse(JSON.stringify(dataset.pointMetadata)) : []
         });
 
         return newBackups;
@@ -35,16 +38,19 @@ export class ChartTransformService {
         if (!dataset) return null;
 
         const newBackups = ChartTransformService.ensureBackup(state, index);
+        const ensuredIds = ensurePointIds(dataset.pointIds, dataset.data.length, `ds_${index}`, true);
 
-        // Map to paired format
+        // Map to paired format (keeping stable pointId and pointMeta attached to each point)
         const paired: PairedPoint[] = dataset.data.map((value: any, i: number) => ({
-            label: (state.chartData.labels?.[i] as string) || `Point ${i + 1}`,
+            label: (dataset.sliceLabels?.[i] ?? (state.chartData.labels?.[i] as string)) || `Point ${i + 1}`,
             value: typeof value === 'number' ? value : (value as any)?.y || 0,
             originalValue: value,
             color: Array.isArray(dataset.backgroundColor) ? dataset.backgroundColor[i] : (dataset.backgroundColor as string),
             borderColor: Array.isArray(dataset.borderColor) ? dataset.borderColor[i] : (dataset.borderColor as string),
             image: dataset.pointImages?.[i] || null,
-            imageConfig: dataset.pointImageConfig?.[i] || null
+            imageConfig: dataset.pointImageConfig?.[i] || null,
+            pointId: ensuredIds[i],
+            pointMeta: dataset.pointMetadata?.[i] ? { ...dataset.pointMetadata[i] } : {}
         }));
 
         // Apply transformation
@@ -64,6 +70,8 @@ export class ChartTransformService {
                         borderColor: transformed.map(p => p.borderColor),
                         pointImages: transformed.map(p => p.image),
                         pointImageConfig: transformed.map(p => p.imageConfig),
+                        pointIds: transformed.map(p => p.pointId),
+                        pointMetadata: transformed.map(p => p.pointMeta),
                         sliceLabels: transformed.map(p => p.label)
                     } : d
                 )
@@ -222,12 +230,14 @@ export class ChartTransformService {
         const newBackups = new Map(state.datasetBackups);
 
         newBackups.set(index, {
-            labels: [...(state.chartData.labels || [])] as string[],
+            labels: [...(dataset.sliceLabels || state.chartData.labels || [])] as string[],
             data: JSON.parse(JSON.stringify(dataset.data)),
             backgroundColor: Array.isArray(dataset.backgroundColor) ? [...dataset.backgroundColor] : dataset.backgroundColor,
             borderColor: Array.isArray(dataset.borderColor) ? [...dataset.borderColor] : dataset.borderColor,
             pointImages: dataset.pointImages ? [...dataset.pointImages] : [],
-            pointImageConfig: dataset.pointImageConfig ? JSON.parse(JSON.stringify(dataset.pointImageConfig)) : []
+            pointImageConfig: dataset.pointImageConfig ? JSON.parse(JSON.stringify(dataset.pointImageConfig)) : [],
+            pointIds: dataset.pointIds ? [...dataset.pointIds] : ensurePointIds(undefined, dataset.data.length, `ds_${index}`, true),
+            pointMetadata: dataset.pointMetadata ? JSON.parse(JSON.stringify(dataset.pointMetadata)) : []
         });
 
         return { datasetBackups: newBackups };
@@ -252,7 +262,10 @@ export class ChartTransformService {
                         backgroundColor: backup.backgroundColor,
                         borderColor: backup.borderColor,
                         pointImages: backup.pointImages,
-                        pointImageConfig: backup.pointImageConfig
+                        pointImageConfig: backup.pointImageConfig,
+                        pointIds: backup.pointIds ?? d.pointIds,
+                        pointMetadata: backup.pointMetadata ?? d.pointMetadata,
+                        sliceLabels: backup.labels
                     } : d
                 )
             }

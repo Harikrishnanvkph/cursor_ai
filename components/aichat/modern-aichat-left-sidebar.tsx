@@ -2,7 +2,7 @@
 
 import React, { useState, useRef, useEffect, useCallback } from "react"
 import {
-  History,
+  Clock,
   MessageCircleDashed,
   ArrowUp,
   Square,
@@ -203,7 +203,7 @@ export function ModernAiChatLeftSidebar({
         aria-label="Workspace sections"
         className="w-[78px] flex-shrink-0 h-full bg-white border-r border-slate-200/90 flex flex-col items-center py-2 select-none z-20 antialiased"
       >
-        {/* Recents Rail Item */}
+        {/* Recents Rail Item — unified vertical Icon + Label rhythm */}
         <div className="w-full px-1 flex-shrink-0">
           <button
             type="button"
@@ -211,16 +211,13 @@ export function ModernAiChatLeftSidebar({
             title="Recent Charts & History"
             aria-current={isRecentsOpen ? "page" : undefined}
             className={cn(
-              "relative w-full flex flex-col items-center justify-center gap-1.5 py-2 px-1 rounded-xl transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-indigo-500",
+              "w-full flex flex-col items-center justify-center gap-1.5 py-2 px-1 rounded-xl transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-indigo-500",
               isRecentsOpen
-                ? "bg-indigo-50/80 text-indigo-700 font-semibold"
-                : "text-slate-700 hover:bg-slate-100/80 hover:text-slate-950 font-medium"
+                ? "bg-indigo-50/90 text-indigo-700 font-semibold shadow-2xs outline outline-1 outline-indigo-200/80 -outline-offset-1"
+                : "text-slate-700 hover:bg-slate-100/80 hover:text-slate-950 font-medium outline-none"
             )}
           >
-            {isRecentsOpen && (
-              <span className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-6 rounded-r-full bg-indigo-600" />
-            )}
-            <History className="w-[18px] h-[18px] shrink-0" strokeWidth={1.8} />
+            <Clock className="w-[18px] h-[18px] shrink-0" strokeWidth={1.8} />
             <span className="text-xs leading-tight tracking-normal text-center whitespace-nowrap">
               Recents
             </span>

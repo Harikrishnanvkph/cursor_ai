@@ -7,8 +7,10 @@ import { useFormatGalleryStore } from "@/lib/stores/format-gallery-store"
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
-import { LayoutGrid, Type, Hash, BarChart3, Image, Sparkles, ExternalLink, FileEdit, Eye, EyeOff, Trash2, Plus, Pencil, ArrowRight, Layers, Pipette, Ban, Maximize } from "lucide-react"
+import { LayoutGrid, Type, Hash, BarChart3, Image, SquareDashed, Sparkles, ExternalLink, FileEdit, Eye, EyeOff, Trash2, Plus, Pencil, ArrowRight, Layers, Pipette, Ban, Maximize, Database, X, Lock } from "lucide-react"
 import { AddImageButton, type AddImageResult } from "@/components/shared/add-image-modal"
+import { DataBindingPopover } from "@/components/data-binding"
+import { hasBindingTokens, configToExpression, expressionToConfig, resolveTemplateString, useLiveChartBindingContext } from "@/lib/data-binding"
 import { useChartStore } from "@/lib/chart-store"
 import { ChartConfigService } from "@/lib/services/chart-config-service"
 import { Button } from "@/components/ui/button"
@@ -38,7 +40,7 @@ const ZONE_TYPE_META: Record<string, { icon: React.ReactNode; color: string; lab
   text:       { icon: <Type className="h-3.5 w-3.5" />, color: 'bg-blue-100 text-blue-700 border-blue-200', label: 'Text' },
   stat:       { icon: <Hash className="h-3.5 w-3.5" />, color: 'bg-amber-100 text-amber-700 border-amber-200', label: 'Stat' },
   chart:      { icon: <BarChart3 className="h-3.5 w-3.5" />, color: 'bg-blue-100 text-blue-700 border-blue-200', label: 'Chart' },
-  background: { icon: <Image className="h-3.5 w-3.5" />, color: 'bg-blue-100 text-blue-700 border-blue-200', label: 'Background' },
+  background: { icon: <SquareDashed className="h-3.5 w-3.5" />, color: 'bg-blue-100 text-blue-700 border-blue-200', label: 'Bg' },
   image:      { icon: <Image className="h-3.5 w-3.5" />, color: 'bg-cyan-100 text-cyan-700 border-cyan-200', label: 'Image' },
   decoration: { icon: <Sparkles className="h-3.5 w-3.5" />, color: 'bg-purple-100 text-purple-700 border-purple-200', label: 'Decoration' },
 }
@@ -74,8 +76,10 @@ export function FormatZonesPanel() {
     deleteZone,
     addZone,
     updateZoneContent,
+    updateZoneProps,
   } = useFormatGalleryStore()
   const chartStore = useChartStore()
+  const liveBindingContext = useLiveChartBindingContext()
 
   // Ensure formats (including user created custom formats) are loaded
   useEffect(() => {
@@ -142,18 +146,16 @@ export function FormatZonesPanel() {
     groupedZones[type].push(zone)
   })
 
-  const handleContentPackageChange = (key: string, value: any, role?: string) => {
-    if (!contentPackage) return
+  const handleContentPackageChange = (key: string, value: any, _role?: string) => {
+    // Save strictly to the active template's zone override & snapshot so edits
+    // never overwrite shared contentPackage fields (title/subtitle/body) across templates.
     updateZoneContent(key, value)
-    if (role && role !== key) {
-      const currentPkg = useFormatGalleryStore.getState().contentPackage
-      if (currentPkg) {
-        setContentPackage({
-          ...currentPkg,
-          [role]: value,
-        })
-      }
-    }
+  }
+
+  const appendBindingToken = (current: string, expression: string) => {
+    if (!current.trim()) return expression
+    if (/<\/p>\s*$/i.test(current)) return current.replace(/<\/p>\s*$/i, ` ${expression}</p>`)
+    return `${current} ${expression}`
   }
 
   const getTextZoneValue = (zone: any) => {
@@ -280,7 +282,7 @@ export function FormatZonesPanel() {
               <Switch
                 checked={isResizeMode}
                 onCheckedChange={setResizeMode}
-                className="scale-90"
+                size="sm"
                 aria-label="Toggle zone resize mode"
               />
             </div>
@@ -370,7 +372,6 @@ export function FormatZonesPanel() {
                 const isSelected = selectedZoneId === zone.id
                 const isEditable = zone.type !== 'chart'
                 const isVisible = zone.visible !== false
-                const isChart = zone.type === 'chart'
 
                 return (
                   <div
@@ -385,12 +386,12 @@ export function FormatZonesPanel() {
                     }`}
                   >
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold border ${meta.color}`}>
+                      <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold border shrink-0 ${meta.color}`}>
                         {meta.icon}
                         {meta.label}
                       </span>
                       <span className="font-medium text-gray-800 truncate text-[11px]">
-                        {zone.role || zone.id || `Zone ${idx + 1}`}
+                        {zone.type === 'background' ? 'Bg' : (zone.role || zone.id || `Zone ${idx + 1}`)}
                       </span>
                       {!isVisible && (
                         <span className="text-[9px] font-medium text-gray-400 bg-gray-200/70 px-1 py-0.2 rounded">
@@ -400,41 +401,6 @@ export function FormatZonesPanel() {
                     </div>
 
                     <div className="flex items-center gap-1 flex-shrink-0">
-                      {/* Visibility Toggle Button */}
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          if (zone.id) toggleZoneVisibility(zone.id)
-                        }}
-                        className={`p-1 rounded transition-colors ${
-                          isVisible
-                            ? 'text-gray-400 hover:text-gray-700 hover:bg-gray-100'
-                            : 'text-gray-500 bg-gray-200/60 hover:bg-gray-200'
-                        }`}
-                        title={isVisible ? 'Hide zone from canvas' : 'Show zone on canvas'}
-                      >
-                        {isVisible ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
-                      </button>
-
-                      {/* Delete Zone (non-chart only) */}
-                      {!isChart && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            if (zone.id) deleteZone(zone.id)
-                          }}
-                          className="p-1 rounded text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors"
-                          title="Delete zone"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      )}
-
-                      <span className="text-[10px] text-gray-400 tabular-nums">
-                        {Math.round(zone.position?.width ?? (zone.type === 'background' ? (format.dimensions?.width || 1200) : 0))}×{Math.round(zone.position?.height ?? (zone.type === 'background' ? (format.dimensions?.height || 800) : 0))}
-                      </span>
                       {isEditable ? (
                         <Button
                           variant="ghost"
@@ -589,52 +555,176 @@ export function FormatZonesPanel() {
                         </div>
 
                         {/* Editable fields based on zone type */}
-                        {type === 'text' && (
-                          <div>
-                            <textarea
-                              value={getTextZoneValue(zone)}
-                              onChange={(e) => handleContentPackageChange(zone.id, e.target.value, zone.role)}
-                              placeholder={`Enter ${zone.role || 'text'}...`}
-                              className="w-full min-h-[40px] text-xs border border-gray-200 rounded p-2 resize-y bg-white text-gray-800 focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500 transition-all placeholder:text-gray-300"
-                              rows={zone.role === 'body' ? 3 : 1}
-                            />
-                            {/* Rich Editor button for text zones */}
-                            <div className="flex justify-end mt-1">
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                className="h-6 text-[10px] gap-1"
-                                onClick={(e) => {
-                                  e.stopPropagation()
-                                  openRichEditor(zone.id)
-                                }}
-                              >
-                                <FileEdit className="h-3 w-3" />
-                                Rich Editor
-                              </Button>
+                        {type === 'text' && (() => {
+                          const currentVal = getTextZoneValue(zone)
+                          const isBound = hasBindingTokens(currentVal)
+                          const handleUnbindZoneText = () => {
+                            const detached = isBound
+                              ? resolveTemplateString(currentVal, liveBindingContext).text
+                              : currentVal
+                            handleContentPackageChange(zone.id, detached, zone.role)
+                            updateZoneProps(zone.id, { contentMode: 'static' })
+                          }
+                          return (
+                            <div>
+                              {isBound ? (
+                                <div className="rounded-md border border-blue-200 bg-blue-50/70 p-2 space-y-1.5" onClick={(e) => e.stopPropagation()}>
+                                  <div className="flex items-center justify-between gap-1.5">
+                                    <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-blue-700">
+                                      <Lock className="h-3 w-3 shrink-0" />
+                                      Locked by Data Binding
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={handleUnbindZoneText}
+                                      className="text-[10px] font-medium text-red-600 hover:text-red-700 hover:underline"
+                                    >
+                                      Unbind to edit
+                                    </button>
+                                  </div>
+                                  <code className="block font-mono text-[10px] text-blue-800 bg-white/80 border border-blue-200/70 rounded px-1.5 py-1 truncate" title={currentVal}>
+                                    {currentVal}
+                                  </code>
+                                </div>
+                              ) : (
+                                <textarea
+                                  value={currentVal}
+                                  onChange={(e) => handleContentPackageChange(zone.id, e.target.value, zone.role)}
+                                  placeholder={`Enter ${zone.role || 'text'}...`}
+                                  className="w-full min-h-[40px] text-xs border border-gray-200 rounded p-2 resize-y bg-white text-gray-800 focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500 transition-all placeholder:text-gray-300"
+                                  rows={zone.role === 'body' ? 3 : 1}
+                                />
+                              )}
+                              {/* Bind Data + Rich Editor buttons for text zones */}
+                              <div className="flex items-center justify-between gap-1.5 mt-1">
+                                <DataBindingPopover
+                                  mode="token"
+                                  allowAppend={Boolean(currentVal.trim())}
+                                  targetKind="text"
+                                  initialConfig={expressionToConfig(currentVal)}
+                                  isBound={isBound}
+                                  initialMissingBehavior={zone.missingBehavior}
+                                  triggerLabel={isBound ? "Change Binding" : "Bind Data"}
+                                  side="right"
+                                  align="center"
+                                  triggerClassName="h-6 px-2 text-[10px] border border-blue-200/80"
+                                  onApply={({ expression, missingBehavior, action }) => {
+                                    const next =
+                                      action === 'append'
+                                        ? appendBindingToken(currentVal, expression)
+                                        : expression
+                                    handleContentPackageChange(zone.id, next, zone.role)
+                                    updateZoneProps(zone.id, {
+                                      contentMode: 'bound',
+                                      ...(missingBehavior ? { missingBehavior } : {}),
+                                    })
+                                  }}
+                                  onClear={handleUnbindZoneText}
+                                />
+                                {!isBound && (
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    className="h-6 text-[10px] gap-1"
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      openRichEditor(zone.id)
+                                    }}
+                                  >
+                                    <FileEdit className="h-3 w-3" />
+                                    Rich Editor
+                                  </Button>
+                                )}
+                              </div>
                             </div>
-                          </div>
-                        )}
+                          )
+                        })()}
 
                         {type === 'stat' && (
-                          <div className="grid grid-cols-2 gap-2">
-                            <div>
-                              <Label className="text-[10px] text-gray-400 mb-0.5">Metric / Value</Label>
-                              <Input
-                                value={getStatValue(zone.role, 'value')}
-                                onChange={(e) => handleStatChange(zone.role, 'value', e.target.value)}
-                                placeholder="e.g. 50%"
-                                className="h-8 text-xs bg-white border-gray-200 focus:ring-blue-500 focus:border-blue-500"
-                              />
-                            </div>
-                            <div>
-                              <Label className="text-[10px] text-gray-400 mb-0.5">Description / Label</Label>
-                              <Input
-                                value={getStatValue(zone.role, 'label')}
-                                onChange={(e) => handleStatChange(zone.role, 'label', e.target.value)}
-                                placeholder="e.g. Growth Rate"
-                                className="h-8 text-xs bg-white border-gray-200 focus:ring-blue-500 focus:border-blue-500"
-                              />
+                          <div className="space-y-2" onClick={(e) => e.stopPropagation()}>
+                            <div className="grid grid-cols-2 gap-2">
+                              <div className="space-y-1">
+                                <div className="flex items-center justify-between gap-1">
+                                  <Label className="text-[10px] text-gray-400">Metric / Value</Label>
+                                  <DataBindingPopover
+                                    mode="config"
+                                    targetKind="stat"
+                                    initialConfig={zone.valueBinding}
+                                    initialMissingBehavior={zone.missingBehavior}
+                                    isBound={Boolean(zone.valueBinding)}
+                                    triggerLabel={zone.valueBinding ? "Bound" : "Bind"}
+                                    side="right"
+                                    align="center"
+                                    triggerClassName="h-5 px-1.5 text-[10px]"
+                                    onApply={({ config, missingBehavior }) => {
+                                      updateZoneProps(zone.id, { valueBinding: config, missingBehavior })
+                                    }}
+                                    onClear={() => {
+                                      updateZoneProps(zone.id, { valueBinding: undefined })
+                                    }}
+                                  />
+                                </div>
+                                {zone.valueBinding && (
+                                  <div className="flex items-center justify-between gap-1 px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-[10px] font-mono text-blue-700">
+                                    <span className="truncate">{configToExpression(zone.valueBinding)}</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => updateZoneProps(zone.id, { valueBinding: undefined })}
+                                      className="text-blue-400 hover:text-red-500 shrink-0"
+                                      title="Unbind value"
+                                    >
+                                      <X className="h-3 w-3" />
+                                    </button>
+                                  </div>
+                                )}
+                                <Input
+                                  value={getStatValue(zone.role, 'value')}
+                                  onChange={(e) => handleStatChange(zone.role, 'value', e.target.value)}
+                                  placeholder={zone.valueBinding ? "Static fallback..." : "e.g. 50%"}
+                                  className="h-8 text-xs bg-white border-gray-200 focus:ring-blue-500 focus:border-blue-500"
+                                />
+                              </div>
+                              <div className="space-y-1">
+                                <div className="flex items-center justify-between gap-1">
+                                  <Label className="text-[10px] text-gray-400">Description / Label</Label>
+                                  <DataBindingPopover
+                                    mode="config"
+                                    targetKind="stat"
+                                    initialConfig={zone.labelBinding}
+                                    initialMissingBehavior={zone.missingBehavior}
+                                    isBound={Boolean(zone.labelBinding)}
+                                    triggerLabel={zone.labelBinding ? "Bound" : "Bind"}
+                                    side="right"
+                                    align="center"
+                                    triggerClassName="h-5 px-1.5 text-[10px]"
+                                    onApply={({ config, missingBehavior }) => {
+                                      updateZoneProps(zone.id, { labelBinding: config, missingBehavior })
+                                    }}
+                                    onClear={() => {
+                                      updateZoneProps(zone.id, { labelBinding: undefined })
+                                    }}
+                                  />
+                                </div>
+                                {zone.labelBinding && (
+                                  <div className="flex items-center justify-between gap-1 px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-[10px] font-mono text-blue-700">
+                                    <span className="truncate">{configToExpression(zone.labelBinding)}</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => updateZoneProps(zone.id, { labelBinding: undefined })}
+                                      className="text-blue-400 hover:text-red-500 shrink-0"
+                                      title="Unbind label"
+                                    >
+                                      <X className="h-3 w-3" />
+                                    </button>
+                                  </div>
+                                )}
+                                <Input
+                                  value={getStatValue(zone.role, 'label')}
+                                  onChange={(e) => handleStatChange(zone.role, 'label', e.target.value)}
+                                  placeholder={zone.labelBinding ? "Static fallback..." : "e.g. Growth Rate"}
+                                  className="h-8 text-xs bg-white border-gray-200 focus:ring-blue-500 focus:border-blue-500"
+                                />
+                              </div>
                             </div>
                           </div>
                         )}
@@ -650,6 +740,7 @@ export function FormatZonesPanel() {
                           <ImageZoneEditor
                             zone={zone}
                             onUpdateStyle={(updates) => updateZoneStyle(zone.id, updates)}
+                            onUpdateProps={(updates) => updateZoneProps(zone.id, updates)}
                           />
                         )}
 
@@ -1060,9 +1151,11 @@ function BackgroundZoneEditor({
 function ImageZoneEditor({
   zone,
   onUpdateStyle,
+  onUpdateProps,
 }: {
   zone: any
   onUpdateStyle: (updates: Record<string, any>) => void
+  onUpdateProps: (updates: Record<string, any>) => void
 }) {
   const style = zone.style || {}
   const rawUrl = style.imageUrl || style.bgImageUrl || zone.imageUrl || zone.url || ''
@@ -1093,6 +1186,46 @@ function ImageZoneEditor({
 
   return (
     <div className="mt-2 space-y-3 pt-2 border-t border-gray-100" onClick={(e) => e.stopPropagation()}>
+      {/* Dynamic Data Image Binding */}
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <Label className="text-[10px] font-semibold text-gray-500 uppercase tracking-wider flex items-center gap-1">
+            <Database className="h-3 w-3 text-blue-600" />
+            Dynamic Image
+          </Label>
+          <DataBindingPopover
+            mode="config"
+            targetKind="image"
+            initialConfig={zone.imageBinding}
+            initialMissingBehavior={zone.missingBehavior}
+            isBound={Boolean(zone.imageBinding)}
+            triggerLabel={zone.imageBinding ? "Change Binding" : "Bind Dynamic Image"}
+            side="right"
+            align="center"
+            triggerClassName="h-6 px-2 text-[10px] border border-blue-200/80"
+            onApply={({ config, missingBehavior }) => {
+              onUpdateProps({ imageBinding: config, missingBehavior })
+            }}
+            onClear={() => {
+              onUpdateProps({ imageBinding: undefined })
+            }}
+          />
+        </div>
+        {zone.imageBinding && (
+          <div className="flex items-center justify-between gap-1.5 px-2 py-1 rounded-md bg-blue-50 border border-blue-200 text-[10px] font-mono text-blue-700">
+            <span className="truncate">{configToExpression(zone.imageBinding)}</span>
+            <button
+              type="button"
+              onClick={() => onUpdateProps({ imageBinding: undefined })}
+              className="text-blue-400 hover:text-red-500 shrink-0"
+              title="Unbind dynamic image"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        )}
+      </div>
+
       <div className="flex items-center gap-1.5">
         <AddImageButton
           onSelectImage={handleAddImageSelect}

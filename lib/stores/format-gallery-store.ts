@@ -20,6 +20,10 @@ import type { FormatCategory, FormatBlueprintRow, GalleryFilters, ZoneType } fro
 import { dataService } from '@/lib/data-service'
 import { createZone } from '@/components/format-builder/format-builder-utils'
 import { defaultFormats } from '@/lib/format-defaults'
+import { hasBindingTokens } from '@/lib/data-binding/expression-parser'
+import { applyStylePackToSkeleton, getStylePackById, restoreOriginalThemeOnSkeleton } from '@/lib/format-style-packs'
+import { ensureZoneFontsLoaded } from '@/lib/typography-registry'
+import { useChartStore } from '@/lib/chart-store'
 
 const fallbackOfficialFormats: FormatBlueprintRow[] = defaultFormats.map((f, idx) => ({
   id: f.id,
@@ -47,6 +51,22 @@ export interface ContextualUnsplashMeta {
   tracked?: boolean
 }
 
+export const UNSAVED_FORMAT_PREFIX = 'unsaved-'
+
+export function isUnsavedFormatId(id: string | null | undefined): boolean {
+  return Boolean(id && id.startsWith(UNSAVED_FORMAT_PREFIX))
+}
+
+export interface UnsavedTemplate {
+  id: string
+  baseFormatId: string
+  baseFormatName: string
+  name: string
+  snapshot: FormatBlueprintRow
+  decorations: any[]
+  updatedAt: number
+}
+
 interface FormatGalleryStore {
   // Gallery Mode
   isGalleryOpen: boolean
@@ -65,9 +85,15 @@ interface FormatGalleryStore {
   isLoadingUserFormats: boolean
   setLoadingUserFormats: (loading: boolean) => void
 
-  // LLM content package (from AI response — used by variant engine)
+  // LLM content package (from AI response — shared Content Bank across all templates)
   contentPackage: any | null
+  /** Original unmodified contentPackage snapshot used by Content Bank "Reset Data" */
+  originalContentPackage: any | null
+  /** Whether the user has edited any Content Bank text fields */
+  contentEdited: boolean
   setContentPackage: (content: any) => void
+  /** Reset Content Bank back to original AI / chart-extracted data */
+  resetContentBank: (fallbackPackage?: any) => void
 
   // Shared contextual image from Unsplash
   contextualImageUrl: string | null
@@ -85,6 +111,17 @@ interface FormatGalleryStore {
    *  This is the version that gets persisted and used for rendering,
    *  ensuring edits survive page refresh. */
   selectedFormatSnapshot: FormatBlueprintRow | null
+  /** Separate working copies of modified templates that haven't been saved to My Templates yet */
+  unsavedTemplates: UnsavedTemplate[]
+  /** Promote the currently active pristine template into Unsaved Templates (e.g. after decoration edits) */
+  promoteActiveToUnsaved: () => string | null
+  /** Save an Unsaved Template permanently to My Templates (Supabase) */
+  saveUnsavedTemplate: (
+    unsavedId: string,
+    customName?: string
+  ) => Promise<{ success: boolean; format?: FormatBlueprintRow; error?: string }>
+  /** Discard an Unsaved Template cleanly */
+  discardUnsavedTemplate: (unsavedId: string) => void
   setSelectedFormat: (formatId: string | null, chartType: string) => void
   clearSelection: () => void
 
@@ -111,6 +148,12 @@ interface FormatGalleryStore {
   /** Update a specific zone's style in the selected format skeleton.
    *  Updates BOTH the in-memory formats[] AND the persisted snapshot. */
   updateZoneStyle: (zoneId: string, styleUpdates: Record<string, any>) => void
+  /** Update top-level zone properties (e.g. valueBinding, labelBinding, imageBinding, missingBehavior) */
+  updateZoneProps: (zoneId: string, propsPatch: Record<string, any>) => void
+  /** Apply a curated 1-click Style Pack to the active template and optionally sync chart dataset colors */
+  applyStylePack: (packId: string, syncChartColors?: boolean) => void
+  /** Restore template visual theme & synced chart dataset colors back to original baseline (preserves layout/content) */
+  resetToOriginalTheme: () => boolean
   /** Whether direct canvas zone resize mode is enabled */
   isResizeMode: boolean
   setResizeMode: (enabled: boolean) => void
@@ -168,6 +211,26 @@ function applyZoneStyleToFormat(
   return { ...format, skeleton: { ...skeleton, zones } }
 }
 
+/** Apply top-level zone property updates (bindings, missingBehavior, etc.) to a format blueprint */
+function applyZonePropsToFormat(
+  format: FormatBlueprintRow,
+  zoneId: string,
+  propsPatch: Record<string, any>
+): FormatBlueprintRow {
+  const skeleton = { ...(format.skeleton as any) }
+  const zones = (skeleton.zones || []).map((z: any) => {
+    if (z.id !== zoneId) return z
+    const next = { ...z, ...propsPatch }
+    for (const k of Object.keys(propsPatch)) {
+      if (propsPatch[k] === undefined) {
+        delete next[k]
+      }
+    }
+    return next
+  })
+  return { ...format, skeleton: { ...skeleton, zones } }
+}
+
 /** Apply zone content update to a format blueprint, returning a new copy */
 function applyZoneContentToFormat(
   format: FormatBlueprintRow,
@@ -196,6 +259,159 @@ function applyZonePositionToFormat(
   return { ...format, skeleton: { ...skeleton, zones } }
 }
 
+const STANDARD_CONTENT_ROLES = new Set(['title', 'subtitle', 'body', 'source', 'callout'])
+
+/** Apply a user text edit for a standard content role directly onto the shared Content Bank (contentPackage) */
+function applyRoleEditToContentPackage(
+  pkg: any | null,
+  role: string,
+  content: string
+): any {
+  const base = pkg ? { ...pkg } : { title: '', subtitle: '', body: '', stats: [], keywords: [], chartData: { labels: [], datasets: [] } }
+  const nextEditedRoles = { ...(base.editedRoles || {}), [role]: true }
+
+  switch (role) {
+    case 'title':
+      return {
+        ...base,
+        title: content,
+        titles: { punchy: content, standard: content, detailed: content },
+        editedRoles: nextEditedRoles,
+      }
+    case 'subtitle':
+      return {
+        ...base,
+        subtitle: content,
+        subtitles: { short: content, detailed: content },
+        editedRoles: nextEditedRoles,
+      }
+    case 'body':
+      return {
+        ...base,
+        body: content,
+        narratives: {
+          ...(base.narratives || {}),
+          summary: content,
+          editorial: content,
+        },
+        editedRoles: nextEditedRoles,
+      }
+    case 'source':
+      return {
+        ...base,
+        source: content,
+        editedRoles: nextEditedRoles,
+      }
+    case 'callout':
+      return {
+        ...base,
+        callout: content,
+        callouts: {
+          ...(base.callouts || {}),
+          keyInsight: content,
+          takeaway: content,
+        },
+        editedRoles: nextEditedRoles,
+      }
+    default:
+      return base
+  }
+}
+
+/** Read current template-mode decoration shapes safely without circular import issues */
+function getTemplateDecorationsSafe(): any[] {
+  try {
+    const { useDecorationStore } = require('@/lib/stores/decoration-store')
+    const shapes = useDecorationStore.getState().templateShapes
+    return Array.isArray(shapes) ? shapes : []
+  } catch {
+    return []
+  }
+}
+
+/** Hydrate template-mode decoration shapes safely without touching chartShapes */
+function setTemplateDecorationsSafe(shapes: any[]) {
+  try {
+    const { useDecorationStore } = require('@/lib/stores/decoration-store')
+    useDecorationStore.getState().setShapes(shapes, 'template')
+  } catch (err) {
+    console.warn('[FormatGalleryStore] Could not hydrate blueprint decorations:', err)
+  }
+}
+
+/** Fork or update an UnsavedTemplate entry whenever a structural/layout mutation occurs */
+function upsertUnsavedForMutation(
+  state: FormatGalleryStore,
+  updatedSnapshot: FormatBlueprintRow
+): {
+  selectedFormatId: string
+  selectedFormatSnapshot: FormatBlueprintRow
+  unsavedTemplates: UnsavedTemplate[]
+} {
+  const currentId = state.selectedFormatId!
+  const existing = state.unsavedTemplates.find(t => t.id === currentId)
+  const currentDecorations = getTemplateDecorationsSafe()
+
+  if (existing) {
+    const taggedSnapshot: FormatBlueprintRow = { ...updatedSnapshot, id: existing.id, name: existing.name }
+    const updatedItem: UnsavedTemplate = {
+      ...existing,
+      snapshot: JSON.parse(JSON.stringify(taggedSnapshot)),
+      decorations: JSON.parse(JSON.stringify(currentDecorations)),
+      updatedAt: Date.now(),
+    }
+    return {
+      selectedFormatId: existing.id,
+      selectedFormatSnapshot: taggedSnapshot,
+      unsavedTemplates: [
+        updatedItem,
+        ...state.unsavedTemplates.filter(t => t.id !== existing.id),
+      ],
+    }
+  }
+
+  const baseFormatId = currentId
+  const baseFormatName = updatedSnapshot.name || 'Template'
+  const unsavedId = `${UNSAVED_FORMAT_PREFIX}${baseFormatId}`
+  const existingForBase = state.unsavedTemplates.find(t => t.id === unsavedId)
+  const unsavedName = existingForBase?.name || baseFormatName
+  const taggedSnapshot: FormatBlueprintRow = {
+    ...updatedSnapshot,
+    id: unsavedId,
+    name: unsavedName,
+  }
+  const nextItem: UnsavedTemplate = {
+    id: unsavedId,
+    baseFormatId,
+    baseFormatName,
+    name: unsavedName,
+    snapshot: JSON.parse(JSON.stringify(taggedSnapshot)),
+    decorations: JSON.parse(JSON.stringify(currentDecorations)),
+    updatedAt: Date.now(),
+  }
+
+  return {
+    selectedFormatId: unsavedId,
+    selectedFormatSnapshot: taggedSnapshot,
+    unsavedTemplates: [
+      nextItem,
+      ...state.unsavedTemplates.filter(t => t.id !== unsavedId),
+    ],
+  }
+}
+
+// Pre-theme session baselines keyed by base format ID (keeps localStorage lean)
+const themeBaselineCache = new Map<string, {
+  skeleton: any
+  chartColors?: Array<{ backgroundColor: any; borderColor: any }>
+}>()
+
+function resolveBaseFormatId(state: FormatGalleryStore, formatId: string): string {
+  const unsaved = state.unsavedTemplates.find(t => t.id === formatId)
+  if (unsaved?.baseFormatId) return unsaved.baseFormatId
+  return isUnsavedFormatId(formatId) ? formatId.slice(UNSAVED_FORMAT_PREFIX.length) : formatId
+}
+
 // Coalesce concurrent mount-time loadFormats() calls across PromptTemplate, TemplateChartPreview, and FormatGallery
 let inFlightLoadFormats: Promise<void> | null = null
 
@@ -219,9 +435,38 @@ export const useFormatGalleryStore = create<FormatGalleryStore>()(
     isLoadingUserFormats: false,
     setLoadingUserFormats: (loading) => set({ isLoadingUserFormats: loading }),
 
-    // Content Package
+    // Content Package (shared Content Bank across all templates)
     contentPackage: null,
-    setContentPackage: (content) => set({ contentPackage: content }),
+    originalContentPackage: null,
+    contentEdited: false,
+    setContentPackage: (content) => set((state) => {
+      if (!content) {
+        return { contentPackage: null, originalContentPackage: null, contentEdited: false }
+      }
+      const isFreshPackage = !content.editedRoles || Object.keys(content.editedRoles).length === 0
+      const shouldCaptureOriginal = !state.originalContentPackage || isFreshPackage
+      return {
+        contentPackage: content,
+        ...(shouldCaptureOriginal
+          ? {
+              originalContentPackage: JSON.parse(JSON.stringify({ ...content, zoneOverrides: {}, editedRoles: {} })),
+              contentEdited: false,
+            }
+          : {}),
+      }
+    }),
+    resetContentBank: (fallbackPackage?: any) => set((state) => {
+      const source = state.originalContentPackage || fallbackPackage || state.contentPackage
+      const restored = source
+        ? JSON.parse(JSON.stringify({ ...source, zoneOverrides: {}, editedRoles: {} }))
+        : null
+      return {
+        contentPackage: restored,
+        originalContentPackage: restored ? JSON.parse(JSON.stringify(restored)) : null,
+        contentEdited: false,
+        zoneContentOverrides: {},
+      }
+    }),
 
     // Contextual Image
     contextualImageUrl: null,
@@ -250,32 +495,250 @@ export const useFormatGalleryStore = create<FormatGalleryStore>()(
           : null,
       })),
 
-    // Selection
+    // Selection & Separate Unsaved Templates
     selectedFormatId: null,
     selectedChartType: null,
     selectedFormatSnapshot: null,
-    setSelectedFormat: (formatId, chartType) => set((state) => {
-      // When selecting a format, create an isolated deep clone of the blueprint
-      let snapshot: FormatBlueprintRow | null = null
-      if (formatId) {
-        const allAvailable = [...state.formats, ...state.userFormats, ...fallbackOfficialFormats]
-        const found = allAvailable.find(f => f.id === formatId || f.name.toLowerCase() === formatId.toLowerCase())
-        if (found) {
-          snapshot = JSON.parse(JSON.stringify(found))
+    unsavedTemplates: [],
+    promoteActiveToUnsaved: () => {
+      const state = get()
+      if (!state.selectedFormatId || !state.selectedFormatSnapshot) return null
+      if (isUnsavedFormatId(state.selectedFormatId)) {
+        // Sync latest decorations onto existing unsaved template
+        const currentDecorations = getTemplateDecorationsSafe()
+        const existing = state.unsavedTemplates.find(t => t.id === state.selectedFormatId)
+        if (existing) {
+          const updated: UnsavedTemplate = {
+            ...existing,
+            snapshot: JSON.parse(JSON.stringify(state.selectedFormatSnapshot)),
+            decorations: JSON.parse(JSON.stringify(currentDecorations)),
+            updatedAt: Date.now(),
+          }
+          set({
+            unsavedTemplates: [
+              updated,
+              ...state.unsavedTemplates.filter(t => t.id !== existing.id),
+            ],
+          })
+        }
+        return state.selectedFormatId
+      }
+
+      const promoted = upsertUnsavedForMutation(state, state.selectedFormatSnapshot)
+      set(promoted)
+      return promoted.selectedFormatId
+    },
+    saveUnsavedTemplate: async (unsavedId: string, customName?: string) => {
+      const state = get()
+      const target = state.unsavedTemplates.find(t => t.id === unsavedId)
+      if (!target) {
+        return { success: false, error: 'Unsaved template not found' }
+      }
+
+      try {
+        const isCurrentlyActive = state.selectedFormatId === unsavedId
+        const activeSnapshot = isCurrentlyActive && state.selectedFormatSnapshot
+          ? state.selectedFormatSnapshot
+          : target.snapshot
+        const decorations = isCurrentlyActive
+          ? getTemplateDecorationsSafe()
+          : target.decorations
+
+        const finalName = (customName && customName.trim()) || `${target.baseFormatName} (Custom)`
+        const skeletonToSave = {
+          ...(activeSnapshot.skeleton as any),
+          name: finalName,
+          decorations: Array.isArray(decorations) ? JSON.parse(JSON.stringify(decorations)) : [],
+        }
+
+        const payload = {
+          name: finalName,
+          description: activeSnapshot.description || `Customized from ${target.baseFormatName}`,
+          category: activeSnapshot.category || 'infographic',
+          skeleton: skeletonToSave,
+          dimensions: activeSnapshot.dimensions || (activeSnapshot.skeleton as any)?.dimensions,
+          tags: activeSnapshot.tags || [],
+          isOfficial: false,
+          isPublic: false,
+          sortOrder: 0,
+        }
+
+        const res = await dataService.createFormat(payload)
+        if (res.error || !res.data) {
+          return { success: false, error: res.error || 'Failed to save template' }
+        }
+
+        const savedFormat: FormatBlueprintRow = res.data
+        const latestState = get()
+        const remainingUnsaved = latestState.unsavedTemplates.filter(t => t.id !== unsavedId)
+        const updatedUserFormats = [
+          savedFormat,
+          ...latestState.userFormats.filter(f => f.id !== savedFormat.id),
+        ]
+
+        set({
+          unsavedTemplates: remainingUnsaved,
+          userFormats: updatedUserFormats,
+          ...(isCurrentlyActive
+            ? {
+                selectedFormatId: savedFormat.id,
+                selectedFormatSnapshot: JSON.parse(JSON.stringify(savedFormat)),
+              }
+            : {}),
+        })
+
+        // Refresh catalog cache in background
+        get().loadFormats(true).catch(() => {})
+
+        return { success: true, format: savedFormat }
+      } catch (err: any) {
+        console.error('Failed to save unsaved template:', err)
+        return { success: false, error: err.message || 'Failed to save template' }
+      }
+    },
+    discardUnsavedTemplate: (unsavedId: string) => {
+      const state = get()
+      const target = state.unsavedTemplates.find(t => t.id === unsavedId)
+      const remaining = state.unsavedTemplates.filter(t => t.id !== unsavedId)
+
+      if (state.selectedFormatId === unsavedId) {
+        const allCatalog = [...state.formats, ...state.userFormats, ...fallbackOfficialFormats]
+        const fallbackOriginal =
+          (target?.baseFormatId && allCatalog.find(f => f.id === target.baseFormatId)) ||
+          allCatalog[0] ||
+          null
+        const pristineSnapshot = fallbackOriginal ? JSON.parse(JSON.stringify(fallbackOriginal)) : null
+        const rawDecos = (pristineSnapshot?.skeleton as any)?.decorations
+        const pristineDecorations = Array.isArray(rawDecos) ? JSON.parse(JSON.stringify(rawDecos)) : []
+
+        set({
+          unsavedTemplates: remaining,
+          selectedFormatId: pristineSnapshot?.id || null,
+          selectedFormatSnapshot: pristineSnapshot,
+          selectedZoneId: null,
+          editingZoneId: null,
+          zoneContentOverrides: {},
+        })
+        setTemplateDecorationsSafe(pristineDecorations)
+      } else {
+        set({ unsavedTemplates: remaining })
+      }
+    },
+    setSelectedFormat: (formatId, chartType) => {
+      const state = get()
+      const allCatalog = [...state.formats, ...state.userFormats, ...fallbackOfficialFormats]
+
+      // Resolve target: check unsavedTemplates first, then Global / My Templates catalog
+      const targetUnsaved = formatId
+        ? state.unsavedTemplates.find(t => t.id === formatId)
+        : undefined
+      const foundCatalog = !targetUnsaved && formatId
+        ? allCatalog.find(f => f.id === formatId || f.name.toLowerCase() === formatId.toLowerCase())
+        : null
+      const resolvedTargetId = targetUnsaved?.id || foundCatalog?.id || formatId
+
+      // Clicking the already-active template must never wipe active work
+      if (resolvedTargetId && resolvedTargetId === state.selectedFormatId && state.selectedFormatSnapshot) {
+        if (state.isGalleryOpen || state.selectedChartType !== chartType) {
+          set({ isGalleryOpen: false, selectedChartType: chartType })
+        }
+        return
+      }
+
+      // 1. Sync outgoing template's decorations into unsavedTemplates (or fork if user edited Graphics/Textboxes on a pristine template)
+      let nextUnsavedTemplates = [...state.unsavedTemplates]
+      const prevFormatId = state.selectedFormatId
+      if (prevFormatId && prevFormatId !== resolvedTargetId && state.selectedFormatSnapshot) {
+        const currentDecorations = getTemplateDecorationsSafe()
+        const existingUnsaved = nextUnsavedTemplates.find(t => t.id === prevFormatId)
+        if (existingUnsaved) {
+          const updatedItem: UnsavedTemplate = {
+            ...existingUnsaved,
+            snapshot: JSON.parse(JSON.stringify(state.selectedFormatSnapshot)),
+            decorations: JSON.parse(JSON.stringify(currentDecorations)),
+            updatedAt: Date.now(),
+          }
+          nextUnsavedTemplates = [
+            updatedItem,
+            ...nextUnsavedTemplates.filter(t => t.id !== existingUnsaved.id),
+          ]
+        } else {
+          // Check if the user added/edited Graphics/Textboxes on a pristine template without touching zones
+          const pristinePrev = allCatalog.find(f => f.id === prevFormatId)
+          const rawPrevDecos = (pristinePrev?.skeleton as any)?.decorations
+          const pristinePrevDecos = Array.isArray(rawPrevDecos) ? rawPrevDecos : []
+          const hasDecoEdits = JSON.stringify(currentDecorations) !== JSON.stringify(pristinePrevDecos)
+          if (hasDecoEdits) {
+            const unsavedId = `${UNSAVED_FORMAT_PREFIX}${prevFormatId}`
+            const baseName = state.selectedFormatSnapshot.name || pristinePrev?.name || 'Template'
+            const taggedSnapshot: FormatBlueprintRow = {
+              ...JSON.parse(JSON.stringify(state.selectedFormatSnapshot)),
+              id: unsavedId,
+              name: baseName,
+            }
+            const forkedItem: UnsavedTemplate = {
+              id: unsavedId,
+              baseFormatId: prevFormatId,
+              baseFormatName: baseName,
+              name: baseName,
+              snapshot: taggedSnapshot,
+              decorations: JSON.parse(JSON.stringify(currentDecorations)),
+              updatedAt: Date.now(),
+            }
+            nextUnsavedTemplates = [
+              forkedItem,
+              ...nextUnsavedTemplates.filter(t => t.id !== unsavedId),
+            ]
+          }
         }
       }
+
+      // 2. Load incoming template (Unsaved Template OR pristine Global/My Template)
+      let snapshot: FormatBlueprintRow | null = null
+      let hydratedDecorations: any[] | null = null
+
+      if (resolvedTargetId) {
+        const incomingUnsaved = nextUnsavedTemplates.find(t => t.id === resolvedTargetId)
+        if (incomingUnsaved) {
+          snapshot = JSON.parse(JSON.stringify(incomingUnsaved.snapshot))
+          hydratedDecorations = Array.isArray(incomingUnsaved.decorations)
+            ? JSON.parse(JSON.stringify(incomingUnsaved.decorations))
+            : []
+        } else if (foundCatalog) {
+          const cloned: FormatBlueprintRow = JSON.parse(JSON.stringify(foundCatalog))
+          snapshot = cloned
+          const rawDecorations = (cloned.skeleton as any)?.decorations
+          hydratedDecorations = Array.isArray(rawDecorations)
+            ? JSON.parse(JSON.stringify(rawDecorations))
+            : []
+        }
+      }
+
       useFormatHoverStore.getState().setHoveredZoneId(null)
-      return {
-        selectedFormatId: formatId,
+      // Preserve shared Content Bank text (editedRoles/title/subtitle/body/source/callout) across all templates!
+      // Only clear per-zone ID overrides so unrelated zone IDs don't collide across different blueprints.
+      const nextContentPackage = state.contentPackage
+        ? { ...state.contentPackage, zoneOverrides: {} }
+        : null
+
+      set({
+        selectedFormatId: resolvedTargetId,
         selectedChartType: chartType,
         selectedFormatSnapshot: snapshot,
+        unsavedTemplates: nextUnsavedTemplates,
         selectedZoneId: null,
         editingZoneId: null,
         hoveredZoneId: null,
         isResizeMode: false,
-        isGalleryOpen: false  // Close gallery when format is selected
+        isGalleryOpen: false,
+        zoneContentOverrides: {},
+        ...(state.contentPackage ? { contentPackage: nextContentPackage } : {}),
+      })
+
+      if (resolvedTargetId && snapshot && hydratedDecorations !== null) {
+        setTemplateDecorationsSafe(hydratedDecorations)
       }
-    }),
+    },
     clearSelection: () => {
       useFormatHoverStore.getState().setHoveredZoneId(null)
       set({
@@ -311,16 +774,107 @@ export const useFormatGalleryStore = create<FormatGalleryStore>()(
     updateZoneStyle: (zoneId, styleUpdates) => set((state) => {
       if (!state.selectedFormatId) return state
 
-      // If snapshot doesn't exist yet, derive it cleanly from pristine catalog
-      const current = state.selectedFormatSnapshot || [...state.formats, ...state.userFormats].find(f => f.id === state.selectedFormatId)
+      const current = state.selectedFormatSnapshot || [...state.formats, ...state.userFormats, ...fallbackOfficialFormats].find(f => f.id === state.selectedFormatId)
       if (!current) return state
 
-      // Update ONLY the active working copy (selectedFormatSnapshot)
-      // Master blueprints in formats[] and userFormats[] remain completely untouched!
       const updatedSnapshot = applyZoneStyleToFormat(current, zoneId, styleUpdates)
-
-      return { selectedFormatSnapshot: updatedSnapshot }
+      return upsertUnsavedForMutation(state, updatedSnapshot)
     }),
+    updateZoneProps: (zoneId, propsPatch) => set((state) => {
+      if (!state.selectedFormatId) return state
+
+      const current = state.selectedFormatSnapshot || [...state.formats, ...state.userFormats, ...fallbackOfficialFormats].find(f => f.id === state.selectedFormatId)
+      if (!current) return state
+
+      const updatedSnapshot = applyZonePropsToFormat(current, zoneId, propsPatch)
+      return upsertUnsavedForMutation(state, updatedSnapshot)
+    }),
+    applyStylePack: (packId, syncChartColors = true) => {
+      const pack = getStylePackById(packId)
+      if (!pack) return
+
+      const preState = get()
+      const baseId = preState.selectedFormatId ? resolveBaseFormatId(preState, preState.selectedFormatId) : null
+
+      set((state) => {
+        if (!state.selectedFormatId) return state
+        const current = state.selectedFormatSnapshot || [...state.formats, ...state.userFormats, ...fallbackOfficialFormats].find(f => f.id === state.selectedFormatId)
+        if (!current) return state
+
+        const key = resolveBaseFormatId(state, current.id)
+        if (!themeBaselineCache.has(key) && !(current.skeleton as any)?.stylePackId) {
+          themeBaselineCache.set(key, { skeleton: JSON.parse(JSON.stringify(current.skeleton)) })
+        }
+
+        const nextSkeleton = applyStylePackToSkeleton(current.skeleton as any, packId)
+        ensureZoneFontsLoaded(nextSkeleton.zones as any)
+        return upsertUnsavedForMutation(state, { ...current, skeleton: nextSkeleton as any })
+      })
+
+      if (!syncChartColors) return
+      const cs = useChartStore.getState() as any
+      const colors = pack.chartColors
+      if (!colors.length || typeof cs.updateDataset !== 'function') return
+
+      if (baseId) {
+        const entry = themeBaselineCache.get(baseId) || { skeleton: null }
+        if (!entry.chartColors && Array.isArray(cs.chartData?.datasets)) {
+          entry.chartColors = cs.chartData.datasets.map((ds: any) => ({
+            backgroundColor: Array.isArray(ds.backgroundColor) ? [...ds.backgroundColor] : ds.backgroundColor,
+            borderColor: Array.isArray(ds.borderColor) ? [...ds.borderColor] : ds.borderColor,
+          }))
+          themeBaselineCache.set(baseId, entry)
+        }
+      }
+
+      if (cs.chartMode === 'single') {
+        const idx = cs.activeDatasetIndex
+        const ds = cs.chartData?.datasets?.[idx]
+        if (!ds) return
+        if (Array.isArray(ds.backgroundColor)) {
+          const nextBg = ds.backgroundColor.map((_: unknown, i: number) => colors[i % colors.length])
+          cs.updateDataset(idx, { backgroundColor: nextBg, borderColor: nextBg })
+        } else {
+          cs.updateDataset(idx, { backgroundColor: colors[0], borderColor: colors[0] })
+        }
+      } else {
+        cs.chartData?.datasets?.forEach((ds: any, idx: number) => {
+          if (cs.activeGroupId && ds.groupId && ds.groupId !== cs.activeGroupId) return
+          const c = colors[idx % colors.length]
+          cs.updateDataset(idx, { backgroundColor: c, borderColor: c })
+        })
+      }
+    },
+    resetToOriginalTheme: () => {
+      const state = get()
+      if (!state.selectedFormatId) return false
+      const current = state.selectedFormatSnapshot || [...state.formats, ...state.userFormats, ...fallbackOfficialFormats].find(f => f.id === state.selectedFormatId)
+      if (!current) return false
+
+      const baseId = resolveBaseFormatId(state, current.id)
+      const cached = themeBaselineCache.get(baseId)
+      const catalogOrig = [...state.formats, ...state.userFormats, ...fallbackOfficialFormats].find(f => f.id === baseId)
+      const baselineSkeleton = cached?.skeleton || catalogOrig?.skeleton
+      if (!baselineSkeleton) return false
+
+      const restoredSkeleton = restoreOriginalThemeOnSkeleton(current.skeleton as any, baselineSkeleton as any)
+      ensureZoneFontsLoaded(restoredSkeleton.zones as any)
+      set((s) => upsertUnsavedForMutation(s, { ...current, skeleton: restoredSkeleton as any }))
+
+      if (cached?.chartColors) {
+        const cs = useChartStore.getState() as any
+        if (typeof cs.updateDataset === 'function') {
+          cached.chartColors.forEach((origDs, idx) => {
+            if (cs.chartData?.datasets?.[idx]) {
+              cs.updateDataset(idx, { backgroundColor: origDs.backgroundColor, borderColor: origDs.borderColor })
+            }
+          })
+        }
+      }
+
+      themeBaselineCache.delete(baseId)
+      return true
+    },
 
     // Direct Canvas Zone Resizing
     isResizeMode: false,
@@ -328,32 +882,31 @@ export const useFormatGalleryStore = create<FormatGalleryStore>()(
     updateZonePosition: (zoneId, positionUpdates) => set((state) => {
       if (!state.selectedFormatId) return state
 
-      // If snapshot doesn't exist yet, derive it cleanly from pristine catalog
-      const current = state.selectedFormatSnapshot || [...state.formats, ...state.userFormats].find(f => f.id === state.selectedFormatId)
+      const current = state.selectedFormatSnapshot || [...state.formats, ...state.userFormats, ...fallbackOfficialFormats].find(f => f.id === state.selectedFormatId)
       if (!current) return state
 
-      // Update ONLY the active working copy (selectedFormatSnapshot)
-      // Master blueprints in formats[] and userFormats[] remain completely untouched!
       const updatedSnapshot = applyZonePositionToFormat(current, zoneId, positionUpdates)
-
-      return { selectedFormatSnapshot: updatedSnapshot }
+      return upsertUnsavedForMutation(state, updatedSnapshot)
     }),
-    resetFormatPositions: () => set((state) => {
-      if (!state.selectedFormatId) return state
-      // Find pristine original from loaded formats or userFormats
-      const original = [...state.formats, ...state.userFormats].find(f => f.id === state.selectedFormatId)
-      if (!original) return state
-
-      return {
-        selectedFormatSnapshot: JSON.parse(JSON.stringify(original)),
-        selectedZoneId: null
+    resetFormatPositions: () => {
+      const state = get()
+      if (!state.selectedFormatId) return
+      if (isUnsavedFormatId(state.selectedFormatId)) {
+        get().discardUnsavedTemplate(state.selectedFormatId)
+        return
       }
-    }),
+      const original = [...state.formats, ...state.userFormats, ...fallbackOfficialFormats].find(f => f.id === state.selectedFormatId)
+      if (!original) return
+      set({
+        selectedFormatSnapshot: JSON.parse(JSON.stringify(original)),
+        selectedZoneId: null,
+      })
+    },
 
-    // Zone CRUD on Selected Format Working Copy
+    // Zone CRUD on Selected Format Working Copy (forks into Unsaved Template)
     toggleZoneVisibility: (zoneId) => set((state) => {
       if (!state.selectedFormatId) return state
-      const current = state.selectedFormatSnapshot || [...state.formats, ...state.userFormats].find(f => f.id === state.selectedFormatId)
+      const current = state.selectedFormatSnapshot || [...state.formats, ...state.userFormats, ...fallbackOfficialFormats].find(f => f.id === state.selectedFormatId)
       if (!current) return state
 
       const skeleton = { ...(current.skeleton as any) }
@@ -363,14 +916,13 @@ export const useFormatGalleryStore = create<FormatGalleryStore>()(
         return { ...z, visible: !currentVis }
       })
 
-      return {
-        selectedFormatSnapshot: { ...current, skeleton: { ...skeleton, zones } }
-      }
+      const updatedSnapshot = { ...current, skeleton: { ...skeleton, zones } }
+      return upsertUnsavedForMutation(state, updatedSnapshot)
     }),
 
     deleteZone: (zoneId) => set((state) => {
       if (!state.selectedFormatId) return state
-      const current = state.selectedFormatSnapshot || [...state.formats, ...state.userFormats].find(f => f.id === state.selectedFormatId)
+      const current = state.selectedFormatSnapshot || [...state.formats, ...state.userFormats, ...fallbackOfficialFormats].find(f => f.id === state.selectedFormatId)
       if (!current) return state
 
       const skeleton = { ...(current.skeleton as any) }
@@ -380,15 +932,16 @@ export const useFormatGalleryStore = create<FormatGalleryStore>()(
         return z.id !== zoneId
       })
 
+      const updatedSnapshot = { ...current, skeleton: { ...skeleton, zones } }
       return {
-        selectedFormatSnapshot: { ...current, skeleton: { ...skeleton, zones } },
-        selectedZoneId: state.selectedZoneId === zoneId ? null : state.selectedZoneId
+        ...upsertUnsavedForMutation(state, updatedSnapshot),
+        selectedZoneId: state.selectedZoneId === zoneId ? null : state.selectedZoneId,
       }
     }),
 
     addZone: (type, subConfig) => set((state) => {
       if (!state.selectedFormatId) return state
-      const current = state.selectedFormatSnapshot || [...state.formats, ...state.userFormats].find(f => f.id === state.selectedFormatId)
+      const current = state.selectedFormatSnapshot || [...state.formats, ...state.userFormats, ...fallbackOfficialFormats].find(f => f.id === state.selectedFormatId)
       if (!current) return state
 
       const dims = current.dimensions || { width: 1200, height: 800 }
@@ -405,10 +958,11 @@ export const useFormatGalleryStore = create<FormatGalleryStore>()(
       newZone.visible = true
 
       const zones = [...(skeleton.zones || []), newZone]
+      const updatedSnapshot = { ...current, skeleton: { ...skeleton, zones } }
       return {
-        selectedFormatSnapshot: { ...current, skeleton: { ...skeleton, zones } },
+        ...upsertUnsavedForMutation(state, updatedSnapshot),
         selectedZoneId: newZone.id,
-        isResizeMode: true
+        isResizeMode: true,
       }
     }),
 
@@ -437,25 +991,74 @@ export const useFormatGalleryStore = create<FormatGalleryStore>()(
     closeContentBank: () => set({ isContentBankOpen: false }),
     toggleContentBank: () => set((state) => ({ isContentBankOpen: !state.isContentBankOpen })),
 
-    // Zone Content Overrides
+    // Zone Content Overrides & Content Bank Sync
     zoneContentOverrides: {},
     setZoneContentOverride: (zoneId, content) => set((state) => {
-      const overrides = { ...state.zoneContentOverrides, [zoneId]: content };
-      let newSnapshot = state.selectedFormatSnapshot;
-      if (newSnapshot) {
-        newSnapshot = applyZoneContentToFormat(newSnapshot, zoneId, content);
+      const baseSnapshot =
+        state.selectedFormatSnapshot ||
+        (state.selectedFormatId
+          ? [...state.formats, ...state.userFormats, ...fallbackOfficialFormats].find(f => f.id === state.selectedFormatId) || null
+          : null)
+
+      const zones = ((baseSnapshot?.skeleton as any)?.zones || []) as any[]
+      const targetZone = zones.find((z: any) => z.id === zoneId)
+      const isStandardContentTextZone =
+        targetZone?.type === 'text' &&
+        targetZone?.role &&
+        STANDARD_CONTENT_ROLES.has(targetZone.role) &&
+        targetZone.contentMode !== 'bound' &&
+        !hasBindingTokens(String(targetZone.content || '')) &&
+        !hasBindingTokens(content)
+
+      // Standard text zone edits update the shared Content Bank (contentPackage) so they carry across all templates
+      if (isStandardContentTextZone) {
+        const originalPkg =
+          state.originalContentPackage ||
+          (state.contentPackage
+            ? JSON.parse(JSON.stringify({ ...state.contentPackage, zoneOverrides: {}, editedRoles: {} }))
+            : null)
+
+        const updatedPkg = applyRoleEditToContentPackage(state.contentPackage, targetZone.role, content)
+        // Clear any stale zoneOverride for this zoneId so role-based Content Bank resolution takes effect cleanly
+        const cleanedOverrides = { ...state.zoneContentOverrides }
+        delete cleanedOverrides[zoneId]
+        if (updatedPkg.zoneOverrides) {
+          const pkgOverrides = { ...updatedPkg.zoneOverrides }
+          delete pkgOverrides[zoneId]
+          updatedPkg.zoneOverrides = pkgOverrides
+        }
+
+        return {
+          contentPackage: updatedPkg,
+          originalContentPackage: originalPkg,
+          contentEdited: true,
+          zoneContentOverrides: cleanedOverrides,
+        }
       }
-      let updatedPkg = state.contentPackage ? {
-        ...state.contentPackage,
-        zoneOverrides: overrides,
-        [zoneId]: content
-      } : null;
+
+      // Non-role / bound / image / background overrides remain scoped to this zone & snapshot
+      const overrides = { ...state.zoneContentOverrides, [zoneId]: content }
+      const newSnapshot = baseSnapshot
+        ? applyZoneContentToFormat(
+            state.selectedFormatSnapshot ? baseSnapshot : JSON.parse(JSON.stringify(baseSnapshot)),
+            zoneId,
+            content
+          )
+        : null
+      const updatedPkg = state.contentPackage
+        ? { ...state.contentPackage, zoneOverrides: overrides }
+        : null
+
+      const unsavedPatch =
+        newSnapshot && state.selectedFormatId
+          ? upsertUnsavedForMutation(state, newSnapshot)
+          : { selectedFormatSnapshot: newSnapshot }
 
       return {
         zoneContentOverrides: overrides,
-        selectedFormatSnapshot: newSnapshot,
-        contentPackage: updatedPkg
-      };
+        contentPackage: updatedPkg,
+        ...unsavedPatch,
+      }
     }),
     clearZoneContentOverride: (zoneId) => set((state) => {
       const overrides = { ...state.zoneContentOverrides };
@@ -518,11 +1121,13 @@ export const useFormatGalleryStore = create<FormatGalleryStore>()(
             updates.userFormats = userRes.data
           }
 
-          // Keep active snapshot updated with latest format skeleton
+          // Backfill active snapshot ONLY when missing so background catalog refreshes
+          // never clobber user edits (bindings, zone styles, positions, overrides).
           const latestState = get()
-          if (latestState.selectedFormatId && updates.formats) {
-            const freshSelected = updates.formats.find(
-              f => f.id === latestState.selectedFormatId || f.name.toLowerCase() === (latestState.selectedFormatSnapshot?.name || '').toLowerCase()
+          if (latestState.selectedFormatId && !latestState.selectedFormatSnapshot && updates.formats) {
+            const allLoaded = [...updates.formats, ...(updates.userFormats || latestState.userFormats || [])]
+            const freshSelected = allLoaded.find(
+              f => f.id === latestState.selectedFormatId
             )
             if (freshSelected) {
               updates.selectedFormatSnapshot = JSON.parse(JSON.stringify(freshSelected))
@@ -556,10 +1161,12 @@ export const useFormatGalleryStore = create<FormatGalleryStore>()(
         const updatedUserFormats = state.userFormats.filter(f => f.id !== id)
         const updatedFormats = state.formats.filter(f => f.id !== id)
         const isSelected = state.selectedFormatId === id
+        const remainingUnsaved = state.unsavedTemplates.filter(t => t.id !== id && t.baseFormatId !== id)
 
         set({
           userFormats: updatedUserFormats,
           formats: updatedFormats,
+          unsavedTemplates: remainingUnsaved,
           ...(isSelected ? {
             selectedFormatId: null,
             selectedChartType: null,
@@ -588,13 +1195,17 @@ export const useFormatGalleryStore = create<FormatGalleryStore>()(
 
     // Reset
     resetGallery: () => {
+      themeBaselineCache.clear()
       useFormatHoverStore.getState().setHoveredZoneId(null)
       set({
         isGalleryOpen: false,
         contentPackage: null,
+        originalContentPackage: null,
+        contentEdited: false,
         selectedFormatId: null,
         selectedChartType: null,
         selectedFormatSnapshot: null,
+        unsavedTemplates: [],
         filters: {},
         isLoadingFormats: false,
         isLoadingUserFormats: false,
@@ -613,15 +1224,18 @@ export const useFormatGalleryStore = create<FormatGalleryStore>()(
   {
     name: 'format-gallery-store',
     storage: createExpiringStorage('format-gallery-store'),
-    // Persist format selection AND the modified snapshot so edits survive refresh.
+    // Persist format selection, active working copy, Content Bank state, and separate Unsaved Templates.
     // Formats catalog is intentionally NOT persisted here, ensuring pristine official blueprints are always loaded fresh.
     partialize: (state) => ({
       selectedFormatId: state.selectedFormatId,
       selectedChartType: state.selectedChartType,
       contentPackage: state.contentPackage,
+      originalContentPackage: state.originalContentPackage,
+      contentEdited: state.contentEdited,
       contextualImageUrl: state.contextualImageUrl,
       contextualImageMeta: state.contextualImageMeta,
       selectedFormatSnapshot: state.selectedFormatSnapshot,
+      unsavedTemplates: state.unsavedTemplates,
       formatZoneNotes: state.formatZoneNotes,
       zoneContentOverrides: state.zoneContentOverrides,
       lastFetchedAt: state.lastFetchedAt,

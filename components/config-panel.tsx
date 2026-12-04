@@ -19,6 +19,7 @@ const TemplatesPanel = dynamic(() => import("./panels/template-settings").then(m
 const TemplateContentPanel = dynamic(() => import("./panels/template-settings").then(m => m.TemplateContentPanel), { ssr: false, loading: PanelLoader })
 const TemplateChartZonePanel = dynamic(() => import("./panels/template-panels/template-chart-zone-panel").then(m => m.TemplateChartZonePanel), { ssr: false, loading: PanelLoader })
 const FormatZonesPanel = dynamic(() => import("./panels/template-panels/format-zones-panel").then(m => m.FormatZonesPanel), { ssr: false, loading: PanelLoader })
+const TemplateThemePanel = dynamic(() => import("./panels/template-panels/template-theme-panel").then(m => m.TemplateThemePanel), { ssr: false, loading: PanelLoader })
 const DecorationsPanel = dynamic(() => import("./panels/template-panels/decorations-panel").then(m => m.DecorationsPanel), { ssr: false, loading: PanelLoader })
 const BackgroundPanel = dynamic(() => import("./panels/template-panels/background-panel").then(m => m.BackgroundPanel), { ssr: false, loading: PanelLoader })
 import { Button } from "@/components/ui/button"
@@ -190,6 +191,8 @@ export function ConfigPanel({ activeTab, onToggleSidebar, isSidebarCollapsed, on
 
       case "tpl_format_zones":
         return <FormatZonesPanel />
+      case "tpl_theme":
+        return <TemplateThemePanel />
       default:
         return <TypesTogglesPanel />
     }

@@ -4,5 +4,11 @@ export { getHighQualityChartCanvas, exportTemplateAsImage } from "./template-ima
 export { exportTemplateAsHTML, exportTemplateAsUnifiedHTML } from "./template-html-export"
 export { downloadTemplateExport, downloadFormatExport } from "./template-download"
 export { exportFormatAsHTML } from "./format-html-export"
-export { generateDecorationsSVG, generateDecorationsCSS } from "./decoration-html-export"
-export { exportDOMElementAsImage } from "./dom-screenshot-export"
+export {
+  generateDecorationsSVG,
+  generateDecorationsSVGAsync,
+  generateLayeredDecorationsSVG,
+  generateLayeredDecorationsSVGAsync,
+  generateDecorationsCSS,
+} from "./decoration-html-export"
+export { exportDOMElementAsImage, captureElementToDataUrl } from "./dom-screenshot-export"

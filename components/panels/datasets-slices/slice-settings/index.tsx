@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogClose, DialogFo
 import { useState, useEffect } from "react"
 import { useChartStore } from "@/lib/chart-store"
 import { useChartActions } from "@/lib/hooks/use-chart-actions"
+import { DatasetService } from "@/lib/services/dataset-service"
 import { getDefaultImageType, getDefaultImageSize, getImageOptionsForChartType, getDefaultImageConfig } from "@/lib/plugins/universal-image-plugin"
 import { useChatStore } from "@/lib/chat-store"
 import { Plus, Trash2, Layers, Edit } from "lucide-react"
@@ -214,6 +215,31 @@ export function SliceSettings({ className }: SliceSettingsProps) {
         updateDataset(datasetIndex, { backgroundColor: newBackgroundColors })
     }
 
+    const handlePointMetadataUpdate = (pointIndex: number, field: string, value: string) => {
+        if (!currentDataset) return
+        const datasetIndex = chartData.datasets.findIndex((ds: any) => ds === currentDataset)
+        if (datasetIndex === -1) return
+
+        const dataLen = Array.isArray(currentDataset.data) ? currentDataset.data.length : 0
+        if (pointIndex < 0 || pointIndex >= dataLen) return
+
+        const existingMeta = Array.isArray(currentDataset.pointMetadata) ? currentDataset.pointMetadata : []
+        const nextMeta = Array.from({ length: dataLen }, (_, i) => ({ ...(existingMeta[i] || {}) }))
+        const target: Record<string, any> = { ...(nextMeta[pointIndex] || {}) }
+
+        if (value.trim() === '') {
+            delete target[field]
+        } else if (!value.trim().startsWith('data:')) {
+            const isUrlLike = field === 'url' || field === 'logo' || field === 'flag' || field === 'icon'
+            target[field] = field === 'countryCode'
+                ? value.trim().toLowerCase().slice(0, 2)
+                : value.slice(0, isUrlLike ? 512 : 160)
+        }
+        nextMeta[pointIndex] = target
+
+        updateDataset(datasetIndex, { pointMetadata: nextMeta })
+    }
+
     // The huge handleImageUpload and handleImageUrlChange have been moved completely to images-tab.tsx 
     // We only export these thin wrappers that get passed down if needed, but we don't need them if they're implemented inside ImagesTab directly.
     // We will pass the necessary functions and state down.
@@ -227,23 +253,16 @@ export function SliceSettings({ className }: SliceSettingsProps) {
             filteredDatasets.forEach((ds: any) => {
                 const dsIndex = chartData.datasets.findIndex((d: any) => d === ds)
                 if (dsIndex === -1) return
-                const newData = [...ds.data, 0]
-                const newLabels = [...(ds.sliceLabels || []), newSliceLabel]
-                const newBg = Array.isArray(ds.backgroundColor)
-                    ? [...ds.backgroundColor, '#1E90FF']
-                    : Array(newData.length).fill(ds.backgroundColor || '#1E90FF')
-                updateDataset(dsIndex, {
-                    data: newData,
-                    sliceLabels: newLabels,
-                    backgroundColor: newBg,
-                    pointImages: [...(ds.pointImages || []), null],
-                    pointImageConfig: [...(ds.pointImageConfig || []), {
-                        type: getDefaultImageType(chartType),
-                        size: getDefaultImageSize(chartType),
-                        position: "center",
-                        arrow: false,
-                    }]
-                })
+                updateDataset(
+                    dsIndex,
+                    DatasetService.buildAppendSlicePatch(ds, {
+                        value: 0,
+                        label: newSliceLabel,
+                        chartType,
+                        color: '#1E90FF',
+                        includeSliceLabels: true,
+                    })
+                )
             })
             const firstDs = filteredDatasets[0]
             const updatedLabels = [...(firstDs.sliceLabels || []), newSliceLabel]
@@ -254,28 +273,20 @@ export function SliceSettings({ className }: SliceSettingsProps) {
         const datasetIndex = chartData.datasets.findIndex((ds: any) => ds === currentDataset)
         if (datasetIndex === -1) return
 
-        const newData = [...currentDataset.data, 0]
-        const newLabels = [...(currentDataset.sliceLabels || []), `Slice ${newData.length}`]
-        const defaultColor = '#1E90FF';
-        const newBg = Array.isArray(currentDataset.backgroundColor)
-            ? [...currentDataset.backgroundColor, defaultColor]
-            : Array(newData.length).fill(currentDataset.backgroundColor || defaultColor);
-        const newBorders = Array.isArray(currentDataset.borderColor)
-            ? [...currentDataset.borderColor, '#1873CC']
-            : Array(newData.length).fill(currentDataset.borderColor || '#1873CC');
+        const newSliceLabel = `Slice ${currentDataset.data.length + 1}`
+        const newLabels = [...(currentDataset.sliceLabels || []), newSliceLabel]
 
-        updateDataset(datasetIndex, {
-            data: newData,
-            backgroundColor: newBg,
-            borderColor: newBorders,
-            pointImages: [...(currentDataset.pointImages || []), null],
-            pointImageConfig: [...(currentDataset.pointImageConfig || []), {
-                type: getDefaultImageType(chartType),
-                size: getDefaultImageSize(chartType),
-                position: "center",
-                arrow: false,
-            }]
-        })
+        updateDataset(
+            datasetIndex,
+            DatasetService.buildAppendSlicePatch(currentDataset, {
+                value: 0,
+                label: newSliceLabel,
+                chartType,
+                color: '#1E90FF',
+                borderColor: '#1873CC',
+                includeBorderColor: true,
+            })
+        )
         updateLabels(newLabels as string[])
     }
 
@@ -287,15 +298,12 @@ export function SliceSettings({ className }: SliceSettingsProps) {
             filteredDatasets.forEach((ds: any) => {
                 const dsIndex = chartData.datasets.findIndex((d: any) => d === ds)
                 if (dsIndex === -1) return
-                updateDataset(dsIndex, {
-                    data: ds.data.filter((_: any, i: number) => i !== sliceIndex),
-                    sliceLabels: (ds.sliceLabels || []).filter((_: any, i: number) => i !== sliceIndex),
-                    backgroundColor: Array.isArray(ds.backgroundColor)
-                        ? ds.backgroundColor.filter((_: any, i: number) => i !== sliceIndex)
-                        : ds.backgroundColor,
-                    pointImages: (ds.pointImages || []).filter((_: any, i: number) => i !== sliceIndex),
-                    pointImageConfig: (ds.pointImageConfig || []).filter((_: any, i: number) => i !== sliceIndex)
-                })
+                updateDataset(
+                    dsIndex,
+                    DatasetService.buildRemoveSlicePatch(ds, sliceIndex, {
+                        includeSliceLabels: true,
+                    })
+                )
             })
             const firstDs = filteredDatasets[0]
             const updatedLabels = (firstDs.sliceLabels || []).filter((_: any, i: number) => i !== sliceIndex)
@@ -306,22 +314,14 @@ export function SliceSettings({ className }: SliceSettingsProps) {
         const datasetIndex = chartData.datasets.findIndex((ds: any) => ds === currentDataset)
         if (datasetIndex === -1) return
 
-        const newData = currentDataset.data.filter((_: any, i: number) => i !== sliceIndex)
         const newLabels = (currentDataset.sliceLabels || []).filter((_: any, i: number) => i !== sliceIndex)
-        const newBg = Array.isArray(currentDataset.backgroundColor)
-            ? currentDataset.backgroundColor.filter((_: any, i: number) => i !== sliceIndex)
-            : currentDataset.backgroundColor;
-        const newBorders = Array.isArray(currentDataset.borderColor)
-            ? currentDataset.borderColor.filter((_: any, i: number) => i !== sliceIndex)
-            : currentDataset.borderColor;
 
-        updateDataset(datasetIndex, {
-            data: newData,
-            backgroundColor: newBg,
-            borderColor: newBorders,
-            pointImages: (currentDataset.pointImages || []).filter((_: any, i: number) => i !== sliceIndex),
-            pointImageConfig: (currentDataset.pointImageConfig || []).filter((_: any, i: number) => i !== sliceIndex)
-        } as any)
+        updateDataset(
+            datasetIndex,
+            DatasetService.buildRemoveSlicePatch(currentDataset, sliceIndex, {
+                includeBorderColor: true,
+            }) as any
+        )
         updateLabels(newLabels as string[])
     }
 
@@ -336,31 +336,30 @@ export function SliceSettings({ className }: SliceSettingsProps) {
                 const dsIndex = chartData.datasets.findIndex((d: any) => d === ds)
                 if (dsIndex === -1) return
 
-                let newData: any[]
+                let nextVal: any
                 if (isCoordinateChart) {
                     const point: { x: number; y: number; r?: number } = {
                         x: Number(newPointX) || 0,
                         y: Number(newPointY) || 0,
                     }
                     if (chartType === 'bubble') point.r = Number(newPointR) || 10
-                    newData = [...ds.data, point]
+                    nextVal = point
                 } else {
                     // Only the active dataset gets the user-entered value; others get 0
-                    newData = [...ds.data, ds === currentDataset ? Number(newPointValue) : 0]
+                    nextVal = ds === currentDataset ? Number(newPointValue) : 0
                 }
 
-                const newLabels = [...(ds.sliceLabels || []), newPointName]
-                const newColors = Array.isArray(ds.backgroundColor)
-                    ? [...ds.backgroundColor, ds === currentDataset ? newPointColor : '#1E90FF']
-                    : Array(newData.length).fill(ds === currentDataset ? newPointColor : '#1E90FF')
-
-                updateDataset(dsIndex, {
-                    data: newData,
-                    sliceLabels: newLabels,
-                    backgroundColor: newColors,
-                    pointImages: [...(ds.pointImages || []), null],
-                    pointImageConfig: [...(ds.pointImageConfig || []), getDefaultImageConfig(chartType)]
-                })
+                updateDataset(
+                    dsIndex,
+                    DatasetService.buildAppendSlicePatch(ds, {
+                        value: nextVal,
+                        label: newPointName,
+                        chartType,
+                        color: ds === currentDataset ? newPointColor : '#1E90FF',
+                        includeSliceLabels: true,
+                        useDefaultImageConfigHelper: true,
+                    })
+                )
             })
             const firstDs = filteredDatasets[0]
             const updatedLabels = [...(firstDs.sliceLabels || []), newPointName]
@@ -378,7 +377,7 @@ export function SliceSettings({ className }: SliceSettingsProps) {
         const datasetIndex = chartData.datasets.findIndex((ds: any) => ds === currentDataset)
         if (datasetIndex === -1) return
 
-        let newData: any[]
+        let nextVal: any
         if (isCoordinateChart) {
             const point: { x: number; y: number; r?: number } = {
                 x: Number(newPointX) || 0,
@@ -387,22 +386,23 @@ export function SliceSettings({ className }: SliceSettingsProps) {
             if (chartType === 'bubble') {
                 point.r = Number(newPointR) || 10
             }
-            newData = [...currentDataset.data, point]
+            nextVal = point
         } else {
-            newData = [...currentDataset.data, Number(newPointValue)]
+            nextVal = Number(newPointValue)
         }
 
         const newLabels = [...(currentDataset.sliceLabels || []), newPointName]
-        const newColors = Array.isArray(currentDataset.backgroundColor)
-            ? [...currentDataset.backgroundColor, newPointColor]
-            : Array(newData.length).fill(newPointColor)
 
-        updateDataset(datasetIndex, {
-            data: newData,
-            backgroundColor: newColors,
-            pointImages: [...(currentDataset.pointImages || []), null],
-            pointImageConfig: [...(currentDataset.pointImageConfig || []), getDefaultImageConfig(chartType)]
-        })
+        updateDataset(
+            datasetIndex,
+            DatasetService.buildAppendSlicePatch(currentDataset, {
+                value: nextVal,
+                label: newPointName,
+                chartType,
+                color: newPointColor,
+                useDefaultImageConfigHelper: true,
+            })
+        )
         updateLabels(newLabels as string[])
         setShowAddPointModal(false)
         setNewPointName("")
@@ -426,6 +426,7 @@ export function SliceSettings({ className }: SliceSettingsProps) {
                     handleLabelChange={handleLabelChange}
                     removeSlice={removeSlice}
                     handleDataPointUpdate={handleDataPointUpdate}
+                    handlePointMetadataUpdate={handlePointMetadataUpdate}
                     setShowAddPointModal={setShowAddPointModal}
                 />
             case 'colors':
@@ -802,7 +803,7 @@ export function SliceSettings({ className }: SliceSettingsProps) {
                 groups={groups as any}
                 activeGroupId={activeGroupId}
                 chartMode={chartMode}
-                onSave={(newSliceLabels, newValues, editedGroupId) => {
+                onSave={(newSliceLabels, newValues, editedGroupId, rowSourceIndices) => {
                     chartData.datasets.forEach((ds: any, i: number) => {
                         const isInEditedGroup = ds.groupId === editedGroupId || (!ds.groupId && editedGroupId === 'default');
 
@@ -813,36 +814,17 @@ export function SliceSettings({ className }: SliceSettingsProps) {
                             return;
                         }
 
-                        let pic = ds.pointImageConfig || [];
-                        const diff = newSliceLabels.length - pic.length;
-                        if (diff > 0) {
-                            pic = [...pic, ...Array(diff).fill(getDefaultImageConfig(chartType))];
-                        } else if (diff < 0) {
-                            pic = pic.slice(0, newSliceLabels.length);
-                        }
-
-                        let bg = Array.isArray(ds.backgroundColor) ? [...ds.backgroundColor] : Array(ds.data.length).fill(ds.backgroundColor || "#1E90FF");
-                        const bgDiff = newSliceLabels.length - bg.length;
-                        if (bgDiff > 0) {
-                            bg = [...bg, ...Array(bgDiff).fill("#1E90FF")];
-                        } else if (bgDiff < 0) {
-                            bg = bg.slice(0, newSliceLabels.length);
-                        }
-
-                        let pis = ds.pointImages || [];
-                        const pisDiff = newSliceLabels.length - pis.length;
-                        if (pisDiff > 0) {
-                            pis = [...pis, ...Array(pisDiff).fill(null)];
-                        } else if (pisDiff < 0) {
-                            pis = pis.slice(0, newSliceLabels.length);
-                        }
-                        updateDataset(i, {
-                            sliceLabels: newSliceLabels,
-                            data: newValues.map(row => row[i] ?? 0),
-                            pointImageConfig: pic,
-                            pointImages: pis,
-                            backgroundColor: bg,
-                        });
+                        const nextValuesForDataset = newValues.map(row => row[i] ?? 0);
+                        updateDataset(
+                            i,
+                            DatasetService.buildBulkEditSlicesPatch(
+                                ds,
+                                newSliceLabels,
+                                nextValuesForDataset,
+                                chartType,
+                                rowSourceIndices
+                            )
+                        );
                     });
 
                     if (chartMode === 'single' || editedGroupId === 'default') {

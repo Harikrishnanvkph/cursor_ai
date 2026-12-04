@@ -28,7 +28,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className={GeistSans.variable} suppressHydrationWarning>
-      <body className={`min-h-screen bg-background text-foreground subpixel-antialiased font-sans ${GeistSans.className}`}>
+      <body className={`min-h-screen bg-background text-foreground antialiased font-sans ${GeistSans.className}`}>
         <ConsoleSilencer />
         <ThemeProvider
           attribute="class"

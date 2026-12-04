@@ -16,7 +16,7 @@ const subtitlePlugin = {
     
     if (!subtitleConfig?.display || !subtitleConfig?.text) return;
     
-    const ctx = chart.ctx;
+    const ctx = (chart.$titleOverlayCanvas && chart.$titleOverlayCanvas.getContext('2d')) || chart.ctx;
     const chartArea = chart.chartArea;
     const text = subtitleConfig.text || '';
     if (!text) return;

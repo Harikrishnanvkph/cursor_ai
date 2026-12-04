@@ -2,8 +2,9 @@ import type {
   FormatSkeleton, FormatZone, ZoneType, TextZoneRole,
   StatZoneRole, DecorationSubtype, FormatCategory,
   FormatColorPalette, FormatDimensions, ZonePosition,
-  ImageZoneStyle,
+  ImageZoneStyle, ImagePlaceholderShape,
 } from '@/lib/format-types'
+import { getImageShapeDefaultRect, normalizeImageShape } from '@/lib/format-image-shapes'
 import {
   BarChart3, Type, Hash, Image, Shapes, ImageIcon
 } from 'lucide-react'
@@ -75,31 +76,6 @@ export const STAT_ROLES: { label: string; value: StatZoneRole }[] = [
   { label: 'Tertiary',  value: 'tertiary' },
 ]
 
-export const DECORATION_SUBTYPES: { label: string; value: DecorationSubtype; desc: string }[] = [
-  { label: 'Shape',         value: 'shape',      desc: 'Rectangle, circle, star, hexagon, cloud…' },
-  { label: 'Line / Arrow',  value: 'line',       desc: 'Lines, arrows, double arrows' },
-  { label: 'Connector',     value: 'connector',  desc: 'Connected lines, cloud lines, freehand' },
-  { label: 'Icon / Emoji',  value: 'icon',       desc: 'Stars, checkmarks, emojis, markers…' },
-  { label: 'Image',         value: 'image',      desc: 'Upload or paste an image URL' },
-  { label: 'SVG Upload',    value: 'svg-upload',  desc: 'Paste custom SVG markup' },
-]
-
-// ==========================================
-// MESSAGE PRESETS
-// ==========================================
-
-export const MESSAGE_PRESETS: Record<string, string[]> = {
-  'text:title':    ['Generate a compelling headline about the data', 'Create an attention-grabbing title for the key trend'],
-  'text:subtitle': ['Write a one-line subtitle explaining the context', 'Summarize the data topic in a brief tagline'],
-  'text:body':     ['Write 2-3 sentences explaining the main finding', 'Provide a brief analysis highlighting key insights'],
-  'text:source':   ['Add an appropriate data source attribution', 'Include the data source and year'],
-  'text:callout':  ['Write one surprising fact from the data', 'Highlight the most impactful takeaway'],
-  'stat':          ['Extract the most impactful metric', 'Show the key percentage or value'],
-  'chart':         ['Use the most appropriate chart type', 'Display data with emphasis on comparison'],
-  'background':    ['Set a professional background for this data topic', 'Use gradients complementing the palette'],
-  'decoration':    ['Add a subtle decorative element for visual hierarchy'],
-}
-
 // ==========================================
 // DEFAULT PALETTE
 // ==========================================
@@ -140,8 +116,8 @@ export function createDefaultSkeleton(): FormatSkeleton {
     colorPalette: { ...DEFAULT_PALETTE },
     tags: [],
     hasPrefilledBackground: true,
-    isOfficial: true,
-    isPublic: true,
+    isOfficial: false,
+    isPublic: false,
   }
 }
 
@@ -241,12 +217,15 @@ export function createZone(
       } as any
     }
     case 'image': {
+      const shape: ImagePlaceholderShape = normalizeImageShape(subConfig?.shape)
+      const position = getImageShapeDefaultRect(shape, dims)
       return {
         id, type: 'image', contentMode: 'ai',
-        position: { x: 60, y: dims.height * 0.3, width: dims.width - 120, height: dims.height * 0.35 },
+        position,
         style: {
           imageFit: 'cover',
-          borderRadius: 8,
+          shape,
+          borderRadius: shape === 'square' ? 0 : 8,
           bgType: 'transparent',
           backgroundColor: 'transparent',
         } as ImageZoneStyle,
@@ -274,4 +253,100 @@ export function getZoneLabel(zone: FormatZone): string {
 export function getPresetKey(zone: FormatZone): string {
   if (zone.type === 'text') return `text:${zone.role}`
   return zone.type
+}
+
+export interface FormulaLayout {
+  fontSize: number
+  multiline: boolean
+}
+
+/**
+ * Pure O(1) layout sizing for monospace binding formula badges inside canvas zones.
+ * Estimates monospace glyph width (~0.64em conservative advance) from known zone dimensions
+ * and character count — zero DOM reads, zero observers, zero allocations beyond the 2-field result.
+ */
+export function computeFormulaLayout(
+  text: string,
+  availWidth: number,
+  availHeight: number,
+  minPx: number,
+  maxPx: number,
+  allowWrap = true
+): FormulaLayout {
+  const safeW = Math.max(24, availWidth)
+  const safeH = Math.max(12, availHeight)
+  const chars = Math.max(6, text.length)
+
+  const singleLineFit = Math.min(maxPx, safeW / ((chars + 1.5) * 0.64), safeH / 1.45)
+
+  // Prefer crisp single-line rendering whenever it is already comfortably readable
+  if (!allowWrap || singleLineFit >= 15 || chars < 18) {
+    return {
+      fontSize: Math.round(Math.max(minPx, Math.min(maxPx, singleLineFit))),
+      multiline: false,
+    }
+  }
+
+  // If single-line would be cramped (<15px) and the zone has vertical room, allow a 2-line wrap
+  const twoLineFit = Math.min(
+    maxPx,
+    safeW / ((Math.ceil(chars / 2) + 4) * 0.64),
+    safeH / 2.85
+  )
+
+  if (twoLineFit > Math.max(minPx, singleLineFit) + 1.5) {
+    return {
+      fontSize: Math.round(Math.max(minPx, Math.min(maxPx, twoLineFit))),
+      multiline: true,
+    }
+  }
+
+  return {
+    fontSize: Math.round(Math.max(minPx, Math.min(maxPx, singleLineFit))),
+    multiline: false,
+  }
+}
+
+/**
+ * Duplicates a batch of selected zones (excluding singleton background zones) while
+ * preserving relative layout offsets and keeping copied zones inside canvas bounds.
+ */
+export function duplicateZonesInList(
+  zones: FormatZone[],
+  selectedIds: string[],
+  dimensions: FormatDimensions,
+  seed = Date.now()
+): { zones: FormatZone[]; copiedIds: string[] } {
+  const idSet = new Set(selectedIds)
+  const targets = zones.filter(z => idSet.has(z.id) && z.type !== 'background')
+  if (targets.length === 0) return { zones, copiedIds: [] }
+
+  const positioned = targets.filter(z => z.position)
+  let dx = 20
+  let dy = 20
+  if (positioned.length > 0) {
+    const minX = Math.min(...positioned.map(z => z.position!.x))
+    const minY = Math.min(...positioned.map(z => z.position!.y))
+    const maxR = Math.max(...positioned.map(z => z.position!.x + z.position!.width))
+    const maxB = Math.max(...positioned.map(z => z.position!.y + z.position!.height))
+    dx = maxR + 20 <= dimensions.width ? 20 : (minX >= 20 ? -20 : Math.max(0, dimensions.width - maxR))
+    dy = maxB + 20 <= dimensions.height ? 20 : (minY >= 20 ? -20 : Math.max(0, dimensions.height - maxB))
+  }
+
+  const copiedIds: string[] = []
+  const copies: FormatZone[] = targets.map((zone, idx) => {
+    const copy: FormatZone = JSON.parse(JSON.stringify(zone))
+    copy.id = `${zone.type}-${seed}-${idx}-dup`
+    copiedIds.push(copy.id)
+    if (copy.position) {
+      copy.position = {
+        ...copy.position,
+        x: Math.max(0, Math.min(dimensions.width - copy.position.width, Math.round(copy.position.x + dx))),
+        y: Math.max(0, Math.min(dimensions.height - copy.position.height, Math.round(copy.position.y + dy))),
+      }
+    }
+    return copy
+  })
+
+  return { zones: [...zones, ...copies], copiedIds }
 }

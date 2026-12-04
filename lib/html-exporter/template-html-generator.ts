@@ -748,6 +748,9 @@ export async function generateChartHTMLForTemplate(options: HTMLExportOptions = 
                     plugins: (window['chartjs-plugin-annotation'] ? [window['chartjs-plugin-annotation']] : [])
                 });
                 window.chart = chart;
+                if (typeof window.__attachChartLayerOverlays === 'function') {
+                    window.__attachChartLayerOverlays(chart);
+                }
             }
         }
 
@@ -806,27 +809,32 @@ export async function generateChartHTMLForTemplate(options: HTMLExportOptions = 
 
     if (bg.type === 'image' && bg.imageUrl) {
         const baseColor = bg.imageWhiteBase !== false ? (bg.imageBaseColor || '#ffffff') : 'transparent';
-        backgroundHTML = `<div style="position: absolute; inset: 0; z-index: 0; background-color: ${baseColor}; overflow: hidden; pointer-events: none;"><div style="position: absolute; inset: 0; background-image: url('${bg.imageUrl}'); background-size: ${bg.imageFit === 'fill' ? '100% 100%' : (bg.imageFit === 'contain' ? 'contain' : 'cover')}; background-position: center; background-repeat: no-repeat; opacity: ${bgOpacity / 100}; pointer-events: none; ${bg.blur ? `filter: blur(${bg.blur}px);` : ''}"></div></div>`;
+        backgroundHTML = `<div style="position: absolute; inset: 0; z-index: 2; background-color: ${baseColor}; overflow: hidden; pointer-events: none;"><div style="position: absolute; inset: 0; background-image: url('${bg.imageUrl}'); background-size: ${bg.imageFit === 'fill' ? '100% 100%' : (bg.imageFit === 'contain' ? 'contain' : 'cover')}; background-position: center; background-repeat: no-repeat; opacity: ${bgOpacity / 100}; pointer-events: none; ${bg.blur ? `filter: blur(${bg.blur}px);` : ''}"></div></div>`;
     } else if (bg.type === 'gradient') {
         const color1 = bg.gradientColor1 || '#ffffff';
         const color2 = bg.gradientColor2 || '#000000';
         const type = bg.gradientType || 'linear';
         const direction = bg.gradientDirection || 'to right';
         const gradient = type === 'radial' ? `radial-gradient(circle, ${color1}, ${color2})` : `linear-gradient(${direction}, ${color1}, ${color2})`;
-        backgroundHTML = `<div style="position: absolute; inset: 0; z-index: 0; background-image: ${gradient}; opacity: ${bgOpacity / 100}; pointer-events: none;"></div>`;
+        backgroundHTML = `<div style="position: absolute; inset: 0; z-index: 2; background-image: ${gradient}; opacity: ${bgOpacity / 100}; pointer-events: none;"></div>`;
     } else if (bg.type === 'color' || bg.type === undefined) {
         const color = bg.color || '#ffffff';
         const hexOpacity = Math.round(bgOpacity * 2.55).toString(16).padStart(2, '0');
-        backgroundHTML = `<div style="position: absolute; inset: 0; z-index: 0; background-color: ${color}${hexOpacity}; pointer-events: none;"></div>`;
+        backgroundHTML = `<div style="position: absolute; inset: 0; z-index: 2; background-color: ${color}${hexOpacity}; pointer-events: none;"></div>`;
     }
 
     // Generate plugins script
     const pluginsScript = generateCompletePluginSystem(enhancedChartConfig);
 
+    const showLabelOverlay = Boolean(options.hasBehindLabels);
+    const showTitleOverlay = Boolean(options.hasBehindTitle || options.hasBehindLabels);
+
     // Generate chart container
     const chartContainer = `
     ${backgroundHTML}
-    <canvas id="chartCanvas" class="chart-canvas" width="${width}" height="${height}" style="position: relative; z-index: 10;"></canvas>
+    <canvas id="chartCanvas" class="chart-canvas" width="${width}" height="${height}" style="position: relative; z-index: 4;"></canvas>
+    ${showLabelOverlay ? `<canvas id="chartLabelOverlayCanvas" class="chart-canvas" width="${width}" height="${height}" style="position: absolute; inset: 0; pointer-events: none; z-index: 10;"></canvas>` : ''}
+    ${showTitleOverlay ? `<canvas id="chartTitleOverlayCanvas" class="chart-canvas" width="${width}" height="${height}" style="position: absolute; inset: 0; pointer-events: none; z-index: 14;"></canvas>` : ''}
   `;
 
     return {

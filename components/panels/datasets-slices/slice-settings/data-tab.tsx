@@ -1,7 +1,7 @@
 import { useState, useMemo } from "react"
 import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
-import { Plus, Trash2, Upload, Database, TrendingUp, Calendar, ChevronDown, ChevronUp, Layers } from "lucide-react"
+import { Plus, Trash2, Upload, Database, TrendingUp, Calendar, ChevronDown, ChevronUp, Layers, Tag } from "lucide-react"
 import { DataImportModal } from "@/components/dialogs/data-import-modal"
 
 interface DataTabProps {
@@ -14,6 +14,7 @@ interface DataTabProps {
     handleLabelChange: (pointIndex: number, value: string) => void
     removeSlice: (sliceIndex: number) => void
     handleDataPointUpdate: (pointIndex: number, value: string, field?: 'x' | 'y' | 'r') => void
+    handlePointMetadataUpdate?: (pointIndex: number, field: string, value: string) => void
     setShowAddPointModal: (show: boolean) => void
 }
 
@@ -27,10 +28,12 @@ export function DataTab({
     handleLabelChange,
     removeSlice,
     handleDataPointUpdate,
+    handlePointMetadataUpdate,
     setShowAddPointModal
 }: DataTabProps) {
     const [showImportModal, setShowImportModal] = useState(false)
     const [showAllRows, setShowAllRows] = useState(false)
+    const [expandedMetaIndex, setExpandedMetaIndex] = useState<number | null>(null)
 
     const totalPoints = currentDataset?.data?.length || 0
     const isDense = totalPoints > 50 || selectedGroupChartType === 'timeline'
@@ -71,6 +74,91 @@ export function DataTab({
     }, [currentDataset, isDense, totalPoints, currentSliceLabels])
 
     if (!currentDataset) return null
+
+    const renderMetadataDrawer = (pointIndex: number) => {
+        if (!handlePointMetadataUpdate || expandedMetaIndex !== pointIndex) return null
+        const meta = currentDataset.pointMetadata?.[pointIndex] || {}
+        const countryCode = typeof meta.countryCode === 'string' ? meta.countryCode.trim().toLowerCase() : ''
+
+        return (
+            <div className="mt-2 pt-2 border-t border-slate-100 bg-slate-50/70 -mx-2 -mb-2 px-2.5 pb-2.5 rounded-b-lg space-y-2">
+                <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                        Bindable Metadata
+                    </span>
+                    <span className="text-[9px] font-mono text-slate-400">
+                        .subtitle · .organization · .logo · .flag · .url
+                    </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                    <div className="space-y-0.5">
+                        <label className="text-[10px] text-slate-500 font-medium">Subtitle</label>
+                        <input
+                            value={String(meta.subtitle ?? '')}
+                            onChange={(e) => handlePointMetadataUpdate(pointIndex, 'subtitle', e.target.value)}
+                            className="w-full h-6 px-1.5 rounded border border-slate-200 bg-white focus:border-blue-400 text-[11px]"
+                            placeholder="Role, sector, note"
+                        />
+                    </div>
+                    <div className="space-y-0.5">
+                        <label className="text-[10px] text-slate-500 font-medium">Organization</label>
+                        <input
+                            value={String(meta.organization ?? '')}
+                            onChange={(e) => handlePointMetadataUpdate(pointIndex, 'organization', e.target.value)}
+                            className="w-full h-6 px-1.5 rounded border border-slate-200 bg-white focus:border-blue-400 text-[11px]"
+                            placeholder="Company / org"
+                        />
+                    </div>
+                    <div className="space-y-0.5">
+                        <label className="text-[10px] text-slate-500 font-medium">Domain</label>
+                        <input
+                            value={String(meta.domain ?? '')}
+                            onChange={(e) => handlePointMetadataUpdate(pointIndex, 'domain', e.target.value)}
+                            className="w-full h-6 px-1.5 rounded border border-slate-200 bg-white focus:border-blue-400 text-[11px]"
+                            placeholder="tesla.com"
+                        />
+                    </div>
+                    <div className="space-y-0.5">
+                        <label className="text-[10px] text-slate-500 font-medium flex items-center gap-1">
+                            Country (ISO2)
+                            {/^[a-z]{2}$/.test(countryCode) && (
+                                <img
+                                    src={`https://flagcdn.com/w40/${countryCode}.png`}
+                                    alt={countryCode}
+                                    className="w-3.5 h-2.5 object-cover rounded-[1px] border border-slate-200"
+                                />
+                            )}
+                        </label>
+                        <input
+                            value={String(meta.countryCode ?? '')}
+                            onChange={(e) => handlePointMetadataUpdate(pointIndex, 'countryCode', e.target.value)}
+                            maxLength={2}
+                            className="w-full h-6 px-1.5 rounded border border-slate-200 bg-white focus:border-blue-400 text-[11px] uppercase"
+                            placeholder="US"
+                        />
+                    </div>
+                    <div className="space-y-0.5 col-span-2">
+                        <label className="text-[10px] text-slate-500 font-medium">Logo URL</label>
+                        <input
+                            value={String(meta.logo ?? '')}
+                            onChange={(e) => handlePointMetadataUpdate(pointIndex, 'logo', e.target.value)}
+                            className="w-full h-6 px-1.5 rounded border border-slate-200 bg-white focus:border-blue-400 text-[11px]"
+                            placeholder="https://example.com/logo.png"
+                        />
+                    </div>
+                    <div className="space-y-0.5 col-span-2">
+                        <label className="text-[10px] text-slate-500 font-medium">Profile / Link URL</label>
+                        <input
+                            value={String(meta.url ?? '')}
+                            onChange={(e) => handlePointMetadataUpdate(pointIndex, 'url', e.target.value)}
+                            className="w-full h-6 px-1.5 rounded border border-slate-200 bg-white focus:border-blue-400 text-[11px]"
+                            placeholder="https://example.com"
+                        />
+                    </div>
+                </div>
+            </div>
+        )
+    }
 
     return (
         <div className="space-y-4">
@@ -187,6 +275,10 @@ export function DataTab({
                     {(!isDense || showAllRows) && (
                         <div className="space-y-1.5 pt-2 border-t border-blue-200 max-h-96 overflow-y-auto">
                             {currentDataset.data.map((dataPoint: any, pointIndex: number) => {
+                                const rowMeta = currentDataset.pointMetadata?.[pointIndex]
+                                const hasRowMeta = Boolean(rowMeta && Object.keys(rowMeta).length > 0)
+                                const isMetaExpanded = expandedMetaIndex === pointIndex
+
                                 if (isSelectedGroupCoordinateChart) {
                                     // Enhanced layout for scatter/bubble charts with more space
                                     return (
@@ -194,7 +286,7 @@ export function DataTab({
                                             key={pointIndex}
                                             className="p-3 bg-white rounded-lg border border-gray-200 hover:shadow-sm transition-all space-y-2"
                                         >
-                                            {/* First row: Index, Label, Delete */}
+                                            {/* First row: Index, Label, Metadata, Delete */}
                                             <div className="flex items-center gap-2">
                                                 <span className="text-[10px] text-gray-500 font-medium min-w-[24px]">#{pointIndex + 1}</span>
                                                 <div className="flex-1 min-w-0">
@@ -206,6 +298,25 @@ export function DataTab({
                                                         placeholder={`Point ${pointIndex + 1}`}
                                                     />
                                                 </div>
+                                                {handlePointMetadataUpdate && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setExpandedMetaIndex(isMetaExpanded ? null : pointIndex)}
+                                                        className={`relative p-1 rounded transition-colors flex-shrink-0 ${
+                                                            isMetaExpanded
+                                                                ? 'bg-blue-100 text-blue-700'
+                                                                : hasRowMeta
+                                                                    ? 'text-blue-600 hover:bg-blue-50'
+                                                                    : 'text-gray-400 hover:text-gray-600 hover:bg-gray-100'
+                                                        }`}
+                                                        title="Edit bindable metadata (subtitle, organization, logo, flag, URL)"
+                                                    >
+                                                        <Tag className="h-3 w-3" />
+                                                        {hasRowMeta && !isMetaExpanded && (
+                                                            <span className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-blue-500" />
+                                                        )}
+                                                    </button>
+                                                )}
                                                 <button
                                                     className="p-1 rounded hover:bg-red-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex-shrink-0"
                                                     onClick={() => removeSlice(pointIndex)}
@@ -254,6 +365,7 @@ export function DataTab({
                                                     </div>
                                                 )}
                                             </div>
+                                            {renderMetadataDrawer(pointIndex)}
                                         </div>
                                     )
                                 } else {
@@ -263,8 +375,8 @@ export function DataTab({
                                             key={pointIndex}
                                             className="p-2 bg-white rounded-lg border border-gray-200 hover:shadow-sm transition-all"
                                         >
-                                            <div className="flex items-center gap-2">
-                                                <span className="text-[10px] text-gray-500 font-medium min-w-[24px]">#{pointIndex + 1}</span>
+                                            <div className="flex items-center gap-1.5">
+                                                <span className="text-[10px] text-gray-500 font-medium min-w-[22px]">#{pointIndex + 1}</span>
                                                 <div className="flex-1 min-w-0">
                                                     <input
                                                         value={String(currentSliceLabels[pointIndex] ?? '')}
@@ -283,6 +395,25 @@ export function DataTab({
                                                         placeholder="Value"
                                                     />
                                                 </div>
+                                                {handlePointMetadataUpdate && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setExpandedMetaIndex(isMetaExpanded ? null : pointIndex)}
+                                                        className={`relative p-1 rounded transition-colors flex-shrink-0 ${
+                                                            isMetaExpanded
+                                                                ? 'bg-blue-100 text-blue-700'
+                                                                : hasRowMeta
+                                                                    ? 'text-blue-600 hover:bg-blue-50'
+                                                                    : 'text-gray-400 hover:text-gray-600 hover:bg-gray-100'
+                                                        }`}
+                                                        title="Edit bindable metadata (subtitle, organization, logo, flag, URL)"
+                                                    >
+                                                        <Tag className="h-3 w-3" />
+                                                        {hasRowMeta && !isMetaExpanded && (
+                                                            <span className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-blue-500" />
+                                                        )}
+                                                    </button>
+                                                )}
                                                 <button
                                                     className="p-1 rounded hover:bg-red-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex-shrink-0"
                                                     onClick={() => removeSlice(pointIndex)}
@@ -292,6 +423,7 @@ export function DataTab({
                                                     <Trash2 className="h-3 w-3 text-red-500" />
                                                 </button>
                                             </div>
+                                            {renderMetadataDrawer(pointIndex)}
                                         </div>
                                     )
                                 }

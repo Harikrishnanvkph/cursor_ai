@@ -47,7 +47,7 @@ const customLabelPlugin = {
     // Top-level display guard: when labels are toggled off, skip all rendering
     if (opts.display === false) return;
     
-    const ctx = chart.ctx;
+    const ctx = (chart.$labelOverlayCanvas && chart.$labelOverlayCanvas.getContext('2d')) || chart.ctx;
     const shapeSize = opts.shapeSize ?? 32;
     
     // 3D Tilt Support

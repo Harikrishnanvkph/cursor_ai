@@ -444,7 +444,8 @@ export function GeneralTab({ axis, config, chartType, updateConfig, updateNested
                                         <Switch
                                             checked={config?.border?.display !== false}
                                             onCheckedChange={(checked) => updateConfig('border.display', checked)}
-                                            className="data-[state=checked]:bg-blue-600 scale-90"
+                                            size="sm"
+                        className="data-[state=checked]:bg-blue-600"
                                             aria-label="Toggle Axis Line"
                                         />
                                     </div>
@@ -454,7 +455,8 @@ export function GeneralTab({ axis, config, chartType, updateConfig, updateNested
                                         <Switch
                                             checked={config?.grid?.drawOnChartArea !== false}
                                             onCheckedChange={(checked) => updateConfig('grid.drawOnChartArea', checked)}
-                                            className="data-[state=checked]:bg-blue-600 scale-90"
+                                            size="sm"
+                        className="data-[state=checked]:bg-blue-600"
                                             aria-label="Toggle Grid Line"
                                         />
                                     </div>

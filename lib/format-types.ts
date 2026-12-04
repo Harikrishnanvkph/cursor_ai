@@ -9,6 +9,8 @@
  *   decorations[] — Static visual elements (shapes, lines, icons, images, SVGs)
  */
 
+import type { DataBindingConfig, MissingRecordBehavior } from './data-binding/binding-types';
+
 // ========================================
 // ZONE TYPES — Building blocks of a format
 // ========================================
@@ -31,6 +33,9 @@ export type BackgroundSubtype = 'image' | 'gradient' | 'pattern' | 'solid';
 
 /** Format categories */
 export type FormatCategory = 'infographic' | 'social' | 'report' | 'presentation' | 'template';
+
+/** Fallback display mode when an image binding targets an existing record that has no image URL */
+export type EmptyImageBehavior = 'placeholder' | 'hide' | 'monogram';
 
 // ========================================
 // ZONE DEFINITIONS
@@ -56,6 +61,15 @@ export interface TextZoneStyle {
   fontStyle?: 'normal' | 'italic';
   textTransform?: 'none' | 'uppercase' | 'lowercase' | 'capitalize';
   textDecoration?: 'none' | 'underline' | 'line-through';
+  backgroundColor?: string;
+  backgroundOpacity?: number;
+  borderRadius?: number;
+  borderColor?: string;
+  borderWidth?: number;
+  padding?: number;
+  boxShadow?: 'none' | 'sm' | 'md' | 'lg';
+  textShadow?: 'none' | 'subtle' | 'strong';
+  autoFit?: boolean;
 }
 
 /** Stat zone styling */
@@ -72,6 +86,15 @@ export interface StatZoneStyle {
   labelFontWeight?: string;
   textAlign?: 'left' | 'center' | 'right';
   layout?: 'vertical' | 'horizontal';  // Value above label vs side by side
+  backgroundColor?: string;
+  backgroundOpacity?: number;
+  borderRadius?: number;
+  borderColor?: string;
+  borderWidth?: number;
+  padding?: number;
+  boxShadow?: 'none' | 'sm' | 'md' | 'lg';
+  textShadow?: 'none' | 'subtle' | 'strong';
+  tabularNums?: boolean;
 }
 
 /** Background zone styling */
@@ -140,6 +163,12 @@ export interface DecorationZoneStyle {
 export interface ChartZoneConfig {
   preferredChartTypes?: string[];    // e.g., ['pie', 'doughnut', 'pie3d']
   backgroundColor?: string;
+  backgroundOpacity?: number;
+  borderRadius?: number;
+  borderColor?: string;
+  borderWidth?: number;
+  padding?: number;
+  boxShadow?: 'none' | 'sm' | 'md' | 'lg';
   legendPosition?: 'top' | 'bottom' | 'left' | 'right' | 'none';
   legendColor?: string;
   gridColor?: string;
@@ -157,18 +186,28 @@ export interface BaseZone {
   position?: ZonePosition;       // Background and border zones may not need position
   visible?: boolean;             // Defaults to true
   contextual?: boolean;          // If true, content is filled from keywords at runtime
+  /** Content sourcing mode in FormatBuilder: fixed static, AI-generated, or dynamically data-bound */
+  contentMode?: 'static' | 'ai' | 'bound';
   /** Admin-authored AI prompt/instruction for content generation in this zone */
   message?: string;
   /** Expected output type from the AI for this zone's message */
   messageType?: 'text' | 'html' | 'image' | 'data' | 'auto';
 }
 
-/** Text zone — displays text content */
+/** Text zone — displays text content (inline `{{...}}` binding tokens live directly in `content`) */
 export interface TextZone extends BaseZone {
   type: 'text';
   role: TextZoneRole;
   style: TextZoneStyle;
   maxLength?: number;            // Truncate content to this length
+  /** Optional static or binding-tokenized content stored directly on the blueprint */
+  content?: string;
+  /** Dynamic color binding for text color (e.g. `{{rank(1).color}}`) */
+  colorBinding?: DataBindingConfig;
+  /** Dynamic color binding for zone background fill */
+  backgroundColorBinding?: DataBindingConfig;
+  /** Behavior when all targeted binding records are missing (e.g. rank(5) on a 3-point chart) */
+  missingBehavior?: MissingRecordBehavior;
 }
 
 /** Chart zone — displays the actual chart */
@@ -182,6 +221,16 @@ export interface StatZone extends BaseZone {
   type: 'stat';
   role: StatZoneRole;
   style: StatZoneStyle;
+  /** Structured dynamic data binding for the primary metric value */
+  valueBinding?: DataBindingConfig;
+  /** Structured dynamic data binding for the metric label */
+  labelBinding?: DataBindingConfig;
+  /** Dynamic color binding for the primary stat value color */
+  colorBinding?: DataBindingConfig;
+  /** Dynamic color binding for the stat card background */
+  backgroundColorBinding?: DataBindingConfig;
+  /** Behavior when targeted binding record is missing */
+  missingBehavior?: MissingRecordBehavior;
 }
 
 /** Background zone — fills the entire canvas background */
@@ -195,14 +244,37 @@ export interface DecorationZone extends BaseZone {
   type: 'decoration';
   subtype: DecorationSubtype;
   style: DecorationZoneStyle;
+  /** Dynamic color binding for shape fill, border, divider, line, or SVG color */
+  colorBinding?: DataBindingConfig;
+  /** Behavior when targeted binding record is missing */
+  missingBehavior?: MissingRecordBehavior;
 }
+
+/** Image placeholder shapes supported in FormatBuilder, FormatRenderer, and HTML export */
+export type ImagePlaceholderShape =
+  | 'rectangle'
+  | 'square'
+  | 'circle'
+  | 'ellipse'
+  | 'arch'
+  | 'diamond'
+  | 'triangle'
+  | 'hexagon'
+  | 'octagon'
+  | 'star';
 
 /** Image zone — displays an image (contextual or pre-set) */
 export interface ImageZoneStyle {
   imageFit: 'cover' | 'contain' | 'fill';
+  shape?: ImagePlaceholderShape;
   borderRadius?: number;
   objectPosition?: string;       // e.g., 'center', 'top'
   backgroundColor?: string;      // Fallback color behind image
+  backgroundOpacity?: number;
+  borderColor?: string;
+  borderWidth?: number;
+  padding?: number;
+  boxShadow?: 'none' | 'sm' | 'md' | 'lg';
   overlay?: string;              // e.g., 'rgba(0,0,0,0.3)'
 }
 
@@ -211,6 +283,12 @@ export interface ImageZone extends BaseZone {
   style: ImageZoneStyle;
   imageUrl?: string;             // Pre-set by admin or filled at runtime
   placeholder?: string;          // Hint for AI: 'technology', 'nature', etc.
+  /** Structured dynamic data binding for resolving point image/logo/flag */
+  imageBinding?: DataBindingConfig;
+  /** Behavior when imageBinding points to an existing record with no image URL */
+  emptyImageBehavior?: EmptyImageBehavior;
+  /** Behavior when targeted binding record is missing */
+  missingBehavior?: MissingRecordBehavior;
 }
 
 /** Union type for all zone variants */
@@ -266,6 +344,7 @@ export interface FormatSkeleton {
   decorations?: FormatDecoration[];
 
   colorPalette: FormatColorPalette;
+  stylePackId?: string;
   tags: string[];
 
   /** Whether this format has a pre-filled background (admin-set) vs contextual */
@@ -307,6 +386,16 @@ export interface FormatDecoration {
   imageUrl?: string;
   imageFit?: 'fill' | 'cover' | 'contain';
   borderRadius?: number;
+  imageBinding?: DataBindingConfig;
+  fillColorBinding?: DataBindingConfig;
+  strokeColorBinding?: DataBindingConfig;
+  textColorBinding?: DataBindingConfig;
+  progressBinding?: DataBindingConfig;
+  trackColor?: string;
+  iconBinding?: DataBindingConfig;
+  iconName?: string;
+  emptyImageBehavior?: EmptyImageBehavior;
+  missingBehavior?: MissingRecordBehavior;
   // SVG fields
   svgContent?: string;
 }
@@ -430,6 +519,12 @@ export interface LLMContentPackage {
 
   /** Zone content overrides (custom text/images dropped into specific zone IDs) */
   zoneOverrides?: Record<string, string>;
+
+  /** Custom AI-generated zone/decoration outputs keyed by deterministic prompt slot key */
+  customZones?: Record<string, string>;
+
+  /** Standard text roles explicitly edited by the user in Content Bank (persists across all templates) */
+  editedRoles?: Partial<Record<'title' | 'subtitle' | 'body' | 'source' | 'callout', boolean>>;
 
   /** Key metrics */
   stats: ContentStat[];

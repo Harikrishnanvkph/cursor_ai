@@ -14,7 +14,7 @@ import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useChartStore, type ExtendedChartDataset, type SupportedChartType } from "@/lib/chart-store"
 import { useChartActions } from "@/lib/hooks/use-chart-actions"
-import { getDefaultImageType, getDefaultImageSize, getImageOptionsForChartType } from "@/lib/plugins/universal-image-plugin"
+import { getDefaultImageConfig, getDefaultImageType, getDefaultImageSize, getImageOptionsForChartType } from "@/lib/plugins/universal-image-plugin"
 import {
   Plus,
   Trash2,
@@ -55,12 +55,7 @@ export function DatasetPanel() {
         tension: 0,
         fill: false,
         pointImages: Array(5).fill(null),
-        pointImageConfig: Array(5).fill({
-          type: getDefaultImageType(chartType),
-          size: getDefaultImageSize(chartType),
-          position: "center",
-          arrow: false,
-        }),
+        pointImageConfig: Array.from({ length: 5 }, () => getDefaultImageConfig(chartType)),
         sliceLabels: sliceLabels as string[], // Add sliceLabels to the dataset
       }
 

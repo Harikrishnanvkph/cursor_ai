@@ -84,6 +84,13 @@ interface TemplateStore {
   setModeChangeConfirm: (show: boolean) => void
   confirmModeChange: () => void
   cancelModeChange: () => void
+  /**
+   * Executes `action` immediately unless moving from chart mode to template mode
+   * requires confirmation (notifications enabled + chart decorations present), in which
+   * case it opens the confirmation dialog and defers `action` until Proceed.
+   * Returns true if deferred/blocked, false if executed immediately.
+   */
+  requestTemplateTransition: (action: () => void) => boolean
   performApplyTemplate: (templateId: string) => void
   performEditorModeChange: (mode: EditorMode) => void
 
@@ -129,20 +136,25 @@ export const useTemplateStore = create<TemplateStore>()(
 
       showModeChangeConfirm: false,
       pendingModeAction: null,
-      setModeChangeConfirm: (show) => set({ showModeChangeConfirm: show }),
+      setModeChangeConfirm: (show) => set(
+        show
+          ? { showModeChangeConfirm: true }
+          : { showModeChangeConfirm: false, pendingModeAction: null }
+      ),
       confirmModeChange: () => {
         console.log('Store: confirmModeChange called')
         const state = get()
-        if (state.pendingModeAction) {
-          console.log('Store: Executing pending mode action')
-          state.pendingModeAction()
-        } else {
-          console.warn('Store: confirmModeChange called but pendingModeAction is null')
-        }
+        const action = state.pendingModeAction
         set({
           showModeChangeConfirm: false,
           pendingModeAction: null
         })
+        if (action) {
+          console.log('Store: Executing pending mode action')
+          action()
+        } else {
+          console.warn('Store: confirmModeChange called but pendingModeAction is null')
+        }
       },
       cancelModeChange: () => {
         console.log('Store: cancelModeChange called')
@@ -150,6 +162,33 @@ export const useTemplateStore = create<TemplateStore>()(
           showModeChangeConfirm: false,
           pendingModeAction: null
         })
+      },
+
+      requestTemplateTransition: (action) => {
+        const state = get()
+        if (state.showModeChangeConfirm) {
+          console.log('Store: requestTemplateTransition - Already confirming, return early')
+          return true
+        }
+        if (state.editorMode === 'chart') {
+          const showNotify = useSettingsStore.getState().showModeChangeNotification
+          const decoState = useDecorationStore.getState()
+          const hasChartDecorations =
+            (decoState.chartShapes?.length || 0) > 0 ||
+            (decoState.activeMode === 'chart' && (decoState.shapes?.length || 0) > 0)
+
+          console.log('Store: requestTemplateTransition intercept check - showNotify:', showNotify, 'hasChartDecorations:', hasChartDecorations, 'showModeChangeConfirm:', state.showModeChangeConfirm)
+          if (showNotify && hasChartDecorations) {
+            console.log('Store: requestTemplateTransition - Setting showModeChangeConfirm to true')
+            set({
+              showModeChangeConfirm: true,
+              pendingModeAction: action
+            })
+            return true
+          }
+        }
+        action()
+        return false
       },
 
       setDraftTemplate: (template) => set({ draftTemplate: template }),
@@ -344,31 +383,10 @@ export const useTemplateStore = create<TemplateStore>()(
 
       applyTemplate: (templateId) => {
         console.log('Store: applyTemplate called for:', templateId)
-        const state = get()
-        if (state.editorMode === 'chart') {
-          const showNotify = useSettingsStore.getState().showModeChangeNotification
-          const decoState = useDecorationStore.getState()
-          const hasChartDecorations = (decoState.chartShapes?.length || 0) > 0 || (decoState.activeMode === 'chart' && (decoState.shapes?.length || 0) > 0)
-          
-          console.log('Store: applyTemplate intercept check - showNotify:', showNotify, 'hasChartDecorations:', hasChartDecorations, 'showModeChangeConfirm:', state.showModeChangeConfirm)
-          if (state.showModeChangeConfirm) {
-            console.log('Store: applyTemplate - Already confirming, return early')
-            return
-          }
-          if (showNotify && hasChartDecorations) {
-            console.log('Store: applyTemplate - Setting showModeChangeConfirm to true')
-            set({
-              showModeChangeConfirm: true,
-              pendingModeAction: () => {
-                console.log('Store: Executing pending applyTemplate for:', templateId)
-                get().performApplyTemplate(templateId)
-              }
-            })
-            return
-          }
-        }
-        console.log('Store: applyTemplate - Performing applyTemplate immediately')
-        get().performApplyTemplate(templateId)
+        get().requestTemplateTransition(() => {
+          console.log('Store: Performing applyTemplate for:', templateId)
+          get().performApplyTemplate(templateId)
+        })
       },
 
       performApplyTemplate: (templateId) => {
@@ -526,26 +544,11 @@ export const useTemplateStore = create<TemplateStore>()(
 
         // Intercept: switching from chart to template mode (only if user actually has chart decorations to lose)
         if (mode === 'template' && state.editorMode === 'chart') {
-          const showNotify = useSettingsStore.getState().showModeChangeNotification
-          const decoState = useDecorationStore.getState()
-          const hasChartDecorations = (decoState.chartShapes?.length || 0) > 0 || (decoState.activeMode === 'chart' && (decoState.shapes?.length || 0) > 0)
-
-          console.log('Store: setEditorMode intercept check - showNotify:', showNotify, 'hasChartDecorations:', hasChartDecorations, 'showModeChangeConfirm:', state.showModeChangeConfirm)
-          if (state.showModeChangeConfirm) {
-            console.log('Store: setEditorMode - Already confirming, return early')
-            return
-          }
-          if (showNotify && hasChartDecorations) {
-            console.log('Store: setEditorMode - Setting showModeChangeConfirm to true')
-            set({
-              showModeChangeConfirm: true,
-              pendingModeAction: () => {
-                console.log('Store: Executing pending setEditorMode for:', mode)
-                get().performEditorModeChange(mode)
-              }
-            })
-            return
-          }
+          get().requestTemplateTransition(() => {
+            console.log('Store: Performing setEditorMode for:', mode)
+            get().performEditorModeChange(mode)
+          })
+          return
         }
 
         console.log('Store: setEditorMode - Performing mode change immediately')
@@ -880,6 +883,11 @@ if (typeof window !== 'undefined') {
   let prevState = useTemplateStore.getState();
 
   useTemplateStore.subscribe((state) => {
+    // Keep decoration store activeMode synchronized on ALL routes (including /aichat and /editor)
+    if (state.editorMode !== prevState.editorMode && useDecorationStore.persist?.hasHydrated?.()) {
+      useDecorationStore.getState().setActiveMode(state.editorMode);
+    }
+
     // Only run if activeMode is 'template'
     if (useDecorationStore.getState().activeMode !== 'template') {
       prevState = state;

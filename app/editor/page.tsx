@@ -818,15 +818,24 @@ function EditorPageContent() {
   useEffect(() => {
     const handleTabChange = (event: CustomEvent) => {
       const { tab } = event.detail;
+      if (tab.startsWith('tpl_')) {
+        useTemplateStore.getState().requestTemplateTransition(() => {
+          setActiveTab(tab);
+          setMobilePanel(tab);
+          setSidebarView('tools');
+          setLeftSidebarCollapsed(false);
+          useTemplateStore.getState().performEditorModeChange('template');
+        });
+        return;
+      }
+
       setActiveTab(tab);
       setMobilePanel(tab);
       setSidebarView('tools');
       setLeftSidebarCollapsed(false);
-      
+
       // Explicitly sync editor mode if a specific tab is targeted
-      if (tab.startsWith('tpl_')) {
-        setEditorMode('template');
-      } else if (CHART_TABS.some(t => t.id === tab && tab !== 'templates')) {
+      if (CHART_TABS.some(t => t.id === tab && tab !== 'templates')) {
         setEditorMode('chart');
       }
     };
@@ -881,8 +890,10 @@ function EditorPageContent() {
   const handleGoToTemplateMode = () => {
     setShowDimensionDialog(false)
     setDimensionMismatchInfo(null)
-    setEditorMode('template')
-    setActiveTab('tpl_templates')
+    useTemplateStore.getState().requestTemplateTransition(() => {
+      useTemplateStore.getState().performEditorModeChange('template')
+      setActiveTab('tpl_templates')
+    })
   }
 
   // Helper to sync the active dataset/group's cloud metadata when saving a standalone copy
@@ -947,7 +958,8 @@ function EditorPageContent() {
 
       // Save ONLY the active chart snapshot WITHOUT template (prevents other workspace datasets & old sourceIds from leaking)
       const liveStore = useChartStore.getState()
-      const chartDataToSave = prepareChartDataForSave(
+      const chartShapes = JSON.parse(JSON.stringify(useDecorationStore.getState().chartShapes || []))
+      const rawChartData = prepareChartDataForSave(
         liveStore.chartData,
         liveStore.chartMode,
         liveStore.activeDatasetIndex,
@@ -956,11 +968,24 @@ function EditorPageContent() {
         newConversationId,
         true
       )
+      const chartDataToSave = {
+        ...rawChartData,
+        datasets: Array.isArray(rawChartData?.datasets)
+          ? rawChartData.datasets.map((ds: any) => ({
+              ...ds,
+              chartConfig: { ...(ds.chartConfig || {}), decorationShapes: chartShapes }
+            }))
+          : rawChartData?.datasets
+      }
+      const configToSave = {
+        ...JSON.parse(JSON.stringify(liveStore.getActiveChartConfig() || {})),
+        decorationShapes: chartShapes
+      }
       const snapshotResult = await dataService.saveChartSnapshot(
         newConversationId,
         liveStore.chartType,
         chartDataToSave,
-        liveStore.getActiveChartConfig(),
+        configToSave,
         null,  // NO template structure
         null   // NO template content
       )
@@ -1057,7 +1082,8 @@ function EditorPageContent() {
       }
       const newConversationId = response.data.id
       const liveStore = useChartStore.getState()
-      const chartDataToSave = prepareChartDataForSave(
+      const chartShapes = JSON.parse(JSON.stringify(useDecorationStore.getState().chartShapes || []))
+      const rawChartData = prepareChartDataForSave(
         liveStore.chartData,
         liveStore.chartMode,
         liveStore.activeDatasetIndex,
@@ -1066,11 +1092,24 @@ function EditorPageContent() {
         newConversationId,
         true
       )
+      const chartDataToSave = {
+        ...rawChartData,
+        datasets: Array.isArray(rawChartData?.datasets)
+          ? rawChartData.datasets.map((ds: any) => ({
+              ...ds,
+              chartConfig: { ...(ds.chartConfig || {}), decorationShapes: chartShapes }
+            }))
+          : rawChartData?.datasets
+      }
+      const configToSave = {
+        ...JSON.parse(JSON.stringify(liveStore.getActiveChartConfig() || {})),
+        decorationShapes: chartShapes
+      }
       const snapshotResult = await dataService.saveChartSnapshot(
         newConversationId,
         liveStore.chartType,
         chartDataToSave,
-        liveStore.getActiveChartConfig(),
+        configToSave,
         null,  // NO template
         null
       )
@@ -1435,10 +1474,12 @@ function EditorPageContent() {
                       disabled={!hasData}
                       onClick={(e) => {
                         e.stopPropagation();
-                        const templateStore = useTemplateStore.getState();
-                        ensureDefaultFormatSelected(useChartStore.getState().chartType || 'bar');
-                        templateStore.setGenerateMode('format');
-                        templateStore.setEditorMode('template');
+                        useTemplateStore.getState().requestTemplateTransition(() => {
+                          const templateStore = useTemplateStore.getState();
+                          ensureDefaultFormatSelected(useChartStore.getState().chartType || 'bar');
+                          templateStore.setGenerateMode('format');
+                          templateStore.performEditorModeChange('template');
+                        });
                       }} 
                       className={`flex-1 py-1 text-[11px] font-semibold rounded-full transition-colors text-center antialiased subpixel-antialiased ${
                         editorMode === 'template' 
@@ -1714,12 +1755,14 @@ function EditorPageContent() {
                   key={tab.id}
                   onClick={() => {
                     if (tab.id === 'templates') {
-                      const templateStore = useTemplateStore.getState()
-                      ensureDefaultFormatSelected(useChartStore.getState().chartType || 'bar')
-                      templateStore.setGenerateMode('format')
-                      setEditorMode('template')
-                      setMobilePanel('tpl_templates')
-                      setActiveTab('tpl_templates')
+                      useTemplateStore.getState().requestTemplateTransition(() => {
+                        const templateStore = useTemplateStore.getState()
+                        ensureDefaultFormatSelected(useChartStore.getState().chartType || 'bar')
+                        templateStore.setGenerateMode('format')
+                        templateStore.performEditorModeChange('template')
+                        setMobilePanel('tpl_templates')
+                        setActiveTab('tpl_templates')
+                      })
                     } else {
                       setMobilePanel(tab.id)
                     }
@@ -2033,14 +2076,17 @@ function EditorPageContent() {
                     key={tab.id}
                     onClick={() => {
                       if (tab.id === 'templates') {
-                        const templateStore = useTemplateStore.getState()
-                        ensureDefaultFormatSelected(useChartStore.getState().chartType || 'bar')
-                        templateStore.setGenerateMode('format')
-                        templateStore.setEditorMode('template')
-                        setActiveTab('tpl_templates')
-                      } else {
-                        setActiveTab(tab.id)
+                        useTemplateStore.getState().requestTemplateTransition(() => {
+                          const templateStore = useTemplateStore.getState()
+                          ensureDefaultFormatSelected(useChartStore.getState().chartType || 'bar')
+                          templateStore.setGenerateMode('format')
+                          templateStore.performEditorModeChange('template')
+                          setActiveTab('tpl_templates')
+                          setRightSidebarCollapsed(false)
+                        })
+                        return
                       }
+                      setActiveTab(tab.id)
                       setRightSidebarCollapsed(false)
                     }}
                     className={`p-2 rounded-lg flex items-center justify-center w-10 h-10 transition-all duration-200 ${

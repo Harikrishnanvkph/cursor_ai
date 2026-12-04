@@ -10,6 +10,7 @@ import {
     getDefaultConfigForType,
     CustomChartType
 } from "../chart-defaults"
+import { ensurePointIds, sanitizePointMetadataEntry } from "../data-binding/data-normalizer"
 
 
 // Define the shape of the store state needed by this service
@@ -28,7 +29,7 @@ export interface ChartState {
     currentSnapshotId: string | null
     hasJSON: boolean
     originalCloudDimensions: { width: string; height: string } | null
-    datasetBackups: Map<number, { labels: string[], data: any[], backgroundColor: any, borderColor: any, pointImages: any[], pointImageConfig: any[] }>
+    datasetBackups: Map<number, { labels: string[], data: any[], backgroundColor: any, borderColor: any, pointImages: any[], pointImageConfig: any[], pointIds?: string[], pointMetadata?: any[] }>
     legendFilter: { datasets: Record<number, boolean>; slices: Record<number, boolean> }
 }
 
@@ -205,16 +206,20 @@ export class ChartStateService {
 
         // Process datasets to ensure they have mode property set
         const datasetCount = chartData?.datasets?.length || 0;
-        let processedDatasets = chartData?.datasets?.map((ds: any) => {
+        let processedDatasets = chartData?.datasets?.map((ds: any, dsIdx: number) => {
             // Determine inferred mode if not set
             const inferredMode = datasetCount > 1 ? 'grouped' : 'single';
+            const dataLen = Array.isArray(ds.data) ? ds.data.length : 0;
 
             return {
                 ...ds,
                 mode: ds.mode || inferredMode,
                 chartType: ds.chartType || chartType,
-                // Backfill per-dataset chartConfig from top-level config if not present
-                chartConfig: ds.chartConfig || JSON.parse(JSON.stringify(chartConfig)),
+                // Authoritative top-level cloud chartConfig always wins for single-chart loads/reloads;
+                // fall back to ds.chartConfig only for multi-dataset local/unlinked merges
+                chartConfig: (conversationId || datasetCount === 1) && chartConfig
+                    ? JSON.parse(JSON.stringify(chartConfig))
+                    : (ds.chartConfig || JSON.parse(JSON.stringify(chartConfig))),
                 // Assign source title if provided
                 sourceTitle: (name !== undefined && name !== null && name.trim() !== "") ? name : (ds.sourceTitle || "Untitled Chart"),
                 // Explicit conversationId always wins over any stale ds.sourceId baked inside snapshot JSONB;
@@ -224,7 +229,14 @@ export class ChartStateService {
                 // Ensure the dataset owns its labels so they aren't lost
                 sliceLabels: ds.sliceLabels && ds.sliceLabels.length > 0 
                     ? ds.sliceLabels 
-                    : (chartData.labels ? [...chartData.labels] : [])
+                    : (chartData.labels ? [...chartData.labels] : []),
+                // Ensure stable pointIds exist for every data point
+                pointIds: dataLen > 0
+                    ? ensurePointIds(ds.pointIds, dataLen, conversationId || id || ds.sourceId || `ds_${dsIdx}`, true)
+                    : ds.pointIds,
+                ...(Array.isArray(ds.pointMetadata)
+                    ? { pointMetadata: ds.pointMetadata.map((m: any) => sanitizePointMetadataEntry(m)) }
+                    : {})
             };
         }) || [];
 

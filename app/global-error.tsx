@@ -1,44 +1,49 @@
 "use client"
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useMemo } from "react"
+
+const SUPPORT_EMAIL = "support@aichartor.com"
 
 interface GlobalErrorProps {
   error: Error & { digest?: string }
   reset: () => void
 }
 
-// Check if this is a ChunkLoadError (stale webpack chunks)
 function isChunkLoadError(error: Error): boolean {
   return !!(
-    error.name === 'ChunkLoadError' ||
-    error.message?.includes('ChunkLoadError') ||
-    error.message?.includes('Loading chunk') ||
-    error.message?.includes('Failed to fetch dynamically imported module') ||
-    error.stack?.includes('__webpack_require__')
+    error.name === "ChunkLoadError" ||
+    error.message?.includes("ChunkLoadError") ||
+    error.message?.includes("Loading chunk") ||
+    error.message?.includes("Failed to fetch dynamically imported module") ||
+    error.stack?.includes("__webpack_require__")
   )
 }
 
+/**
+ * Root-level Error Boundary fallback. Uses self-contained inline styles so it
+ * stays visually aligned with AIChartor's Slate + Indigo studio palette even if
+ * global stylesheets fail to load.
+ */
 export default function GlobalError({ error, reset }: GlobalErrorProps) {
   const [isAutoRefreshing, setIsAutoRefreshing] = useState(false)
+  const [copiedEmail, setCopiedEmail] = useState(false)
+  const [pageUrl, setPageUrl] = useState("")
   const isChunkError = isChunkLoadError(error)
 
   useEffect(() => {
-    console.error('Global application error:', error)
+    if (typeof window !== "undefined") {
+      setPageUrl(window.location.href)
+    }
+    console.error("Global application error:", error)
 
-    // Auto-refresh for ChunkLoadError - this usually fixes the issue
     if (isChunkError) {
-      // Check if we've already tried refreshing recently to prevent infinite loops
-      const lastRefreshKey = 'chunk_error_last_refresh'
+      const lastRefreshKey = "chunk_error_last_refresh"
       const lastRefresh = sessionStorage.getItem(lastRefreshKey)
       const now = Date.now()
 
-      // Only auto-refresh if we haven't refreshed in the last 10 seconds
-      if (!lastRefresh || now - parseInt(lastRefresh) > 10000) {
-        console.log('ChunkLoadError detected, auto-refreshing...')
+      if (!lastRefresh || now - parseInt(lastRefresh, 10) > 10000) {
         setIsAutoRefreshing(true)
         sessionStorage.setItem(lastRefreshKey, now.toString())
-
-        // Small delay to show the message, then hard refresh
         setTimeout(() => {
           window.location.reload()
         }, 1500)
@@ -46,34 +51,74 @@ export default function GlobalError({ error, reset }: GlobalErrorProps) {
     }
   }, [error, isChunkError])
 
-  // Show a simple loading state for chunk errors that are auto-refreshing
+  const mailtoHref = useMemo(() => {
+    const subject = `Bug Report: Critical Application Error (${error.name || "Error"})`
+    const body = [
+      "Hi AIChartor Support Team,",
+      "",
+      "I encountered a critical error while using AIChartor:",
+      `Page URL: ${pageUrl || "(unknown)"}`,
+      `Error: ${error.name || "Error"}: ${error.message || "(no message)"}`,
+      error.digest ? `Error ID: ${error.digest}` : null,
+      "",
+      "Steps before this happened:",
+      "- ",
+    ]
+      .filter((line): line is string => line !== null)
+      .join("\n")
+
+    return `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(
+      subject
+    )}&body=${encodeURIComponent(body)}`
+  }, [pageUrl, error.name, error.message, error.digest])
+
+  const handleCopyEmail = () => {
+    if (typeof navigator === "undefined" || !navigator.clipboard) return
+    void navigator.clipboard.writeText(SUPPORT_EMAIL)
+    setCopiedEmail(true)
+    setTimeout(() => setCopiedEmail(false), 2000)
+  }
+
   if (isChunkError && isAutoRefreshing) {
     return (
-      <html>
-        <body style={{
-          minHeight: '100vh',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          backgroundColor: '#f9fafb',
-          fontFamily: 'system-ui, -apple-system, sans-serif'
-        }}>
-          <div style={{ textAlign: 'center', padding: '2rem' }}>
-            <div style={{
-              width: '40px',
-              height: '40px',
-              border: '3px solid #e5e7eb',
-              borderTopColor: '#3b82f6',
-              borderRadius: '50%',
-              animation: 'spin 1s linear infinite',
-              margin: '0 auto 1rem'
-            }} />
+      <html lang="en">
+        <body
+          style={{
+            margin: 0,
+            minHeight: "100vh",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: "#ffffff",
+            fontFamily:
+              "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+          }}
+        >
+          <div style={{ textAlign: "center", padding: "2rem" }}>
+            <div
+              style={{
+                width: "40px",
+                height: "40px",
+                border: "3px solid #e2e8f0",
+                borderTopColor: "#4f46e5",
+                borderRadius: "50%",
+                animation: "spin 0.9s linear infinite",
+                margin: "0 auto 1rem",
+              }}
+            />
             <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
-            <h2 style={{ fontSize: '1.25rem', fontWeight: 600, color: '#111827', marginBottom: '0.5rem' }}>
-              Refreshing...
+            <h2
+              style={{
+                fontSize: "1.125rem",
+                fontWeight: 600,
+                color: "#0f172a",
+                margin: "0 0 0.35rem",
+              }}
+            >
+              Updating Application...
             </h2>
-            <p style={{ color: '#6b7280', fontSize: '0.875rem' }}>
-              Updating application resources
+            <p style={{ color: "#64748b", fontSize: "0.875rem", margin: 0 }}>
+              Refreshing resources so everything loads cleanly.
             </p>
           </div>
         </body>
@@ -82,136 +127,237 @@ export default function GlobalError({ error, reset }: GlobalErrorProps) {
   }
 
   return (
-    <html>
-      <body style={{
-        minHeight: '100vh',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: '#f9fafb',
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-        padding: '1rem'
-      }}>
-        <div style={{
-          maxWidth: '28rem',
-          width: '100%',
-          backgroundColor: 'white',
-          borderRadius: '0.75rem',
-          boxShadow: '0 1px 3px rgba(0,0,0,0.1)',
-          padding: '2rem'
-        }}>
-          <div style={{ textAlign: 'center', marginBottom: '1.5rem' }}>
-            <div style={{
-              width: '4rem',
-              height: '4rem',
-              borderRadius: '50%',
-              backgroundColor: isChunkError ? '#fef3c7' : '#fee2e2',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              margin: '0 auto 1rem'
-            }}>
-              <svg
-                width="32"
-                height="32"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke={isChunkError ? '#d97706' : '#dc2626'}
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-                <line x1="12" y1="9" x2="12" y2="13" />
-                <line x1="12" y1="17" x2="12.01" y2="17" />
-              </svg>
+    <html lang="en">
+      <body
+        style={{
+          margin: 0,
+          minHeight: "100vh",
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: "#f8fafc",
+          backgroundImage:
+            "linear-gradient(rgba(148,163,184,0.08) 1px, transparent 1px), linear-gradient(90deg, rgba(148,163,184,0.08) 1px, transparent 1px)",
+          backgroundSize: "60px 60px",
+          fontFamily:
+            "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+          color: "#0f172a",
+          padding: "1.5rem",
+          boxSizing: "border-box",
+        }}
+      >
+        <div
+          style={{
+            maxWidth: "32rem",
+            width: "100%",
+            backgroundColor: "#ffffff",
+            border: "1px solid #e2e8f0",
+            borderRadius: "1rem",
+            boxShadow: "0 10px 30px rgba(15, 23, 42, 0.06)",
+            padding: "2rem",
+            boxSizing: "border-box",
+          }}
+        >
+          <div style={{ textAlign: "center", marginBottom: "1.5rem" }}>
+            <div
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "0.45rem",
+                padding: "0.25rem 0.75rem",
+                borderRadius: "9999px",
+                backgroundColor: isChunkError ? "#fffbeb" : "#fff1f2",
+                border: isChunkError ? "1px solid #fde68a" : "1px solid #fecdd3",
+                color: isChunkError ? "#b45309" : "#be123c",
+                fontSize: "0.75rem",
+                fontWeight: 600,
+                marginBottom: "1rem",
+              }}
+            >
+              <span
+                style={{
+                  width: "6px",
+                  height: "6px",
+                  borderRadius: "50%",
+                  backgroundColor: isChunkError ? "#f59e0b" : "#f43f5e",
+                }}
+              />
+              {isChunkError ? "Update Required" : "Unexpected Error"}
             </div>
-            <h1 style={{ fontSize: '1.5rem', fontWeight: 700, color: '#111827', marginBottom: '0.5rem' }}>
-              {isChunkError ? 'Update Required' : 'Critical Error'}
+
+            <h1
+              style={{
+                fontSize: "1.5rem",
+                fontWeight: 600,
+                letterSpacing: "-0.02em",
+                color: "#0f172a",
+                margin: "0 0 0.5rem",
+              }}
+            >
+              {isChunkError ? "A quick refresh is needed" : "Something went wrong"}
             </h1>
-            <p style={{ color: '#6b7280', fontSize: '0.875rem' }}>
+            <p
+              style={{
+                color: "#64748b",
+                fontSize: "0.875rem",
+                lineHeight: 1.5,
+                margin: 0,
+              }}
+            >
               {isChunkError
-                ? 'The application needs to refresh to load updated resources.'
-                : 'The application encountered a critical error.'}
+                ? "A newer version of AIChartor is ready. Refreshing will reload updated application files."
+                : "AIChartor encountered an unexpected error. Try reloading, or email our support team if this keeps happening."}
             </p>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+          <div
+            style={{
+              display: "flex",
+              gap: "0.75rem",
+              flexWrap: "wrap",
+              justifyContent: "center",
+              marginBottom: "1.25rem",
+            }}
+          >
             <button
-              onClick={() => window.location.reload()}
+              type="button"
+              onClick={() => (isChunkError ? window.location.reload() : reset())}
               style={{
-                width: '100%',
-                padding: '0.75rem 1rem',
-                backgroundColor: '#3b82f6',
-                color: 'white',
-                border: 'none',
-                borderRadius: '0.5rem',
-                fontSize: '0.875rem',
-                fontWeight: 500,
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '0.5rem'
+                padding: "0.625rem 1.25rem",
+                background:
+                  "linear-gradient(90deg, #2563eb 0%, #4f46e5 55%, #4338ca 100%)",
+                color: "#ffffff",
+                border: "none",
+                borderRadius: "9999px",
+                fontSize: "0.875rem",
+                fontWeight: 600,
+                cursor: "pointer",
               }}
             >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <polyline points="23 4 23 10 17 10" />
-                <polyline points="1 20 1 14 7 14" />
-                <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
-              </svg>
-              Refresh Page
+              {isChunkError ? "Refresh Page" : "Try Again"}
             </button>
 
             <button
-              onClick={() => window.location.href = '/'}
+              type="button"
+              onClick={() => (window.location.href = "/")}
               style={{
-                width: '100%',
-                padding: '0.75rem 1rem',
-                backgroundColor: 'white',
-                color: '#374151',
-                border: '1px solid #d1d5db',
-                borderRadius: '0.5rem',
-                fontSize: '0.875rem',
+                padding: "0.625rem 1.25rem",
+                backgroundColor: "#ffffff",
+                color: "#334155",
+                border: "1px solid #e2e8f0",
+                borderRadius: "9999px",
+                fontSize: "0.875rem",
                 fontWeight: 500,
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '0.5rem'
+                cursor: "pointer",
               }}
             >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-                <polyline points="9 22 9 12 15 12 15 22" />
-              </svg>
               Go Home
             </button>
           </div>
 
-          {process.env.NODE_ENV === 'development' && (
-            <details style={{ marginTop: '1.5rem', paddingTop: '1rem', borderTop: '1px solid #e5e7eb' }}>
-              <summary style={{
-                cursor: 'pointer',
-                fontSize: '0.75rem',
-                color: '#6b7280',
-                marginBottom: '0.5rem'
-              }}>
-                Error Details (Development)
+          {/* Support Mail Box */}
+          <div
+            style={{
+              backgroundColor: "#f8fafc",
+              border: "1px solid #e2e8f0",
+              borderRadius: "0.75rem",
+              padding: "0.875rem 1rem",
+              display: "flex",
+              flexDirection: "column",
+              gap: "0.625rem",
+            }}
+          >
+            <div style={{ fontSize: "0.8125rem", fontWeight: 600, color: "#0f172a" }}>
+              Need help? Contact Support
+            </div>
+            <p
+              style={{
+                fontSize: "0.75rem",
+                color: "#64748b",
+                margin: 0,
+                lineHeight: 1.45,
+              }}
+            >
+              Write to{" "}
+              <a
+                href={mailtoHref}
+                style={{ color: "#4f46e5", fontWeight: 600, textDecoration: "none" }}
+              >
+                {SUPPORT_EMAIL}
+              </a>{" "}
+              with what happened and we&apos;ll help resolve it promptly.
+            </p>
+            <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+              <a
+                href={mailtoHref}
+                style={{
+                  padding: "0.45rem 0.875rem",
+                  backgroundColor: "#4f46e5",
+                  color: "#ffffff",
+                  borderRadius: "0.5rem",
+                  fontSize: "0.75rem",
+                  fontWeight: 600,
+                  textDecoration: "none",
+                }}
+              >
+                Email Support
+              </a>
+              <button
+                type="button"
+                onClick={handleCopyEmail}
+                style={{
+                  padding: "0.45rem 0.75rem",
+                  backgroundColor: "#ffffff",
+                  color: "#334155",
+                  border: "1px solid #e2e8f0",
+                  borderRadius: "0.5rem",
+                  fontSize: "0.75rem",
+                  fontWeight: 500,
+                  cursor: "pointer",
+                }}
+              >
+                {copiedEmail ? "Email Copied" : "Copy Support Email"}
+              </button>
+            </div>
+          </div>
+
+          {(error.digest || process.env.NODE_ENV === "development") && (
+            <details
+              style={{
+                marginTop: "1.25rem",
+                paddingTop: "1rem",
+                borderTop: "1px solid #f1f5f9",
+              }}
+            >
+              <summary
+                style={{
+                  cursor: "pointer",
+                  fontSize: "0.75rem",
+                  color: "#64748b",
+                  fontWeight: 500,
+                }}
+              >
+                Technical Details{error.digest ? ` (ID: ${error.digest})` : ""}
               </summary>
-              <div style={{
-                backgroundColor: '#f3f4f6',
-                padding: '0.75rem',
-                borderRadius: '0.375rem',
-                fontSize: '0.75rem',
-                fontFamily: 'monospace',
-                overflow: 'auto'
-              }}>
-                <div style={{ color: '#dc2626', fontWeight: 600, marginBottom: '0.25rem' }}>
+              <div
+                style={{
+                  marginTop: "0.5rem",
+                  backgroundColor: "#f8fafc",
+                  border: "1px solid #e2e8f0",
+                  padding: "0.75rem",
+                  borderRadius: "0.5rem",
+                  fontSize: "0.75rem",
+                  fontFamily: "monospace",
+                  overflow: "auto",
+                  maxHeight: "11rem",
+                }}
+              >
+                <div style={{ color: "#dc2626", fontWeight: 600, marginBottom: "0.25rem" }}>
                   {error.name}: {error.message}
                 </div>
-                {error.stack && (
-                  <pre style={{ whiteSpace: 'pre-wrap', color: '#374151', margin: 0 }}>
+                {process.env.NODE_ENV === "development" && error.stack && (
+                  <pre style={{ whiteSpace: "pre-wrap", color: "#475569", margin: 0 }}>
                     {error.stack}
                   </pre>
                 )}
@@ -223,4 +369,3 @@ export default function GlobalError({ error, reset }: GlobalErrorProps) {
     </html>
   )
 }
-

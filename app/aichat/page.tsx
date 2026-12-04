@@ -22,6 +22,7 @@ import { useFormatGalleryStore } from "@/lib/stores/format-gallery-store"
 import { useChartStyleStore } from "@/lib/stores/chart-style-store"
 import { useSettingsStore } from "@/lib/stores/settings-store"
 import { useUIStore } from "@/lib/stores/ui-store"
+import { useDecorationStore } from "@/lib/stores/decoration-store"
 import { useChartActions } from "@/lib/hooks/use-chart-actions"
 import { useChartExport } from "@/lib/hooks/use-chart-export"
 import { useZoomPan } from "@/lib/hooks/use-zoom-pan"
@@ -633,7 +634,8 @@ function AiChatPageContent() {
       }
       const newConversationId = response.data.id
       const liveStore = useChartStore.getState()
-      const chartDataToSave = prepareChartDataForSave(
+      const chartShapes = JSON.parse(JSON.stringify(useDecorationStore.getState().chartShapes || []))
+      const rawChartData = prepareChartDataForSave(
         liveStore.chartData,
         liveStore.chartMode,
         liveStore.activeDatasetIndex,
@@ -642,11 +644,24 @@ function AiChatPageContent() {
         newConversationId,
         true
       )
+      const chartDataToSave = {
+        ...rawChartData,
+        datasets: Array.isArray(rawChartData?.datasets)
+          ? rawChartData.datasets.map((ds: any) => ({
+              ...ds,
+              chartConfig: { ...(ds.chartConfig || {}), decorationShapes: chartShapes }
+            }))
+          : rawChartData?.datasets
+      }
+      const configToSave = {
+        ...JSON.parse(JSON.stringify(liveStore.getActiveChartConfig() || {})),
+        decorationShapes: chartShapes
+      }
       const snapshotResult = await dataService.saveChartSnapshot(
         newConversationId,
         liveStore.chartType,
         chartDataToSave,
-        liveStore.getActiveChartConfig(),
+        configToSave,
         null,
         null
       )
@@ -735,7 +750,8 @@ function AiChatPageContent() {
       }
       const newConversationId = response.data.id
       const liveStore = useChartStore.getState()
-      const chartDataToSave = prepareChartDataForSave(
+      const chartShapes = JSON.parse(JSON.stringify(useDecorationStore.getState().chartShapes || []))
+      const rawChartData = prepareChartDataForSave(
         liveStore.chartData,
         liveStore.chartMode,
         liveStore.activeDatasetIndex,
@@ -744,11 +760,24 @@ function AiChatPageContent() {
         newConversationId,
         true
       )
+      const chartDataToSave = {
+        ...rawChartData,
+        datasets: Array.isArray(rawChartData?.datasets)
+          ? rawChartData.datasets.map((ds: any) => ({
+              ...ds,
+              chartConfig: { ...(ds.chartConfig || {}), decorationShapes: chartShapes }
+            }))
+          : rawChartData?.datasets
+      }
+      const configToSave = {
+        ...JSON.parse(JSON.stringify(liveStore.getActiveChartConfig() || {})),
+        decorationShapes: chartShapes
+      }
       const snapshotResult = await dataService.saveChartSnapshot(
         newConversationId,
         liveStore.chartType,
         chartDataToSave,
-        liveStore.getActiveChartConfig(),
+        configToSave,
         null,
         null
       )
@@ -1070,10 +1099,18 @@ function AiChatPageContent() {
   // Universal Gallery views (accessible across Desktop, Tablet, and Mobile)
   if (isGalleryOpen) {
     return (
-      <FormatGallery
-        leftSidebarOpen={leftSidebarOpen}
-        setLeftSidebarOpen={setLeftSidebarOpen}
-      />
+      <>
+        <FormatGallery
+          leftSidebarOpen={leftSidebarOpen}
+          setLeftSidebarOpen={setLeftSidebarOpen}
+        />
+        <ModeChangeConfirmDialog
+          open={showModeChangeConfirm}
+          onOpenChange={setModeChangeConfirm}
+          onConfirm={confirmModeChange}
+          onCancel={cancelModeChange}
+        />
+      </>
     )
   }
 

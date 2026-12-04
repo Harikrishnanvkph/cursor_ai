@@ -374,9 +374,9 @@ function getDefaultImageConfig(chartType) {
     borderWidth: 3,
     borderColor: "#ffffff",
     offset: 40,
-    fillSlice: false,
-    fillBar: false,
-    imageFit: 'cover'
+    fillSlice: true,
+    fillBar: true,
+    imageFit: 'contain'
   };
 }
 

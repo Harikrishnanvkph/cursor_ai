@@ -2885,10 +2885,13 @@ function ensureGoogleFontPreconnect() {
 }
 
 /**
- * Ensures a Google Font stylesheet is injected and loaded into the browser.
- * Safe to call repeatedly; uses a cache to avoid redundant DOM operations.
+ * Ensures a Google Font stylesheet is injected with CORS headers and loaded for the requested weight/style.
  */
-export async function ensureGoogleFontLoaded(fontInput?: string): Promise<boolean> {
+export async function ensureGoogleFontLoaded(
+  fontInput?: string,
+  weight?: string | number,
+  fontStyle?: string
+): Promise<boolean> {
   if (typeof window === 'undefined' || !fontInput || fontInput === 'default') {
     return true
   }
@@ -2899,9 +2902,11 @@ export async function ensureGoogleFontLoaded(fontInput?: string): Promise<boolea
   }
 
   const fontName = font.googleFontName
-  const cacheKey = fontName.toLowerCase()
+  const normWeight = weight !== undefined && weight !== '' ? normalizeFontWeight(weight) : '400'
+  const normStyle = fontStyle === 'italic' ? 'italic' : 'normal'
+  const faceKey = `${fontName.toLowerCase()}:${normWeight}:${normStyle}`
 
-  if (loadedFontsCache.has(cacheKey)) {
+  if (loadedFontsCache.has(faceKey)) {
     return true
   }
 
@@ -2909,10 +2914,17 @@ export async function ensureGoogleFontLoaded(fontInput?: string): Promise<boolea
     ensureGoogleFontPreconnect()
 
     const linkId = `google-font-${font.id}`
-    if (!document.getElementById(linkId)) {
+    const existing = document.getElementById(linkId) as HTMLLinkElement | null
+    if (existing) {
+      // Ensure crossOrigin="anonymous" so html2canvas/modern-screenshot can read cssRules without SecurityError
+      if (!existing.crossOrigin) {
+        existing.crossOrigin = 'anonymous'
+      }
+    } else {
       const link = document.createElement('link')
       link.id = linkId
       link.rel = 'stylesheet'
+      link.crossOrigin = 'anonymous'
       const encodedName = encodeURIComponent(fontName).replace(/%20/g, '+')
       if (font.weights && font.weights.length > 0) {
         link.href = `https://fonts.googleapis.com/css2?family=${encodedName}:wght@${font.weights.join(';')}&display=swap`
@@ -2922,15 +2934,18 @@ export async function ensureGoogleFontLoaded(fontInput?: string): Promise<boolea
       document.head.appendChild(link)
     }
 
-    // Await document.fonts readiness for this specific family
+    // Load the requested weight/style face (fallback to 400 if italic/weight unavailable)
     if ('fonts' in document && typeof (document.fonts as any).load === 'function') {
+      const spec = `${normStyle === 'italic' ? 'italic ' : ''}${normWeight} 16px "${fontName}"`
       await Promise.race([
-        (document.fonts as any).load(`16px "${fontName}"`),
-        new Promise(resolve => setTimeout(resolve, 1500)) // 1.5s timeout safety
+        (document.fonts as any).load(spec).then((loaded: any[]) =>
+          loaded?.length ? loaded : (document.fonts as any).load(`16px "${fontName}"`)
+        ),
+        new Promise(resolve => setTimeout(resolve, 1500))
       ])
     }
 
-    loadedFontsCache.add(cacheKey)
+    loadedFontsCache.add(faceKey)
     return true
   } catch (err) {
     console.warn(`[Typography] Failed to load Google Font "${fontName}":`, err)
@@ -2944,5 +2959,26 @@ export async function ensureGoogleFontLoaded(fontInput?: string): Promise<boolea
 export async function ensureFontsLoaded(fonts: (string | undefined)[]): Promise<void> {
   const promises = fonts.filter(Boolean).map(f => ensureGoogleFontLoaded(f))
   await Promise.all(promises)
+}
+
+/** Preload all Google Font families and weight/style variants referenced by format zones. */
+export function ensureZoneFontsLoaded(zones: readonly unknown[]): void {
+  const tasks: Promise<boolean>[] = []
+  const seen = new Set<string>()
+  const queue = (family?: string, weight?: string | number, style?: string) => {
+    if (!family || typeof family !== 'string') return
+    const key = `${family}|${weight ?? ''}|${style ?? ''}`
+    if (seen.has(key)) return
+    seen.add(key)
+    tasks.push(ensureGoogleFontLoaded(family, weight, style))
+  }
+  for (const z of zones) {
+    const s = (z as any)?.style
+    if (!s) continue
+    queue(s.fontFamily, s.fontWeight, s.fontStyle)
+    queue(s.valueFontFamily, s.valueFontWeight, s.valueFontStyle)
+    queue(s.labelFontFamily, '400', 'normal')
+  }
+  if (tasks.length > 0) void Promise.all(tasks)
 }
 

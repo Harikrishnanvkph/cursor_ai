@@ -221,12 +221,14 @@ export function ConfigSidebar({ variant = "default" }: { variant?: "default" | "
                 >Chart</button>
                 <button
                   onClick={() => {
-                    if (!useFormatGalleryStore.getState().selectedFormatId) {
-                      ensureDefaultFormatSelected(chartType || 'bar')
-                      setActiveSidebarTab('templates')
-                    }
-                    useTemplateStore.getState().setGenerateMode('format')
-                    setEditorMode('template')
+                    useTemplateStore.getState().requestTemplateTransition(() => {
+                      if (!useFormatGalleryStore.getState().selectedFormatId) {
+                        ensureDefaultFormatSelected(chartType || 'bar')
+                        setActiveSidebarTab('templates')
+                      }
+                      useTemplateStore.getState().setGenerateMode('format')
+                      useTemplateStore.getState().performEditorModeChange('template')
+                    })
                   }}
                   className={
                     isModern
@@ -276,37 +278,41 @@ export function ConfigSidebar({ variant = "default" }: { variant?: "default" | "
               <div className="flex flex-col items-center gap-1.5">
                 <Switch
                   id="fill-toggle"
+                  size="sm"
                   checked={fillArea}
                   onCheckedChange={handleToggleFillArea}
-                  className={isModern ? undefined : "scale-75 data-[state=unchecked]:bg-input/50"}
+                  className={isModern ? undefined : "data-[state=unchecked]:bg-input/50"}
                 />
                 <Label htmlFor="fill-toggle" className={isModern ? "text-[11px] font-medium text-slate-600 cursor-pointer" : "text-xs text-gray-600"}>Fill</Label>
               </div>
               <div className="flex flex-col items-center gap-1.5">
                 <Switch
                   id="border-toggle"
+                  size="sm"
                   checked={showBorder}
                   onCheckedChange={(checked) => handleToggleShowBorder(checked)}
                   disabled={!fillArea}
-                  className={isModern ? undefined : "scale-75 data-[state=unchecked]:bg-input/50"}
+                  className={isModern ? undefined : "data-[state=unchecked]:bg-input/50"}
                 />
                 <Label htmlFor="border-toggle" className={isModern ? "text-[11px] font-medium text-slate-600 cursor-pointer" : "text-xs text-gray-600"}>Border</Label>
               </div>
               <div className="flex flex-col items-center gap-1.5">
                 <Switch
                   id="show-images-toggle"
+                  size="sm"
                   checked={showImages}
                   onCheckedChange={handleToggleShowImages}
-                  className={isModern ? undefined : "scale-75 data-[state=unchecked]:bg-input/50"}
+                  className={isModern ? undefined : "data-[state=unchecked]:bg-input/50"}
                 />
                 <Label htmlFor="show-images-toggle" className={isModern ? "text-[11px] font-medium text-slate-600 cursor-pointer" : "text-xs text-gray-600"}>Image</Label>
               </div>
               <div className="flex flex-col items-center gap-1.5">
                 <Switch
                   id="show-labels-toggle"
+                  size="sm"
                   checked={showLabels}
                   onCheckedChange={toggleShowLabels}
-                  className={isModern ? undefined : "scale-75 data-[state=unchecked]:bg-input/50"}
+                  className={isModern ? undefined : "data-[state=unchecked]:bg-input/50"}
                 />
                 <Label htmlFor="show-labels-toggle" className={isModern ? "text-[11px] font-medium text-slate-600 cursor-pointer" : "text-xs text-gray-600"}>Label</Label>
               </div>
