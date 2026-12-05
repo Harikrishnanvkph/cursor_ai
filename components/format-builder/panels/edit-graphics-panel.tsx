@@ -2,17 +2,22 @@
 
 import React from 'react'
 import {
+  ArrowDown,
   ArrowDownToLine,
+  ArrowUp,
   ArrowUpToLine,
   Copy,
   CopyPlus,
   Eye,
   EyeOff,
+  Group,
   Lock,
   Trash2,
   Unlock,
   X,
 } from 'lucide-react'
+import { toast } from 'sonner'
+import { useFormatBuilder } from '../format-builder-context'
 import { useDecorationStore, type DecorationShape } from '@/lib/stores/decoration-store'
 import { DataBindingPopover } from '@/components/data-binding'
 import {
@@ -152,8 +157,11 @@ export function EditGraphicsPanel() {
     duplicateShapeIncrementRank,
     toggleLock,
     bringToFront,
+    bringForward,
+    sendBackward,
     sendToBack,
   } = useDecorationStore()
+  const { createGroupFromSelection } = useFormatBuilder()
 
   const selectedShape = shapes.find((s) => s.id === selectedShapeId) || null
   const isBound = shapeHasAnyBinding(selectedShape)
@@ -188,17 +196,40 @@ export function EditGraphicsPanel() {
               Clear
             </button>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              removeShapes(selectedShapeIds)
-              clearMultiSelect()
-            }}
-            className="w-full h-6 rounded bg-red-500/20 hover:bg-red-500/30 border border-red-500/35 text-red-300 text-[10px] font-semibold inline-flex items-center justify-center gap-1 transition-colors"
-          >
-            <Trash2 className="w-3 h-3" />
-            Delete {selectedShapeIds.length} Graphics
-          </button>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                const gid = createGroupFromSelection()
+                if (gid) toast.success('Grouped selected graphics')
+              }}
+              className="h-6 rounded bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/35 text-sky-300 text-[10px] font-semibold inline-flex items-center justify-center gap-1 transition-colors"
+            >
+              <Group className="w-3 h-3" />
+              Group (Ctrl+G)
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const unlockedIds = selectedShapeIds.filter(
+                  id => !shapes.find(s => s.id === id)?.locked
+                )
+                if (unlockedIds.length < selectedShapeIds.length) {
+                  toast.info('Locked items were kept — unlock before deleting')
+                }
+                if (unlockedIds.length > 0) {
+                  removeShapes(unlockedIds)
+                  if (unlockedIds.length === selectedShapeIds.length) {
+                    clearMultiSelect()
+                  }
+                }
+              }}
+              className="h-6 rounded bg-red-500/20 hover:bg-red-500/30 border border-red-500/35 text-red-300 text-[10px] font-semibold inline-flex items-center justify-center gap-1 transition-colors"
+            >
+              <Trash2 className="w-3 h-3" />
+              Delete ({selectedShapeIds.length})
+            </button>
+          </div>
         </div>
       )}
 
@@ -226,9 +257,19 @@ export function EditGraphicsPanel() {
             {selectedShape && (
               <button
                 type="button"
-                onClick={() => removeShape(selectedShape.id)}
-                className="h-7 w-7 flex items-center justify-center bg-gray-800 hover:bg-red-500/20 text-gray-400 hover:text-red-400 rounded border border-gray-700 shrink-0"
-                title="Delete graphic"
+                onClick={() => {
+                  if (selectedShape.locked) {
+                    toast.info('Object is locked — unlock before deleting')
+                    return
+                  }
+                  removeShape(selectedShape.id)
+                }}
+                className={`h-7 w-7 flex items-center justify-center bg-gray-800 rounded border border-gray-700 shrink-0 ${
+                  selectedShape.locked
+                    ? 'text-gray-600 cursor-not-allowed'
+                    : 'hover:bg-red-500/20 text-gray-400 hover:text-red-400'
+                }`}
+                title={selectedShape.locked ? 'Unlock before deleting' : 'Delete graphic'}
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
@@ -246,14 +287,14 @@ export function EditGraphicsPanel() {
         <div className="bg-gray-800/40 rounded-lg p-2.5 space-y-3 border border-gray-800">
           {/* Quick & Layer Actions */}
           <div className="space-y-1.5">
-            <div className="grid grid-cols-5 gap-1">
+            <div className="grid grid-cols-7 gap-1">
               <button
                 type="button"
-                onClick={() => updateShape(selectedShape.id, { visible: !selectedShape.visible })}
+                onClick={() => updateShape(selectedShape.id, { visible: selectedShape.visible === false })}
                 className="h-7 flex items-center justify-center bg-gray-800 hover:bg-gray-700 text-gray-300 rounded border border-gray-700"
-                title={selectedShape.visible ? 'Hide' : 'Show'}
+                title={selectedShape.visible !== false ? 'Hide' : 'Show'}
               >
-                {selectedShape.visible ? (
+                {selectedShape.visible !== false ? (
                   <Eye className="w-3.5 h-3.5" />
                 ) : (
                   <EyeOff className="w-3.5 h-3.5 text-gray-500" />
@@ -262,11 +303,15 @@ export function EditGraphicsPanel() {
               <button
                 type="button"
                 onClick={() => toggleLock(selectedShape.id)}
-                className="h-7 flex items-center justify-center bg-gray-800 hover:bg-gray-700 text-gray-300 rounded border border-gray-700"
+                className={`h-7 flex items-center justify-center rounded border ${
+                  selectedShape.locked
+                    ? 'bg-amber-500/15 border-amber-500/40 text-amber-400 hover:bg-amber-500/25'
+                    : 'bg-gray-800 hover:bg-gray-700 text-gray-300 border-gray-700'
+                }`}
                 title={selectedShape.locked ? 'Unlock' : 'Lock'}
               >
                 {selectedShape.locked ? (
-                  <Lock className="w-3.5 h-3.5 text-amber-400" />
+                  <Lock className="w-3.5 h-3.5" />
                 ) : (
                   <Unlock className="w-3.5 h-3.5" />
                 )}
@@ -286,6 +331,22 @@ export function EditGraphicsPanel() {
                 title="Bring to Front"
               >
                 <ArrowUpToLine className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => bringForward(selectedShape.id)}
+                className="h-7 flex items-center justify-center bg-gray-800 hover:bg-gray-700 text-gray-300 rounded border border-gray-700"
+                title="Bring Forward"
+              >
+                <ArrowUp className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => sendBackward(selectedShape.id)}
+                className="h-7 flex items-center justify-center bg-gray-800 hover:bg-gray-700 text-gray-300 rounded border border-gray-700"
+                title="Send Backward"
+              >
+                <ArrowDown className="w-3.5 h-3.5" />
               </button>
               <button
                 type="button"

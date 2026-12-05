@@ -1,24 +1,9 @@
 "use client"
 
 import React, { useCallback, useEffect, useRef, useState } from "react"
-import { hasExceededDragThreshold, magneticSnap, resizeRectWithAspect } from "@/lib/format-image-shapes"
+import { hasExceededDragThreshold, magneticSnap, resizeRectFree, resizeRectWithAspect } from "@/lib/format-image-shapes"
 
-function inferEdgeHandle(width: number, height: number, px: number, py: number): ResizeHandle | null {
-  const hs = Math.max(3, Math.min(8, Math.floor(Math.min(width, height) * 0.2)))
-  const nearLeft = px <= hs
-  const nearRight = px >= width - hs
-  const nearTop = py <= hs
-  const nearBottom = py >= height - hs
-  if (nearLeft && nearTop) return "nw"
-  if (nearRight && nearTop) return "ne"
-  if (nearLeft && nearBottom) return "sw"
-  if (nearRight && nearBottom) return "se"
-  if (nearLeft) return "w"
-  if (nearRight) return "e"
-  if (nearTop) return "n"
-  if (nearBottom) return "s"
-  return null
-}
+export type ResizeHandle = "nw" | "ne" | "sw" | "se" | "n" | "e" | "s" | "w"
 
 function getResizeCursor(handle: ResizeHandle): string {
   switch (handle) {
@@ -37,8 +22,6 @@ function getResizeCursor(handle: ResizeHandle): string {
   }
 }
 
-export type ResizeHandle = "nw" | "ne" | "sw" | "se" | "n" | "e" | "s" | "w"
-
 export interface DraggableResizableProps {
   x: number
   y: number
@@ -54,9 +37,16 @@ export interface DraggableResizableProps {
   scale?: number
   selected?: boolean
   disabled?: boolean
-  onSelect?: () => void
+  locked?: boolean
+  onSelect?: (e: React.MouseEvent) => boolean | void
   onInteractionStart?: () => void
+  onInteractionEnd?: () => void
   onContextMenu?: (e: React.MouseEvent) => void
+  snapRect?: (
+    rect: { x: number; y: number; width: number; height: number },
+    mode: 'move' | ResizeHandle,
+    modifiers: { altKey: boolean; aspectRatio?: number }
+  ) => { x: number; y: number; width: number; height: number } | null
   onChange: (rect: { x: number; y: number; width: number; height: number }) => void
   children?: React.ReactNode
   className?: string
@@ -78,9 +68,12 @@ export function DraggableResizable({
   scale = 1,
   selected = true,
   disabled = false,
+  locked = false,
   onSelect,
   onInteractionStart,
+  onInteractionEnd,
   onContextMenu,
+  snapRect,
   onChange,
   children,
   className,
@@ -130,22 +123,26 @@ export function DraggableResizable({
     if (disabled || e.button !== 0) return
     e.stopPropagation()
     e.preventDefault()
-    onSelect?.()
-    const elRect = containerRef.current!.getBoundingClientRect()
-    const inferredHandle = inferEdgeHandle(elRect.width, elRect.height, e.clientX - elRect.left, e.clientY - elRect.top)
-    beginGesture(e, inferredHandle)
+    // Select-first: unselected elements only select on click without initiating move/resize
+    if (!selected) {
+      onSelect?.(e)
+      return
+    }
+    if (onSelect?.(e) === false) return
+    if (locked) return
+    beginGesture(e, null)
   }
 
   const onMouseDownResize = (handle: ResizeHandle) => (e: React.MouseEvent) => {
-    if (disabled || e.button !== 0) return
+    if (disabled || locked || e.button !== 0) return
     e.stopPropagation()
     e.preventDefault()
-    onSelect?.()
+    if (!selected) onSelect?.(e)
     beginGesture(e, handle)
   }
 
-  const latestRef = useRef({ clampRect, emitIfChanged, bounds, grid, scale, minWidth, minHeight, aspectRatio, onChange, onInteractionStart })
-  latestRef.current = { clampRect, emitIfChanged, bounds, grid, scale, minWidth, minHeight, aspectRatio, onChange, onInteractionStart }
+  const latestRef = useRef({ clampRect, emitIfChanged, bounds, grid, scale, minWidth, minHeight, aspectRatio, onChange, onInteractionStart, onInteractionEnd, snapRect })
+  latestRef.current = { clampRect, emitIfChanged, bounds, grid, scale, minWidth, minHeight, aspectRatio, onChange, onInteractionStart, onInteractionEnd, snapRect }
 
   const computeAndEmit = useCallback((clientX: number, clientY: number, ctrlKey: boolean, altKey: boolean) => {
     const {
@@ -158,15 +155,18 @@ export function DraggableResizable({
       minHeight: curMinHeight,
       aspectRatio: curAspectRatio,
       onChange: curOnChange,
+      snapRect: curSnapRect,
     } = latestRef.current
     const start = startRect.current
     const dx = (clientX - startMouse.current.x) / curScale
     const dy = (clientY - startMouse.current.y) / curScale
 
     if (isDragging) {
-      const nx = magneticSnap(start.x + dx, curGrid, altKey)
-      const ny = magneticSnap(start.y + dy, curGrid, altKey)
-      emit(curClampRect({ x: nx, y: ny, width: start.width, height: start.height }), curOnChange)
+      const raw = { x: start.x + dx, y: start.y + dy, width: start.width, height: start.height }
+      const next = curSnapRect
+        ? curSnapRect(raw, 'move', { altKey }) || raw
+        : { ...raw, x: magneticSnap(raw.x, curGrid, altKey), y: magneticSnap(raw.y, curGrid, altKey) }
+      emit(curClampRect(next), curOnChange)
     } else if (isResizing) {
       const effectiveRatio =
         curAspectRatio && curAspectRatio > 0
@@ -174,10 +174,10 @@ export function DraggableResizable({
           : ctrlKey && start.height > 0
             ? start.width / start.height
             : undefined
+      const bypassGrid = Boolean(curSnapRect)
 
-      if (effectiveRatio) {
-        emit(
-          resizeRectWithAspect({
+      const raw = effectiveRatio
+        ? resizeRectWithAspect({
             handle: isResizing,
             start,
             dx,
@@ -185,35 +185,31 @@ export function DraggableResizable({
             bounds: curBounds,
             minW: curMinWidth,
             minH: curMinHeight,
-            grid: curGrid,
+            grid: bypassGrid ? 0 : curGrid,
             aspectRatio: effectiveRatio,
-            bypassSnap: altKey,
-          }),
-          curOnChange
-        )
-        return
-      }
+            bypassSnap: bypassGrid,
+            centerExpand: altKey,
+          })
+        : resizeRectFree({
+            handle: isResizing,
+            start,
+            dx,
+            dy,
+            bounds: curBounds,
+            minW: curMinWidth,
+            minH: curMinHeight,
+            grid: bypassGrid ? 0 : curGrid,
+            bypassSnap: bypassGrid,
+            centerExpand: altKey,
+          })
 
-      const fixedRight = start.x + start.width
-      const fixedBottom = start.y + start.height
-      let nx = start.x, ny = start.y, nwidth = start.width, nheight = start.height
-      if (isResizing.includes("e")) {
-        const right = Math.min(curBounds.width, Math.max(start.x + curMinWidth, magneticSnap(fixedRight + dx, curGrid, altKey)))
-        nwidth = right - start.x
-      }
-      if (isResizing.includes("s")) {
-        const bottom = Math.min(curBounds.height, Math.max(start.y + curMinHeight, magneticSnap(fixedBottom + dy, curGrid, altKey)))
-        nheight = bottom - start.y
-      }
-      if (isResizing.includes("w")) {
-        nx = Math.max(0, Math.min(fixedRight - curMinWidth, magneticSnap(start.x + dx, curGrid, altKey)))
-        nwidth = fixedRight - nx
-      }
-      if (isResizing.includes("n")) {
-        ny = Math.max(0, Math.min(fixedBottom - curMinHeight, magneticSnap(start.y + dy, curGrid, altKey)))
-        nheight = fixedBottom - ny
-      }
-      emit(curClampRect({ x: nx, y: ny, width: nwidth, height: nheight }), curOnChange)
+      const next = curSnapRect
+        ? curSnapRect(raw, isResizing, {
+            altKey,
+            ...(effectiveRatio ? { aspectRatio: effectiveRatio } : {}),
+          }) || raw
+        : raw
+      emit(curClampRect(next), curOnChange)
     }
   }, [isDragging, isResizing])
 
@@ -239,6 +235,7 @@ export function DraggableResizable({
     }
     const onMouseMove = (e: MouseEvent) => scheduleUpdate(e.clientX, e.clientY, e.ctrlKey, e.altKey)
     const onKeyToggle = (e: KeyboardEvent) => {
+      if (e.key === "Alt" && isResizing) e.preventDefault()
       if (e.repeat || !hasMovedRef.current || !pendingPointerRef.current) return
       if (e.key === "Alt" || (e.key === "Control" && isResizing)) {
         scheduleUpdate(pendingPointerRef.current.x, pendingPointerRef.current.y, e.ctrlKey, e.altKey)
@@ -253,6 +250,7 @@ export function DraggableResizable({
         if (!hasMovedRef.current) latestRef.current.onInteractionStart?.()
         computeAndEmit(e.clientX, e.clientY, e.ctrlKey, e.altKey)
       }
+      if (hasMovedRef.current) latestRef.current.onInteractionEnd?.()
       hasMovedRef.current = false
       pendingPointerRef.current = null
       lastEmittedRef.current = null
@@ -270,6 +268,7 @@ export function DraggableResizable({
         cancelAnimationFrame(rafRef.current)
         rafRef.current = null
       }
+      if (hasMovedRef.current) latestRef.current.onInteractionEnd?.()
       document.removeEventListener("mousemove", onMouseMove)
       document.removeEventListener("mouseup", onMouseUp)
       window.removeEventListener("keydown", onKeyToggle)
@@ -281,25 +280,14 @@ export function DraggableResizable({
 
   const accent = accentColor || "#2563eb" // default blue
   const handleClass = "absolute w-2 h-2 border border-white rounded shadow"
-
-  // Hover cursor feedback without clicking: set appropriate cursor when near handles
-  useEffect(() => {
-    const el = containerRef.current
-    if (!el || disabled || isDragging || isResizing) return
-    const onMove = (e: MouseEvent) => {
-      const rect = el.getBoundingClientRect()
-      const handle = inferEdgeHandle(rect.width, rect.height, e.clientX - rect.left, e.clientY - rect.top)
-      el.style.cursor = handle ? getResizeCursor(handle) : "move"
-    }
-    el.addEventListener("mousemove", onMove)
-    return () => el.removeEventListener("mousemove", onMove)
-  }, [isDragging, isResizing, disabled])
+  const restingCursor = disabled ? undefined : (locked || !selected ? "default" : "move")
 
   return (
     <div
       ref={containerRef}
+      data-locked={locked ? "true" : undefined}
       className={"absolute select-none " + (className || "")}
-      style={{ left: x, top: y, width, height, ...style }}
+      style={{ left: x, top: y, width, height, cursor: restingCursor, ...style }}
       onMouseDown={disabled ? undefined : onMouseDownDrag}
       onContextMenu={onContextMenu}
     >
@@ -317,7 +305,7 @@ export function DraggableResizable({
       </div>
 
       {/* Resize handles */}
-      {selected && !disabled && (
+      {selected && !disabled && !locked && (
         <>
           <div className={`${handleClass}`} style={{ left: -4, top: -4, cursor: "nwse-resize", backgroundColor: accent }} onMouseDown={onMouseDownResize("nw")} />
           <div className={`${handleClass}`} style={{ right: -4, top: -4, cursor: "nesw-resize", backgroundColor: accent }} onMouseDown={onMouseDownResize("ne")} />

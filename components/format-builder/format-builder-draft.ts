@@ -2,6 +2,7 @@ import type { FormatCategory, FormatSkeleton, FormatZone } from '@/lib/format-ty
 import type { DecorationShape } from '@/lib/stores/decoration-store'
 import { getUserStorageKey } from '@/lib/storage-utils'
 import type { ZoneHistorySnapshot } from './format-builder-history'
+import type { CustomGuideLine } from '@/lib/canvas-smart-guides'
 
 export interface FormatBuilderDraft {
   formatName: string
@@ -16,6 +17,40 @@ export interface FormatBuilderDraft {
 
 export function getFormatDraftKey(editId: string | null | undefined, adminMode: boolean): string {
   return getUserStorageKey(`custom-format-draft-${adminMode ? 'admin' : 'user'}-${editId ? `edit-${editId}` : 'new'}`)
+}
+
+export function getFormatGuidesKey(editId: string | null | undefined, adminMode: boolean): string {
+  return getUserStorageKey(`custom-format-guides-${adminMode ? 'admin' : 'user'}-${editId ? `edit-${editId}` : 'new'}`)
+}
+
+export function loadCustomGuides(key: string): CustomGuideLine[] {
+  if (typeof window === 'undefined') return []
+  try {
+    const raw = window.localStorage.getItem(key)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter(
+      (g: any): g is CustomGuideLine =>
+        g &&
+        typeof g.id === 'string' &&
+        (g.axis === 'x' || g.axis === 'y') &&
+        typeof g.pos === 'number' &&
+        Number.isFinite(g.pos)
+    )
+  } catch {
+    return []
+  }
+}
+
+export function saveCustomGuides(key: string, guides: CustomGuideLine[]): void {
+  if (typeof window === 'undefined') return
+  try {
+    if (guides.length === 0) window.localStorage.removeItem(key)
+    else window.localStorage.setItem(key, JSON.stringify(guides))
+  } catch {
+    // Ignore storage failures
+  }
 }
 
 export function parseFormatDraft(raw: string | null | undefined): FormatBuilderDraft | null {

@@ -132,45 +132,114 @@ export function hasExceededDragThreshold(
 /** Smoothly resize a rect proportionally from any handle using pointer delta (dx, dy) without click-offset or axis-flip jumps. */
 export function resizeRectWithAspect({
   handle, start, dx, dy, bounds, minW, minH, grid = 0, aspectRatio, bypassSnap = false,
+  centerExpand = false,
 }: {
   handle: string
   start: { x: number; y: number; width: number; height: number }
   dx: number; dy: number
-  bounds: { width: number; height: number }
+  bounds?: { width: number; height: number }
   minW: number; minH: number; grid?: number; aspectRatio: number; bypassSnap?: boolean
+  centerExpand?: boolean
 }) {
   const ratio = aspectRatio > 0 ? aspectRatio : 1
   const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
   const right = start.x + start.width, bottom = start.y + start.height
+  const cx = start.x + start.width / 2, cy = start.y + start.height / 2
   const effMinW = Math.max(minW, minH * ratio)
   const effMinH = effMinW / ratio
   const hasW = handle.includes('w'), hasE = handle.includes('e')
   const hasN = handle.includes('n'), hasS = handle.includes('s')
+  const factor = centerExpand ? 2 : 1
+
+  const boundMaxW = (edgeX: number, edgeY: number) => {
+    if (!bounds) return Infinity
+    const limX = centerExpand ? Math.min(2 * cx, 2 * (bounds.width - cx)) : edgeX
+    const limY = centerExpand ? Math.min(2 * cy, 2 * (bounds.height - cy)) : edgeY
+    return Math.max(effMinW, Math.min(Math.max(0, limX), Math.max(0, limY) * ratio))
+  }
+
+  const finishSize = (w: number, h: number, cornerLike = false) => {
+    const rw = bounds ? Math.round(w) : w
+    const rh = ratio === 1 ? rw : (bounds ? Math.round(h) : h)
+    const rawX = centerExpand || (!cornerLike && !hasW && !hasE) ? cx - rw / 2 : (hasW ? right - rw : start.x)
+    const rawY = centerExpand || (!cornerLike && !hasN && !hasS) ? cy - rh / 2 : (hasN ? bottom - rh : start.y)
+    return {
+      x: bounds ? clamp(Math.round(rawX), 0, Math.max(0, bounds.width - rw)) : rawX,
+      y: bounds ? clamp(Math.round(rawY), 0, Math.max(0, bounds.height - rh)) : rawY,
+      width: rw,
+      height: rh,
+    }
+  }
 
   if ((hasE || hasW) && (hasN || hasS)) {
-    const ax = hasW ? right : start.x, ay = hasN ? bottom : start.y
-    const rawW = hasW ? start.width - dx : start.width + dx
-    const rawH = hasN ? start.height - dy : start.height + dy
-    const maxW = Math.max(effMinW, Math.min(hasW ? ax : bounds.width - ax, (hasN ? ay : bounds.height - ay) * ratio))
+    const rawW = hasW ? start.width - factor * dx : start.width + factor * dx
+    const rawH = hasN ? start.height - factor * dy : start.height + factor * dy
     // Continuous normalized average scale prevents sudden jumps when horizontal/vertical motion crosses
-    const scale = ((rawW / Math.max(1, start.width)) + (rawH / Math.max(1, start.height))) / 2
-    const targetW = grid > 0 && !bypassSnap && ratio === 1 ? magneticSnap(start.width * scale, grid, bypassSnap) : start.width * scale
-    const w = Math.round(clamp(targetW, effMinW, maxW))
-    const h = ratio === 1 ? w : Math.round(w / ratio)
-    return { x: Math.round(hasW ? right - w : start.x), y: Math.round(hasN ? bottom - h : start.y), width: w, height: h }
+    const scaledW = start.width * (((rawW / Math.max(1, start.width)) + (rawH / Math.max(1, start.height))) / 2)
+    const targetW = grid > 0 && !bypassSnap && ratio === 1 ? magneticSnap(scaledW, grid, bypassSnap) : scaledW
+    const w = clamp(targetW, effMinW, boundMaxW(hasW ? right : bounds ? bounds.width - start.x : Infinity, hasN ? bottom : bounds ? bounds.height - start.y : Infinity))
+    return finishSize(w, w / ratio, true)
   }
   if (hasE || hasW) {
-    const rawW = hasW ? start.width - dx : start.width + dx
-    const maxW = Math.max(effMinW, Math.min(hasW ? right : bounds.width - start.x, bounds.height * ratio))
+    const rawW = hasW ? start.width - factor * dx : start.width + factor * dx
     const targetW = grid > 0 && !bypassSnap && ratio === 1 ? magneticSnap(rawW, grid, bypassSnap) : rawW
-    const w = Math.round(clamp(targetW, effMinW, maxW))
-    const h = ratio === 1 ? w : Math.round(w / ratio)
-    return { x: Math.round(hasW ? right - w : start.x), y: Math.round(clamp(start.y + start.height / 2 - h / 2, 0, bounds.height - h)), width: w, height: h }
+    const w = clamp(targetW, effMinW, boundMaxW(hasW ? right : bounds ? bounds.width - start.x : Infinity, bounds ? bounds.height : Infinity))
+    return finishSize(w, w / ratio)
   }
-  const rawH = hasN ? start.height - dy : start.height + dy
-  const maxH = Math.max(effMinH, Math.min(hasN ? bottom : bounds.height - start.y, bounds.width / ratio))
+  const rawH = hasN ? start.height - factor * dy : start.height + factor * dy
   const targetH = grid > 0 && !bypassSnap && ratio === 1 ? magneticSnap(rawH, grid, bypassSnap) : rawH
-  const h = Math.round(clamp(targetH, effMinH, maxH))
-  const w = ratio === 1 ? h : Math.round(h * ratio)
-  return { x: Math.round(clamp(start.x + start.width / 2 - w / 2, 0, bounds.width - w)), y: Math.round(hasN ? bottom - h : start.y), width: w, height: h }
+  const maxH = Math.max(effMinH, boundMaxW(bounds ? bounds.width : Infinity, hasN ? bottom : bounds ? bounds.height - start.y : Infinity) / ratio)
+  const h = clamp(targetH, effMinH, maxH)
+  return finishSize(h * ratio, h)
+}
+
+/** Resize an unconstrained rect along active handles, optionally centered around its original midpoint. */
+export function resizeRectFree({
+  handle, start, dx, dy, bounds, minW, minH, grid = 0, bypassSnap = false,
+  centerExpand = false,
+}: {
+  handle: string
+  start: { x: number; y: number; width: number; height: number }
+  dx: number; dy: number
+  bounds?: { width: number; height: number }
+  minW: number; minH: number; grid?: number; bypassSnap?: boolean
+  centerExpand?: boolean
+}) {
+  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
+  const solveAxis = (
+    sStart: number,
+    sSize: number,
+    delta: number,
+    hasMin: boolean,
+    hasMax: boolean,
+    minSize: number,
+    boundMax?: number
+  ): { pos: number; size: number } => {
+    if (!hasMin && !hasMax) return { pos: sStart, size: sSize }
+    const center = sStart + sSize / 2
+    if (centerExpand) {
+      let rawSize = sSize + 2 * (hasMin ? -delta : delta)
+      if (grid > 0 && !bypassSnap) {
+        const snapped = magneticSnap(hasMin ? center - rawSize / 2 : center + rawSize / 2, grid, false)
+        rawSize = 2 * (hasMin ? center - snapped : snapped - center)
+      }
+      const symMax = boundMax != null ? Math.max(minSize, Math.min(boundMax, 2 * Math.max(0, center), 2 * Math.max(0, boundMax - center))) : Infinity
+      const size = boundMax != null ? Math.round(clamp(rawSize, minSize, symMax)) : Math.max(minSize, rawSize)
+      const pos = boundMax != null ? clamp(Math.round(center - size / 2), 0, Math.max(0, boundMax - size)) : center - size / 2
+      return { pos, size }
+    }
+    const fixedEnd = sStart + sSize
+    if (hasMax) {
+      const snappedEnd = grid > 0 && !bypassSnap ? magneticSnap(fixedEnd + delta, grid, false) : fixedEnd + delta
+      const end = boundMax != null ? Math.round(clamp(snappedEnd, sStart + minSize, boundMax)) : Math.max(sStart + minSize, snappedEnd)
+      return { pos: sStart, size: end - sStart }
+    }
+    const snappedStart = grid > 0 && !bypassSnap ? magneticSnap(sStart + delta, grid, false) : sStart + delta
+    const pos = boundMax != null ? Math.round(clamp(snappedStart, 0, fixedEnd - minSize)) : Math.min(fixedEnd - minSize, snappedStart)
+    return { pos, size: fixedEnd - pos }
+  }
+
+  const rx = solveAxis(start.x, start.width, dx, handle.includes('w'), handle.includes('e'), minW, bounds?.width)
+  const ry = solveAxis(start.y, start.height, dy, handle.includes('n'), handle.includes('s'), minH, bounds?.height)
+  return { x: rx.pos, y: ry.pos, width: rx.size, height: ry.size }
 }

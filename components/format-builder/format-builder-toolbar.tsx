@@ -8,10 +8,7 @@ import {
   Grid3X3, ArrowLeft, Save, X, Search, Info,
   FileText, Pencil, Check, ChevronDown,
   SquareDashedMousePointer,
-  AlignHorizontalJustifyStart, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd,
-  AlignVerticalJustifyStart, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd,
-  AlignHorizontalSpaceAround, AlignVerticalSpaceAround,
-  Maximize2, ArrowLeftRight, Undo2, Redo2, Trash2,
+  Maximize2, ArrowLeftRight, Undo2, Redo2, Trash2, Copy, Ruler,
 } from 'lucide-react'
 import { useFormatBuilder } from './format-builder-context'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
@@ -20,7 +17,12 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Slider } from '@/components/ui/slider'
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover'
-import { CATEGORY_OPTIONS } from './format-builder-utils'
+import {
+  buildCopyFormatName,
+  buildFormatSaveSkeleton,
+  CATEGORY_OPTIONS,
+  MAX_FORMAT_NAME_LENGTH,
+} from './format-builder-utils'
 import type { FormatCategory } from '@/lib/format-types'
 import {
   convertFromPixels,
@@ -68,13 +70,14 @@ export function FormatBuilderToolbar() {
     tagsInput, setTagsInput,
     sortOrder, setSortOrder,
     zoom, setZoom, showGuides, setShowGuides,
+    showRulers, setShowRulers, smartGuidesEnabled, setSmartGuidesEnabled,
+    customGuides, clearCustomGuides,
     gridSize, setGridSize,
     panMode, setPanMode,
     marqueeMode, setMarqueeMode,
     setPanOffset,
     setDimensions,
     clearAll,
-    selectedZoneId, selectedZoneIds, alignZone, distributeZones,
     isEditing, editFormat,
     adminMode,
     isDirty, markSaved, clearDraft,
@@ -86,7 +89,6 @@ export function FormatBuilderToolbar() {
     selectedShapeId,
     selectedShapeIds,
     shapes,
-    updateShape,
     canUndo: canUndoShapes,
     canRedo: canRedoShapes,
     undoShapeAction,
@@ -119,8 +121,11 @@ export function FormatBuilderToolbar() {
   const [isRenamingInMenu, setIsRenamingInMenu] = React.useState(false)
   const [isRenamingHeader, setIsRenamingHeader] = React.useState(false)
   const [showAdditionalInfo, setShowAdditionalInfo] = React.useState(false)
+  const [isSavingCopyInMenu, setIsSavingCopyInMenu] = React.useState(false)
+  const [copyNameInput, setCopyNameInput] = React.useState('')
   const menuRenameInputRef = React.useRef<HTMLInputElement>(null)
   const headerRenameInputRef = React.useRef<HTMLInputElement>(null)
+  const copyNameInputRef = React.useRef<HTMLInputElement>(null)
 
   React.useEffect(() => {
     if (isRenamingInMenu) {
@@ -130,6 +135,15 @@ export function FormatBuilderToolbar() {
       })
     }
   }, [isRenamingInMenu])
+
+  React.useEffect(() => {
+    if (isSavingCopyInMenu) {
+      requestAnimationFrame(() => {
+        copyNameInputRef.current?.focus()
+        copyNameInputRef.current?.select()
+      })
+    }
+  }, [isSavingCopyInMenu])
 
   React.useEffect(() => {
     if (isRenamingHeader) {
@@ -179,66 +193,6 @@ export function FormatBuilderToolbar() {
     const nextH = dims.width
     const aspect = getStandardAspectRatio(nextW, nextH)
     setDimensions(nextW, nextH, aspect, 'Custom')
-  }
-
-  // ─── Unified Align Handler (works on selected zone(s) OR decoration shape(s)) ───
-  const activeZoneCount = selectedZoneIds.length > 0 ? selectedZoneIds.length : (selectedZoneId ? 1 : 0)
-  const activeShapeIds = selectedShapeIds.length > 0 ? selectedShapeIds : (selectedShapeId ? [selectedShapeId] : [])
-  const hasAlignTarget = activeZoneCount > 0 || activeShapeIds.length > 0
-
-  const handleAlign = (alignment: 'left' | 'center-h' | 'right' | 'top' | 'center-v' | 'bottom') => {
-    if (activeZoneCount > 0) {
-      alignZone(alignment)
-    }
-    if (activeShapeIds.length === 0) return
-    const selectedShapes = activeShapeIds.map(id => shapes.find(s => s.id === id)).filter(Boolean) as any[]
-    if (selectedShapes.length === 0) return
-
-    const getBounds = (s: any) => {
-      if (s.points && s.points.length > 0) {
-        const xs = s.points.map((p: any) => p.x)
-        const ys = s.points.map((p: any) => p.y)
-        return { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) }
-      }
-      return { x: s.x, y: s.y, width: s.width, height: s.height }
-    }
-
-    let refLeft = 0
-    let refTop = 0
-    let refRight = dims.width
-    let refBottom = dims.height
-    if (selectedShapes.length > 1) {
-      const boundsArr = selectedShapes.map(getBounds)
-      refLeft = Math.min(...boundsArr.map(b => b.x))
-      refTop = Math.min(...boundsArr.map(b => b.y))
-      refRight = Math.max(...boundsArr.map(b => b.x + b.width))
-      refBottom = Math.max(...boundsArr.map(b => b.y + b.height))
-    }
-    const refCenterX = (refLeft + refRight) / 2
-    const refCenterY = (refTop + refBottom) / 2
-
-    selectedShapes.forEach((shape: any) => {
-      const b = getBounds(shape)
-      let targetX = b.x
-      let targetY = b.y
-      switch (alignment) {
-        case 'left':     targetX = refLeft; break
-        case 'center-h': targetX = refCenterX - b.width / 2; break
-        case 'right':    targetX = refRight - b.width; break
-        case 'top':      targetY = refTop; break
-        case 'center-v': targetY = refCenterY - b.height / 2; break
-        case 'bottom':   targetY = refBottom - b.height; break
-      }
-      const dx = targetX - b.x
-      const dy = targetY - b.y
-      const updates: any = {}
-      if (Math.abs(dx) > 0.001) updates.x = shape.x + dx
-      if (Math.abs(dy) > 0.001) updates.y = shape.y + dy
-      if (shape.points && shape.points.length > 0 && (Math.abs(dx) > 0.001 || Math.abs(dy) > 0.001)) {
-        updates.points = shape.points.map((p: any) => ({ x: p.x + dx, y: p.y + dy }))
-      }
-      if (Object.keys(updates).length > 0) updateShape(shape.id, updates)
-    })
   }
 
   const currentZoomPct = Math.round(zoom * 100)
@@ -429,46 +383,63 @@ export function FormatBuilderToolbar() {
     return cleanSkeleton
   }
 
-  const handleSave = async () => {
-    if (!formatName.trim()) {
-      toast.error('Please enter a format name')
+  const persistFormat = async (targetName: string, isCopy: boolean) => {
+    const trimmed = targetName.trim()
+    if (!trimmed) {
+      toast.error(isCopy ? 'Please enter a name for the copy' : 'Please enter a format name')
       return
     }
     setIsBusy(true)
     setBusyMessage('Uploading images to storage...')
     try {
-      const tags = tagsInput.split(',').map(t => t.trim()).filter(Boolean)
-      const initialSkeleton = {
-        ...skeleton,
+      const initialSkeleton = buildFormatSaveSkeleton({
+        skeleton,
         decorations: useDecorationStore.getState().shapes,
-        name: formatName,
+        name: trimmed,
         description: formatDesc,
         category,
-        tags,
+        tagsInput,
         sortOrder,
-        isOfficial: adminMode,
-        isPublic: adminMode,
-      }
-      
+        adminMode,
+        isCopy,
+      })
       const finalSkeleton = await uploadLocalImagesInSkeleton(initialSkeleton)
-
-      setBusyMessage(isEditing ? 'Updating format blueprint...' : 'Creating format blueprint...')
+      setBusyMessage(isCopy ? 'Saving template copy...' : (isEditing ? 'Updating format blueprint...' : 'Creating format blueprint...'))
 
       const payload = {
-        name: formatName,
-        description: formatDesc,
-        category,
+        name: finalSkeleton.name,
+        description: finalSkeleton.description,
+        category: finalSkeleton.category,
         skeleton: finalSkeleton,
-        dimensions: skeleton.dimensions,
-        tags,
+        dimensions: finalSkeleton.dimensions,
+        tags: finalSkeleton.tags,
         isOfficial: adminMode,
         isPublic: adminMode,
-        sortOrder,
+        sortOrder: finalSkeleton.sortOrder ?? sortOrder,
       }
-      const res = isEditing && editFormat?.id
+      const res = !isCopy && isEditing && editFormat?.id
         ? await dataService.updateFormat(editFormat.id, payload)
         : await dataService.createFormat(payload)
       if (res.error) throw new Error(res.error)
+      if (isCopy && !res.data?.id) throw new Error('Copy saved without a format ID')
+
+      if (isCopy && res.data) {
+        useFormatGalleryStore.setState((state) => ({
+          userFormats: res.data.is_official
+            ? state.userFormats
+            : [res.data, ...state.userFormats.filter(f => f.id !== res.data.id)],
+          ...(res.data.is_official
+            ? { formats: [res.data, ...state.formats.filter(f => f.id !== res.data.id)] }
+            : {}),
+        }))
+        setIsSavingCopyInMenu(false)
+        setFileMenuOpen(false)
+        markSaved()
+        toast.success(`Saved copy "${trimmed}" — now editing copy`)
+        const editBasePath = adminMode ? '/admin/formats/create-format' : '/editor/custom-format'
+        router.replace(`${editBasePath}?id=${encodeURIComponent(res.data.id)}`)
+        return
+      }
 
       // Force reload the format gallery store cache to fetch the newly created/updated format
       try {
@@ -484,11 +455,20 @@ export function FormatBuilderToolbar() {
       toast.success(isEditing ? 'Format updated!' : 'Format created!')
       router.push(adminMode ? '/admin/formats' : '/editor')
     } catch (err: any) {
-      toast.error(err.message || 'Failed to save')
+      toast.error(err.message || (isCopy ? 'Failed to save copy' : 'Failed to save'))
     } finally {
       setIsBusy(false)
       setBusyMessage('')
     }
+  }
+
+  const startSaveCopy = () => {
+    if (!isEditing || !editFormat?.id || isBusy) return
+    const gallery = useFormatGalleryStore.getState()
+    const existingNames = [...gallery.formats, ...gallery.userFormats].map(f => f.name)
+    setCopyNameInput(buildCopyFormatName(formatName, editFormat.name, existingNames))
+    setIsRenamingInMenu(false)
+    setIsSavingCopyInMenu(true)
   }
 
   const navigateAway = () => router.push(adminMode ? '/admin/formats' : '/editor')
@@ -564,7 +544,10 @@ export function FormatBuilderToolbar() {
             open={fileMenuOpen}
             onOpenChange={(open) => {
               setFileMenuOpen(open)
-              if (!open) setIsRenamingInMenu(false)
+              if (!open) {
+                setIsRenamingInMenu(false)
+                setIsSavingCopyInMenu(false)
+              }
             }}
           >
             <PopoverTrigger asChild>
@@ -634,33 +617,105 @@ export function FormatBuilderToolbar() {
                 )}
               </div>
 
-              {/* Primary File Actions (Same Row: Save/Update + Cancel) */}
-              <div className="p-2 flex items-center gap-1.5 border-b border-gray-800">
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={() => {
-                    setFileMenuOpen(false)
-                    handleSave()
-                  }}
-                  className="flex-1 flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-white bg-orange-600 hover:bg-orange-500 transition-colors disabled:opacity-50"
-                >
-                  <Save className="w-3.5 h-3.5 shrink-0" />
-                  <span>{isEditing ? 'Update Format' : 'Create Format'}</span>
-                </button>
+              {/* Primary File Actions (Same Row: Save/Update + Cancel, plus Save a Copy for saved templates) */}
+              <div className="p-2 border-b border-gray-800 space-y-1.5">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => {
+                      setFileMenuOpen(false)
+                      persistFormat(formatName, false)
+                    }}
+                    className="flex-1 flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-white bg-orange-600 hover:bg-orange-500 transition-colors disabled:opacity-50"
+                  >
+                    <Save className="w-3.5 h-3.5 shrink-0" />
+                    <span>{isEditing ? 'Update Format' : 'Create Format'}</span>
+                  </button>
 
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={() => {
-                    setFileMenuOpen(false)
-                    handleCancel()
-                  }}
-                  className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium text-gray-300 bg-gray-800/80 hover:bg-red-500/20 hover:text-red-300 border border-gray-700/80 hover:border-red-500/40 transition-colors disabled:opacity-50 shrink-0"
-                >
-                  <X className="w-3.5 h-3.5 shrink-0" />
-                  <span>Cancel</span>
-                </button>
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => {
+                      setFileMenuOpen(false)
+                      handleCancel()
+                    }}
+                    className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium text-gray-300 bg-gray-800/80 hover:bg-red-500/20 hover:text-red-300 border border-gray-700/80 hover:border-red-500/40 transition-colors disabled:opacity-50 shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5 shrink-0" />
+                    <span>Cancel</span>
+                  </button>
+                </div>
+
+                {isEditing && editFormat?.id && (
+                  isSavingCopyInMenu ? (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault()
+                        persistFormat(copyNameInput, true)
+                      }}
+                      className="p-2 rounded-lg bg-gray-950/80 border border-orange-500/35 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-orange-300 flex items-center gap-1.5">
+                          <Copy className="w-3 h-3 shrink-0" />
+                          Save Copy As
+                        </span>
+                        <span className="text-[10px] text-gray-500">Original untouched</span>
+                      </div>
+                      <Input
+                        ref={copyNameInputRef}
+                        value={copyNameInput}
+                        maxLength={MAX_FORMAT_NAME_LENGTH}
+                        disabled={isBusy}
+                        onChange={(e) => setCopyNameInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            setIsSavingCopyInMenu(false)
+                          }
+                        }}
+                        placeholder="New template name"
+                        className="h-8 text-xs bg-gray-900 border-gray-700 text-white focus-visible:ring-0 focus-visible:border-orange-500"
+                      />
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          type="submit"
+                          size="sm"
+                          disabled={isBusy || !copyNameInput.trim()}
+                          className="flex-1 h-7 text-xs font-semibold bg-orange-600 hover:bg-orange-500 text-white"
+                        >
+                          Save Copy &amp; Edit
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          disabled={isBusy}
+                          onClick={() => setIsSavingCopyInMenu(false)}
+                          className="h-7 px-2.5 text-xs text-gray-300 hover:text-white hover:bg-gray-800"
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+                    </form>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={startSaveCopy}
+                      className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-orange-200 bg-orange-500/10 hover:bg-orange-500/20 border border-orange-500/25 hover:border-orange-500/45 transition-colors disabled:opacity-50"
+                      title="Save current layout as a new template without overwriting this one"
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Copy className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+                        <span className="font-semibold">Save a Copy</span>
+                      </span>
+                      <span className="text-[10px] text-orange-300/80 shrink-0">Keep original</span>
+                    </button>
+                  )
+                )}
               </div>
 
               {/* Canvas Clear Action */}
@@ -922,6 +977,74 @@ export function FormatBuilderToolbar() {
             </DropdownMenu>
           </div>
 
+          {/* Seamless Split Rulers & Smart Snapping Control */}
+          <div
+            className={`inline-flex items-center h-7 px-0.5 rounded transition-colors ${
+              showRulers
+                ? 'text-cyan-400 bg-gray-800/80 hover:bg-gray-800'
+                : 'text-gray-400 hover:bg-gray-800'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => setShowRulers(prev => !prev)}
+              className={`h-full pl-1 pr-0.5 flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-0 ${
+                showRulers ? 'hover:text-cyan-300' : 'hover:text-white'
+              }`}
+              title={showRulers ? 'Rulers On (Ctrl+R) — Click to hide' : 'Rulers Off (Ctrl+R) — Click to show'}
+              aria-label={showRulers ? 'Hide rulers' : 'Show rulers'}
+            >
+              <Ruler className="h-3.5 w-3.5 shrink-0" />
+            </button>
+
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  className={`h-full pl-0.5 pr-1 flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-0 ${
+                    showRulers ? 'hover:text-cyan-300' : 'hover:text-white'
+                  }`}
+                  title="Ruler & Smart Alignment options"
+                  aria-label="Open ruler and smart alignment options"
+                >
+                  <ChevronDown className="h-3 w-3 opacity-70 shrink-0" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-52 p-1 z-[150] bg-gray-900 border-gray-800 text-gray-200">
+                <DropdownMenuItem
+                  onClick={() => setShowRulers(prev => !prev)}
+                  className="text-xs py-1.5 cursor-pointer flex items-center justify-between text-gray-300 hover:text-white focus:bg-gray-800 focus:text-white"
+                >
+                  <span>Show Rulers</span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="text-[10px] font-mono text-gray-500">Ctrl+R</span>
+                    {showRulers && <Check className="w-3.5 h-3.5 text-cyan-400" />}
+                  </span>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => setSmartGuidesEnabled(prev => !prev)}
+                  className="text-xs py-1.5 cursor-pointer flex items-center justify-between text-gray-300 hover:text-white focus:bg-gray-800 focus:text-white"
+                  title="Auto-align edges, centers, and equal gaps (hold Alt while moving to bypass snapping; hold Alt while resizing to expand from center)"
+                >
+                  <span>Smart Alignment Guides</span>
+                  {smartGuidesEnabled && <Check className="w-3.5 h-3.5 text-orange-400" />}
+                </DropdownMenuItem>
+                {customGuides.length > 0 && (
+                  <>
+                    <DropdownMenuSeparator className="my-1 border-gray-800" />
+                    <DropdownMenuItem
+                      onClick={clearCustomGuides}
+                      className="text-xs py-1.5 cursor-pointer flex items-center justify-between text-red-300 hover:text-red-200 focus:bg-red-500/15 focus:text-red-200"
+                    >
+                      <span>Clear Ruler Guides</span>
+                      <span className="text-[10px] font-mono text-gray-400">{customGuides.length}</span>
+                    </DropdownMenuItem>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+
           <div className="w-px h-5 bg-gray-800 mx-0.5" />
 
           {/* Pan Tool (Icon-only) */}
@@ -955,119 +1078,10 @@ export function FormatBuilderToolbar() {
               }
             }}
             className={`h-7 w-7 p-0 ${marqueeMode ? 'text-orange-400 bg-orange-500/15 border border-orange-500/40' : 'text-gray-400 border border-transparent'} hover:text-white hover:bg-gray-800 focus:outline-none focus:ring-0 focus-visible:ring-0 focus-visible:ring-offset-0`}
-            title={marqueeMode ? 'Disable marquee selection' : 'Marquee select (click & drag to select multiple zones)'}
+            title={marqueeMode ? 'Disable marquee selection' : 'Marquee tool (drag anywhere, even over objects, to select; normal cursor also drags from empty space)'}
           >
             <SquareDashedMousePointer className="h-3.5 w-3.5" />
           </Button>
-
-          {/* Align Popover Button (Icon-only) */}
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button
-                variant="ghost"
-                size="sm"
-                className={`relative h-7 w-7 p-0 ${hasAlignTarget ? 'text-gray-200 hover:text-white hover:bg-gray-800' : 'text-gray-500 hover:text-gray-300 hover:bg-gray-800/60'} focus:outline-none focus:ring-0 focus-visible:ring-0 focus-visible:ring-offset-0`}
-                title="Align selected zones or shapes"
-              >
-                <AlignHorizontalJustifyStart className="h-3.5 w-3.5" />
-                {activeZoneCount > 1 && (
-                  <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-orange-400" />
-                )}
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align="end" className="w-64 p-3 bg-gray-900 border-gray-800 text-gray-200 z-[150] shadow-2xl rounded-lg space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400">Alignment</span>
-                <span className="text-[10px] text-gray-500">
-                  {activeZoneCount > 1
-                    ? `${activeZoneCount} zones (group)`
-                    : activeZoneCount === 1
-                      ? '1 zone (to canvas)'
-                      : activeShapeIds.length > 1
-                        ? `${activeShapeIds.length} shapes (group)`
-                        : activeShapeIds.length === 1
-                          ? '1 shape (to canvas)'
-                          : 'Select an item'}
-                </span>
-              </div>
-
-              <div className="space-y-1.5">
-                <span className="text-[9px] uppercase text-gray-500 block">Horizontal</span>
-                <div className="grid grid-cols-3 gap-1">
-                  {([
-                    { key: 'left', icon: AlignHorizontalJustifyStart, label: 'Left' },
-                    { key: 'center-h', icon: AlignHorizontalJustifyCenter, label: 'Center' },
-                    { key: 'right', icon: AlignHorizontalJustifyEnd, label: 'Right' },
-                  ] as const).map(({ key, icon: Icon, label }) => (
-                    <button
-                      key={key}
-                      type="button"
-                      disabled={!hasAlignTarget}
-                      onClick={() => handleAlign(key)}
-                      className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded border text-[10px] transition-colors ${
-                        hasAlignTarget
-                          ? 'border-gray-700 bg-gray-950/60 text-gray-300 hover:bg-gray-800 hover:text-white hover:border-gray-600'
-                          : 'border-gray-800/70 text-gray-600 cursor-not-allowed'
-                      }`}
-                    >
-                      <Icon className="w-3.5 h-3.5" />
-                      <span>{label}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <span className="text-[9px] uppercase text-gray-500 block">Vertical</span>
-                <div className="grid grid-cols-3 gap-1">
-                  {([
-                    { key: 'top', icon: AlignVerticalJustifyStart, label: 'Top' },
-                    { key: 'center-v', icon: AlignVerticalJustifyCenter, label: 'Middle' },
-                    { key: 'bottom', icon: AlignVerticalJustifyEnd, label: 'Bottom' },
-                  ] as const).map(({ key, icon: Icon, label }) => (
-                    <button
-                      key={key}
-                      type="button"
-                      disabled={!hasAlignTarget}
-                      onClick={() => handleAlign(key)}
-                      className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded border text-[10px] transition-colors ${
-                        hasAlignTarget
-                          ? 'border-gray-700 bg-gray-950/60 text-gray-300 hover:bg-gray-800 hover:text-white hover:border-gray-600'
-                          : 'border-gray-800/70 text-gray-600 cursor-not-allowed'
-                      }`}
-                    >
-                      <Icon className="w-3.5 h-3.5" />
-                      <span>{label}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {activeZoneCount >= 3 && (
-                <div className="space-y-1.5 pt-2 border-t border-gray-800">
-                  <span className="text-[9px] uppercase text-gray-500 block">Distribute Evenly</span>
-                  <div className="grid grid-cols-2 gap-1">
-                    <button
-                      type="button"
-                      onClick={() => distributeZones('horizontal')}
-                      className="flex items-center justify-center gap-1.5 py-1.5 rounded border border-gray-700 bg-gray-950/60 text-gray-300 hover:bg-gray-800 hover:text-white text-[10px] transition-colors"
-                    >
-                      <AlignHorizontalSpaceAround className="w-3.5 h-3.5" />
-                      Horizontal
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => distributeZones('vertical')}
-                      className="flex items-center justify-center gap-1.5 py-1.5 rounded border border-gray-700 bg-gray-950/60 text-gray-300 hover:bg-gray-800 hover:text-white text-[10px] transition-colors"
-                    >
-                      <AlignVerticalSpaceAround className="w-3.5 h-3.5" />
-                      Vertical
-                    </button>
-                  </div>
-                </div>
-              )}
-            </PopoverContent>
-          </Popover>
 
           <div className="w-px h-5 bg-gray-800 mx-0.5" />
 

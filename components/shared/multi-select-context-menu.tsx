@@ -1,8 +1,16 @@
 "use client"
 
-import React, { useEffect, useRef } from "react"
-import { createPortal } from "react-dom"
-import { Copy, Trash2 } from "lucide-react"
+import React from "react"
+import { AlignHorizontalJustifyStart, Copy, EyeOff, Group, Layers, Lock, Trash2, Ungroup, Unlock } from "lucide-react"
+import {
+  CanvasContextMenu,
+  buildAlignSubmenuItems,
+  buildArrangeSubmenuItems,
+  type CanvasContextMenuItem,
+  type ContextAlignAction,
+  type ContextDistributeAxis,
+  type ContextLayerOrderAction,
+} from "./canvas-context-menu"
 
 interface MultiSelectContextMenuProps {
   x: number
@@ -10,10 +18,25 @@ interface MultiSelectContextMenuProps {
   onCopy: () => void
   onDelete: () => void
   onClose: () => void
+  headerLabel?: string
+  canGroup?: boolean
+  isGrouped?: boolean
+  onGroup?: () => void
+  onUngroup?: () => void
+  isLocked?: boolean
+  onToggleLock?: () => void
+  onHide?: () => void
+  onReorderLayer?: (action: ContextLayerOrderAction) => void
+  onAlign?: (alignment: ContextAlignAction) => void
+  alignDisabled?: boolean
+  canDistribute?: boolean
+  onDistribute?: (axis: ContextDistributeAxis) => void
+  deleteDisabled?: boolean
 }
 
 /**
- * Compact icons-only right-click menu for copying (duplicating) or deleting multi-selected objects.
+ * Standardized Affinity-style vertical context menu for multi-selected objects and groups
+ * (shared across Custom Format Builder and Chart Editor decoration layers).
  */
 export function MultiSelectContextMenu({
   x,
@@ -21,79 +44,131 @@ export function MultiSelectContextMenu({
   onCopy,
   onDelete,
   onClose,
+  headerLabel,
+  canGroup = false,
+  isGrouped = false,
+  onGroup,
+  onUngroup,
+  isLocked = false,
+  onToggleLock,
+  onHide,
+  onReorderLayer,
+  onAlign,
+  alignDisabled = false,
+  canDistribute = false,
+  onDistribute,
+  deleteDisabled = false,
 }: MultiSelectContextMenuProps) {
-  const menuRef = useRef<HTMLDivElement>(null)
-  const onCloseRef = useRef(onClose)
-  onCloseRef.current = onClose
+  const items: CanvasContextMenuItem[] = []
 
-  useEffect(() => {
-    const handlePointerDown = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        onCloseRef.current()
-      }
-    }
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onCloseRef.current()
-    }
-    window.addEventListener("mousedown", handlePointerDown, true)
-    window.addEventListener("keydown", handleKeyDown)
-    return () => {
-      window.removeEventListener("mousedown", handlePointerDown, true)
-      window.removeEventListener("keydown", handleKeyDown)
-    }
-  }, [])
+  if (headerLabel) {
+    items.push(
+      { kind: "label", key: "multi-header", text: headerLabel },
+      { kind: "separator", key: "multi-sep-top" }
+    )
+  }
 
-  const clampedX =
-    typeof window !== "undefined" ? Math.max(8, Math.min(x, window.innerWidth - 96)) : x
-  const clampedY =
-    typeof window !== "undefined" ? Math.max(8, Math.min(y, window.innerHeight - 48)) : y
+  items.push({
+    kind: "action",
+    key: "multi-duplicate",
+    label: "Duplicate",
+    icon: <Copy className="w-3.5 h-3.5" />,
+    onSelect: onCopy,
+  })
 
-  const content = (
-    <div
-      ref={menuRef}
-      role="menu"
-      aria-label="Multi-selection actions"
-      data-export-ignore="true"
-      onMouseDown={(e) => e.stopPropagation()}
-      onClick={(e) => e.stopPropagation()}
-      onContextMenu={(e) => e.preventDefault()}
-      style={{
-        position: "fixed",
-        left: clampedX,
-        top: clampedY,
-        zIndex: 200,
-      }}
-      className="flex items-center gap-1 rounded-xl border border-gray-700/90 bg-gray-950/95 p-1 shadow-2xl shadow-black/70 backdrop-blur-md"
-    >
-      <button
-        type="button"
-        role="menuitem"
-        title="Copy"
-        aria-label="Copy selected objects"
-        onClick={() => {
-          onCopy()
-          onClose()
-        }}
-        className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-200 transition-colors hover:bg-white/10 hover:text-white"
-      >
-        <Copy className="h-4 w-4" />
-      </button>
-      <div className="h-4 w-px bg-gray-800" />
-      <button
-        type="button"
-        role="menuitem"
-        title="Delete"
-        aria-label="Delete selected objects"
-        onClick={() => {
-          onDelete()
-          onClose()
-        }}
-        className="flex h-8 w-8 items-center justify-center rounded-lg text-red-400 transition-colors hover:bg-red-500/20 hover:text-red-300"
-      >
-        <Trash2 className="h-4 w-4" />
-      </button>
-    </div>
+  if (canGroup && onGroup) {
+    items.push({
+      kind: "action",
+      key: "multi-group",
+      label: "Group",
+      shortcut: "Ctrl+G",
+      accent: "sky",
+      icon: <Group className="w-3.5 h-3.5" />,
+      onSelect: onGroup,
+    })
+  }
+
+  if (isGrouped && onUngroup) {
+    items.push({
+      kind: "action",
+      key: "multi-ungroup",
+      label: "Ungroup",
+      shortcut: "Ctrl+Shift+G",
+      accent: "amber",
+      icon: <Ungroup className="w-3.5 h-3.5" />,
+      onSelect: onUngroup,
+    })
+  }
+
+  if (onToggleLock || onHide) {
+    items.push({ kind: "separator", key: "multi-sep-state" })
+    if (onToggleLock) {
+      items.push({
+        kind: "action",
+        key: "multi-lock",
+        label: isLocked ? "Unlock" : "Lock",
+        accent: isLocked ? "amber" : undefined,
+        icon: isLocked ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />,
+        onSelect: onToggleLock,
+      })
+    }
+    if (onHide) {
+      items.push({
+        kind: "action",
+        key: "multi-hide",
+        label: "Hide",
+        icon: <EyeOff className="w-3.5 h-3.5" />,
+        onSelect: onHide,
+      })
+    }
+  }
+
+  if (onReorderLayer || onAlign) {
+    items.push({ kind: "separator", key: "multi-sep-arrange" })
+    if (onReorderLayer) {
+      items.push({
+        kind: "submenu",
+        key: "multi-arrange",
+        label: "Arrange",
+        icon: <Layers className="w-3.5 h-3.5" />,
+        items: buildArrangeSubmenuItems(onReorderLayer),
+      })
+    }
+    if (onAlign) {
+      items.push({
+        kind: "submenu",
+        key: "multi-align",
+        label: "Align",
+        disabled: alignDisabled,
+        title: alignDisabled ? "Unlock items to align" : undefined,
+        icon: <AlignHorizontalJustifyStart className="w-3.5 h-3.5" />,
+        items: buildAlignSubmenuItems(onAlign, { canDistribute, onDistribute }),
+      })
+    }
+  }
+
+  items.push(
+    { kind: "separator", key: "multi-sep-delete" },
+    {
+      kind: "action",
+      key: "multi-delete",
+      label: "Delete",
+      shortcut: "Del",
+      danger: true,
+      disabled: deleteDisabled,
+      title: deleteDisabled ? "Unlock items before deleting" : undefined,
+      icon: <Trash2 className="w-3.5 h-3.5" />,
+      onSelect: onDelete,
+    }
   )
 
-  return typeof document !== "undefined" ? createPortal(content, document.body) : content
+  return (
+    <CanvasContextMenu
+      x={x}
+      y={y}
+      ariaLabel="Multi-selection actions"
+      items={items}
+      onClose={onClose}
+    />
+  )
 }

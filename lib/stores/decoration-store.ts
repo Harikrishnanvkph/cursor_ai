@@ -105,6 +105,7 @@ export interface DecorationShape {
   locked: boolean
   zIndex: number
   layer?: DecorationLayer
+  groupId?: string
 
   // Specialized attributes (optional)
   text?: string
@@ -211,10 +212,13 @@ interface DecorationStore {
 
   // Convenience actions
   duplicateShape: (id: string) => void
-  duplicateShapes: (ids: string[]) => string[]
+  duplicateShapes: (ids: string[], options?: { groupId?: string | null; dx?: number; dy?: number; skipHistory?: boolean }) => string[]
   /** Duplicate shape shifted vertically and increment positional bindings (rank(k) -> rank(k+1)) */
   duplicateShapeIncrementRank: (id: string) => void
   toggleLock: (id: string) => void
+  setShapesGroup: (ids: string[], groupId: string | undefined) => void
+  setShapesLocked: (ids: string[], locked: boolean) => void
+  setShapesVisible: (ids: string[], visible: boolean) => void
   bringToFront: (id: string) => void
   sendToBack: (id: string) => void
   bringForward: (id: string) => void
@@ -277,6 +281,41 @@ const syncShapes = (state: any, newShapes: DecorationShape[]) => {
   if (state.activeMode === 'custom-format') return { shapes: newShapes, formatShapes: newShapes };
   return { shapes: newShapes, chartShapes: newShapes };
 };
+
+const CUSTOM_FORMAT_LAYERS: DecorationLayer[] = ['behind-chart', 'front'];
+
+function stepShapeOrder(state: any, id: string, dir: 1 | -1) {
+  const shapes = state.shapes as DecorationShape[];
+  const target = shapes.find(s => s.id === id);
+  if (!target) return {};
+  const currLayer = getShapeLayer(target);
+  const sameLayer = shapes
+    .filter(s => getShapeLayer(s) === currLayer)
+    .sort((a, b) => a.zIndex - b.zIndex);
+  const idx = sameLayer.findIndex(s => s.id === id);
+  if (idx !== -1 && ((dir === 1 && idx < sameLayer.length - 1) || (dir === -1 && idx > 0))) {
+    const neighbor = sameLayer[idx + dir];
+    const nextTargetZ = neighbor.zIndex === target.zIndex ? neighbor.zIndex + dir : neighbor.zIndex;
+    const nextNeighborZ = neighbor.zIndex === target.zIndex ? neighbor.zIndex : target.zIndex;
+    const newShapes = shapes.map(s =>
+      s.id === id ? { ...s, zIndex: nextTargetZ } : (s.id === neighbor.id ? { ...s, zIndex: nextNeighborZ } : s)
+    );
+    return syncShapes(state, newShapes);
+  }
+  const layerOrder = state.activeMode === 'custom-format' ? CUSTOM_FORMAT_LAYERS : DECORATION_LAYER_ORDER;
+  const effectiveIdx = layerOrder.indexOf(currLayer);
+  const nextLayerIdx = effectiveIdx === -1 ? (dir === 1 ? layerOrder.length - 1 : 0) : effectiveIdx + dir;
+  if (nextLayerIdx >= 0 && nextLayerIdx < layerOrder.length && (effectiveIdx === -1 || nextLayerIdx !== effectiveIdx)) {
+    const targetLayer = layerOrder[nextLayerIdx];
+    const targetBand = shapes.filter(s => getShapeLayer(s) === targetLayer);
+    const zIndex = dir === 1
+      ? (targetBand.length > 0 ? Math.min(...targetBand.map(s => s.zIndex)) - 1 : 1)
+      : (targetBand.length > 0 ? Math.max(...targetBand.map(s => s.zIndex)) + 1 : 0);
+    const newShapes = shapes.map(s => s.id === id ? { ...s, layer: targetLayer, zIndex } : s);
+    return syncShapes(state, newShapes);
+  }
+  return {};
+}
 
 const syncShapesToActiveStore = (shapes: DecorationShape[]) => {
   const state = useDecorationStore.getState();
@@ -669,6 +708,7 @@ export const useDecorationStore = create<DecorationStore>()(
           const newShape = {
             ...shape,
             id: newId,
+            groupId: undefined,
             x: shape.x + offset,
             y: shape.y + offset,
             points: shape.points?.map(p => ({ x: p.x + offset, y: p.y + offset }))
@@ -684,13 +724,15 @@ export const useDecorationStore = create<DecorationStore>()(
         syncShapesToActiveStore(get().shapes)
       },
 
-      duplicateShapes: (ids) => {
+      duplicateShapes: (ids, options) => {
         const idSet = new Set(ids)
         const targets = get().shapes.filter(s => idSet.has(s.id))
         if (targets.length === 0) return []
-        get().commitHistory()
+        if (!options?.skipHistory) get().commitHistory()
 
-        const offset = 20
+        const dx = options?.dx ?? 20
+        const dy = options?.dy ?? 20
+        const assignedGroupId = options?.groupId || undefined
         const seed = Date.now()
         const newIds: string[] = []
         const copies = targets.map((shape, idx) => {
@@ -699,9 +741,10 @@ export const useDecorationStore = create<DecorationStore>()(
           return {
             ...shape,
             id: newId,
-            x: shape.x + offset,
-            y: shape.y + offset,
-            points: shape.points?.map(p => ({ x: p.x + offset, y: p.y + offset })),
+            groupId: assignedGroupId,
+            x: shape.x + dx,
+            y: shape.y + dy,
+            points: shape.points?.map(p => ({ x: p.x + dx, y: p.y + dy })),
           }
         })
 
@@ -780,6 +823,38 @@ export const useDecorationStore = create<DecorationStore>()(
         syncShapesToActiveStore(get().shapes)
       },
 
+      setShapesGroup: (ids, groupId) => {
+        if (ids.length === 0) return
+        const idSet = new Set(ids)
+        set((state) => {
+          const newShapes = state.shapes.map(s => idSet.has(s.id) ? { ...s, groupId } : s)
+          return syncShapes(state, newShapes)
+        })
+        syncShapesToActiveStore(get().shapes)
+      },
+
+      setShapesLocked: (ids, locked) => {
+        if (ids.length === 0) return
+        const idSet = new Set(ids)
+        get().commitHistory()
+        set((state) => {
+          const newShapes = state.shapes.map(s => idSet.has(s.id) ? { ...s, locked } : s)
+          return syncShapes(state, newShapes)
+        })
+        syncShapesToActiveStore(get().shapes)
+      },
+
+      setShapesVisible: (ids, visible) => {
+        if (ids.length === 0) return
+        const idSet = new Set(ids)
+        get().commitHistory()
+        set((state) => {
+          const newShapes = state.shapes.map(s => idSet.has(s.id) ? { ...s, visible } : s)
+          return syncShapes(state, newShapes)
+        })
+        syncShapesToActiveStore(get().shapes)
+      },
+
       bringToFront: (id) => {
         get().commitHistory()
         set((state) => {
@@ -815,69 +890,13 @@ export const useDecorationStore = create<DecorationStore>()(
 
       bringForward: (id) => {
         get().commitHistory()
-        set((state) => {
-          const target = state.shapes.find(s => s.id === id)
-          if (!target) return {}
-          const currLayer = getShapeLayer(target)
-          const sameLayer = state.shapes
-            .filter(s => getShapeLayer(s) === currLayer)
-            .sort((a, b) => a.zIndex - b.zIndex)
-          const idx = sameLayer.findIndex(s => s.id === id)
-          if (idx !== -1 && idx < sameLayer.length - 1) {
-            const above = sameLayer[idx + 1]
-            const nextTargetZ = above.zIndex === target.zIndex ? above.zIndex + 1 : above.zIndex
-            const nextAboveZ = above.zIndex === target.zIndex ? above.zIndex : target.zIndex
-            const newShapes = state.shapes.map(s => {
-              if (s.id === id) return { ...s, zIndex: nextTargetZ }
-              if (s.id === above.id) return { ...s, zIndex: nextAboveZ }
-              return s
-            })
-            return syncShapes(state, newShapes)
-          }
-          const layerIdx = DECORATION_LAYER_ORDER.indexOf(currLayer)
-          if (layerIdx < DECORATION_LAYER_ORDER.length - 1) {
-            const nextLayer = DECORATION_LAYER_ORDER[layerIdx + 1]
-            const nextBandShapes = state.shapes.filter(s => getShapeLayer(s) === nextLayer)
-            const minZ = nextBandShapes.length > 0 ? Math.min(...nextBandShapes.map(s => s.zIndex)) : 1
-            const newShapes = state.shapes.map(s => s.id === id ? { ...s, layer: nextLayer, zIndex: minZ - 1 } : s)
-            return syncShapes(state, newShapes)
-          }
-          return {}
-        })
+        set((state) => stepShapeOrder(state, id, 1))
         syncShapesToActiveStore(get().shapes)
       },
 
       sendBackward: (id) => {
         get().commitHistory()
-        set((state) => {
-          const target = state.shapes.find(s => s.id === id)
-          if (!target) return {}
-          const currLayer = getShapeLayer(target)
-          const sameLayer = state.shapes
-            .filter(s => getShapeLayer(s) === currLayer)
-            .sort((a, b) => a.zIndex - b.zIndex)
-          const idx = sameLayer.findIndex(s => s.id === id)
-          if (idx > 0) {
-            const below = sameLayer[idx - 1]
-            const nextTargetZ = below.zIndex === target.zIndex ? below.zIndex - 1 : below.zIndex
-            const nextBelowZ = below.zIndex === target.zIndex ? below.zIndex : target.zIndex
-            const newShapes = state.shapes.map(s => {
-              if (s.id === id) return { ...s, zIndex: nextTargetZ }
-              if (s.id === below.id) return { ...s, zIndex: nextBelowZ }
-              return s
-            })
-            return syncShapes(state, newShapes)
-          }
-          const layerIdx = DECORATION_LAYER_ORDER.indexOf(currLayer)
-          if (layerIdx > 0) {
-            const prevLayer = DECORATION_LAYER_ORDER[layerIdx - 1]
-            const prevBandShapes = state.shapes.filter(s => getShapeLayer(s) === prevLayer)
-            const maxZ = prevBandShapes.length > 0 ? Math.max(...prevBandShapes.map(s => s.zIndex)) : 0
-            const newShapes = state.shapes.map(s => s.id === id ? { ...s, layer: prevLayer, zIndex: maxZ + 1 } : s)
-            return syncShapes(state, newShapes)
-          }
-          return {}
-        })
+        set((state) => stepShapeOrder(state, id, -1))
         syncShapesToActiveStore(get().shapes)
       },
       setActiveMode: (mode) => set((state) => {
@@ -934,3 +953,21 @@ export const useDecorationStore = create<DecorationStore>()(
     }
   )
 )
+
+/** Reorders one or more shapes sequentially along the stack (`front` / `forward` / `backward` / `back`). */
+export function applyShapeLayerOrder(
+  deco: Pick<DecorationStore, 'bringToFront' | 'sendToBack' | 'bringForward' | 'sendBackward'>,
+  shapeIds: readonly string[],
+  action: 'front' | 'forward' | 'backward' | 'back'
+) {
+  if (shapeIds.length === 0) return
+  if (action === 'front') {
+    shapeIds.forEach(id => deco.bringToFront(id))
+  } else if (action === 'back') {
+    ;[...shapeIds].reverse().forEach(id => deco.sendToBack(id))
+  } else if (action === 'forward') {
+    for (let i = shapeIds.length - 1; i >= 0; i--) deco.bringForward(shapeIds[i])
+  } else {
+    for (let i = 0; i < shapeIds.length; i++) deco.sendBackward(shapeIds[i])
+  }
+}

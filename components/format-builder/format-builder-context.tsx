@@ -3,12 +3,21 @@
 import React, { createContext, useContext, useState, useMemo, useCallback, useEffect, useRef } from 'react'
 import type {
   FormatSkeleton, FormatZone, ZoneType, FormatColorPalette,
-  FormatDimensions, ZonePosition, BaseZone, FormatCategory,
+  FormatDimensions, ZonePosition, BaseZone, FormatCategory, FormatGroup,
 } from '@/lib/format-types'
-import { createDefaultSkeleton, createZone, duplicateZonesInList } from './format-builder-utils'
+import {
+  computeUnifiedAlignment,
+  createDefaultSkeleton,
+  createZone,
+  duplicateZonesInList,
+  reconcileGroups,
+  reorderZoneZIndex,
+  type CanvasAlignment,
+  type ZoneLayerAction,
+} from './format-builder-utils'
 import type { EditFormatData } from './format-builder-types'
 import { incrementBindingConfigPosition, incrementBindingPositionInText } from '@/lib/data-binding'
-import { useDecorationStore, type DecorationShape } from '@/lib/stores/decoration-store'
+import { useDecorationStore, applyShapeLayerOrder, type DecorationShape } from '@/lib/stores/decoration-store'
 import { decorationFileRegistry } from '@/lib/stores/decoration-file-registry'
 import { applyStylePackToSkeleton } from '@/lib/format-style-packs'
 import { ensureZoneFontsLoaded } from '@/lib/typography-registry'
@@ -27,11 +36,15 @@ import {
 import {
   clearFormatDraft,
   getFormatDraftKey,
+  getFormatGuidesKey,
   inlineBlobUrlsInDraft,
+  loadCustomGuides,
   loadFormatDraft,
+  saveCustomGuides,
   saveFormatDraft,
   type FormatBuilderDraft,
 } from './format-builder-draft'
+import type { CustomGuideLine } from '@/lib/canvas-smart-guides'
 
 // ==========================================
 // CONTEXT SHAPE
@@ -62,12 +75,24 @@ interface FormatBuilderContextValue {
   toggleZoneSelection: (id: string) => void
   clearZoneMultiSelect: () => void
   selectedZone: FormatZone | null
+  activeGroupId: string | null
+  setActiveGroupId: (id: string | null) => void
+  suppressNextZoneClearRef: React.MutableRefObject<boolean>
 
   // ─── Canvas UI ─────────────────────────────
   zoom: number
   setZoom: (v: number | ((prev: number) => number)) => void
   showGuides: boolean
   setShowGuides: (v: boolean | ((prev: boolean) => boolean)) => void
+  showRulers: boolean
+  setShowRulers: (v: boolean | ((prev: boolean) => boolean)) => void
+  smartGuidesEnabled: boolean
+  setSmartGuidesEnabled: (v: boolean | ((prev: boolean) => boolean)) => void
+  customGuides: CustomGuideLine[]
+  addCustomGuide: (axis: 'x' | 'y', pos: number) => string
+  updateCustomGuide: (id: string, pos: number) => void
+  removeCustomGuide: (id: string) => void
+  clearCustomGuides: () => void
   gridSize: number
   setGridSize: (v: number) => void
   panMode: boolean
@@ -89,7 +114,22 @@ interface FormatBuilderContextValue {
   updateZoneStyle: (id: string, styleUpdates: Record<string, any>) => void
   updateZonePosition: (id: string, position: ZonePosition) => void
   moveSelectedZones: (dx: number, dy: number) => void
-  moveZoneOrder: (id: string, direction: 'up' | 'down') => void
+  reorderZoneLayer: (ids: string | string[], action: ZoneLayerAction) => void
+  toggleZoneLock: (ids: string | string[], forceLocked?: boolean) => void
+  toggleZoneVisibility: (ids: string | string[], forceVisible?: boolean) => void
+
+  // ─── Grouping ──────────────────────────────
+  createGroupFromSelection: () => string | null
+  ungroupById: (groupId: string) => void
+  ungroupSelection: () => void
+  selectGroup: (groupId: string) => void
+  renameGroup: (groupId: string, name: string) => void
+  toggleGroupLock: (groupId: string) => void
+  toggleGroupVisibility: (groupId: string) => void
+  reorderGroupLayer: (groupId: string, action: ZoneLayerAction) => void
+  duplicateGroup: (groupId: string) => void
+  deleteGroup: (groupId: string) => void
+  reconcileAfterShapeChange: (shapes: DecorationShape[]) => void
 
   // ─── Dimensions / Palette ──────────────────
   setDimensions: (width: number, height: number, aspect: string, label: string) => void
@@ -242,6 +282,7 @@ export function FormatBuilderProvider({
       zones: cur.zones,
       dimensions: cur.dimensions,
       colorPalette: cur.colorPalette,
+      groups: cur.groups,
     }
     historyRef.current = coalesceKey
       ? pushCoalescedSnapshot(historyRef.current, snap, coalesceKey, Date.now(), 400, 30)
@@ -256,6 +297,7 @@ export function FormatBuilderProvider({
       zones: cur.zones,
       dimensions: cur.dimensions,
       colorPalette: cur.colorPalette,
+      groups: cur.groups,
     }
     const { stack, snapshot } = undoStack(historyRef.current, currentSnap)
     if (!snapshot) return false
@@ -266,6 +308,7 @@ export function FormatBuilderProvider({
       zones: snapshot.zones,
       dimensions: snapshot.dimensions,
       colorPalette: snapshot.colorPalette,
+      groups: snapshot.groups !== undefined ? snapshot.groups : prev.groups,
     }))
     markDirty()
     return true
@@ -277,6 +320,7 @@ export function FormatBuilderProvider({
       zones: cur.zones,
       dimensions: cur.dimensions,
       colorPalette: cur.colorPalette,
+      groups: cur.groups,
     }
     const { stack, snapshot } = redoStack(historyRef.current, currentSnap)
     if (!snapshot) return false
@@ -287,6 +331,7 @@ export function FormatBuilderProvider({
       zones: snapshot.zones,
       dimensions: snapshot.dimensions,
       colorPalette: snapshot.colorPalette,
+      groups: snapshot.groups !== undefined ? snapshot.groups : prev.groups,
     }))
     markDirty()
     return true
@@ -318,13 +363,45 @@ export function FormatBuilderProvider({
 
   // ─── UI state ──────────────────────────────
   const [zoom, setZoom] = useState(0.5)
-  const [showGuides, setShowGuides] = useState(true)
-  const [gridSize, setGridSize] = useState(10)
+  const [showGuides, setShowGuides] = useState(false)
+  const [showRulers, setShowRulers] = useState(true)
+  const [smartGuidesEnabled, setSmartGuidesEnabled] = useState(true)
+  const guidesStorageKey = useMemo(() => getFormatGuidesKey(editFormat?.id, adminMode), [editFormat?.id, adminMode])
+  const [customGuides, setCustomGuides] = useState<CustomGuideLine[]>(() => loadCustomGuides(guidesStorageKey))
+  const [gridSize, setGridSize] = useState(0)
   const [selectedZoneId, setSelectedZoneIdState] = useState<string | null>(null)
   const [selectedZoneIds, setSelectedZoneIdsState] = useState<string[]>([])
+  const selectedZoneIdsRef = useRef(selectedZoneIds)
+  selectedZoneIdsRef.current = selectedZoneIds
+  const [activeGroupIdState, setActiveGroupIdState] = useState<string | null>(null)
+  const suppressNextZoneClearRef = useRef(false)
   const [panMode, setPanMode] = useState(false)
   const [marqueeMode, setMarqueeMode] = useState(false)
   const [panOffset, setPanOffset] = useState({ x: 0, y: 0 })
+
+  useEffect(() => {
+    saveCustomGuides(guidesStorageKey, customGuides)
+  }, [guidesStorageKey, customGuides])
+
+  const addCustomGuide = useCallback((axis: 'x' | 'y', pos: number): string => {
+    const id = `guide-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+    const rounded = Math.round(pos)
+    setCustomGuides(prev => [...prev, { id, axis, pos: rounded }])
+    return id
+  }, [])
+
+  const updateCustomGuide = useCallback((id: string, pos: number) => {
+    const rounded = Math.round(pos)
+    setCustomGuides(prev => prev.map(g => (g.id === id && g.pos !== rounded ? { ...g, pos: rounded } : g)))
+  }, [])
+
+  const removeCustomGuide = useCallback((id: string) => {
+    setCustomGuides(prev => prev.filter(g => g.id !== id))
+  }, [])
+
+  const clearCustomGuides = useCallback(() => {
+    setCustomGuides([])
+  }, [])
 
   // ─── Auto-save draft across page refreshes ──
   const draftStateRef = useRef<FormatBuilderDraft>({
@@ -382,27 +459,37 @@ export function FormatBuilderProvider({
   const setSelectedZoneId = useCallback((id: string | null) => {
     setSelectedZoneIdState(id)
     setSelectedZoneIdsState(id ? [id] : [])
+    setActiveGroupIdState(null)
   }, [])
 
   const setSelectedZoneIds = useCallback((ids: string[]) => {
     const unique = Array.from(new Set(ids))
     setSelectedZoneIdsState(unique)
     setSelectedZoneIdState(unique.length === 1 ? unique[0] : (unique[0] || null))
+    setActiveGroupIdState(null)
   }, [])
 
   const toggleZoneSelection = useCallback((id: string) => {
-    const exists = selectedZoneIds.includes(id)
-    const next = exists ? selectedZoneIds.filter(x => x !== id) : [...selectedZoneIds, id]
+    const cur = selectedZoneIdsRef.current
+    const next = cur.includes(id) ? cur.filter(x => x !== id) : [...cur, id]
+    selectedZoneIdsRef.current = next
     setSelectedZoneIdsState(next)
     setSelectedZoneIdState(next.length > 0 ? next[next.length - 1] : null)
-  }, [selectedZoneIds])
+    setActiveGroupIdState(null)
+  }, [])
 
   const clearZoneMultiSelect = useCallback(() => {
     setSelectedZoneIdState(null)
     setSelectedZoneIdsState([])
+    setActiveGroupIdState(null)
   }, [])
 
   // ─── Derived ───────────────────────────────
+  const activeGroupId = useMemo(
+    () => (activeGroupIdState && skeleton.groups?.some(g => g.id === activeGroupIdState) ? activeGroupIdState : null),
+    [activeGroupIdState, skeleton.groups]
+  )
+
   const selectedZone = useMemo(() =>
     skeleton.zones.find(z => z.id === selectedZoneId) || null,
     [skeleton.zones, selectedZoneId]
@@ -428,50 +515,87 @@ export function FormatBuilderProvider({
     setMarqueeMode(false)
   }, [setSelectedZoneId, commitZoneHistory])
 
-  const deleteZone = useCallback((id: string) => {
-    const target = skeletonRef.current.zones.find(z => z.id === id)
-    if (target) {
-      for (const url of collectZoneBlobUrls(target)) revokeBlob(url)
-    }
-    commitZoneHistory()
-    setSkeleton(prev => ({ ...prev, zones: prev.zones.filter(z => z.id !== id) }))
-    const next = selectedZoneIds.filter(x => x !== id)
-    setSelectedZoneIdsState(next)
-    setSelectedZoneIdState(cur => cur === id ? (next[0] || null) : cur)
-  }, [selectedZoneIds, commitZoneHistory, revokeBlob])
-
-  const deleteSelectedZones = useCallback(() => {
-    const ids = selectedZoneIds.length > 0 ? selectedZoneIds : (selectedZoneId ? [selectedZoneId] : [])
-    if (ids.length === 0) return
-    const idSet = new Set(ids)
-    const curZones = skeletonRef.current.zones
+  const cleanupRemovedZoneBlobs = useCallback((curZones: FormatZone[], removedIdSet: Set<string>) => {
     const candidateUrls = new Set<string>()
     for (const z of curZones) {
-      if (idSet.has(z.id)) {
+      if (removedIdSet.has(z.id)) {
         for (const url of collectZoneBlobUrls(z)) candidateUrls.add(url)
       }
     }
-    if (candidateUrls.size > 0) {
-      const stillReferenced = new Set<string>()
-      for (const z of curZones) {
-        if (!idSet.has(z.id)) {
-          for (const url of collectZoneBlobUrls(z)) stillReferenced.add(url)
-        }
-      }
-      for (const snap of [...historyRef.current.past, ...historyRef.current.future]) {
-        for (const z of snap.zones) {
-          for (const url of collectZoneBlobUrls(z)) stillReferenced.add(url)
-        }
-      }
-      for (const url of candidateUrls) {
-        if (!stillReferenced.has(url)) revokeBlob(url)
+    if (candidateUrls.size === 0) return
+    const stillReferenced = new Set<string>()
+    for (const z of curZones) {
+      if (!removedIdSet.has(z.id)) {
+        for (const url of collectZoneBlobUrls(z)) stillReferenced.add(url)
       }
     }
+    for (const snap of [...historyRef.current.past, ...historyRef.current.future]) {
+      for (const z of snap.zones) {
+        for (const url of collectZoneBlobUrls(z)) stillReferenced.add(url)
+      }
+    }
+    for (const url of candidateUrls) {
+      if (!stillReferenced.has(url)) revokeBlob(url)
+    }
+  }, [revokeBlob])
+
+  const clearOrphanShapeGroups = useCallback((
+    deco: ReturnType<typeof useDecorationStore.getState>,
+    validGroups: FormatGroup[],
+    excludeIds?: ReadonlySet<string>
+  ) => {
+    const validIds = new Set(validGroups.map(g => g.id))
+    const orphanShapeIds = deco.shapes
+      .filter(s => (!excludeIds || !excludeIds.has(s.id)) && s.groupId && !validIds.has(s.groupId))
+      .map(s => s.id)
+    if (orphanShapeIds.length > 0) {
+      deco.setShapesGroup(orphanShapeIds, undefined)
+    }
+  }, [])
+
+  const commitReconciledZones = useCallback((nextZones: FormatZone[], nextGroups?: FormatGroup[]) => {
+    const deco = useDecorationStore.getState()
+    const rec = reconcileGroups(nextZones, deco.shapes, nextGroups ?? skeletonRef.current.groups)
+    setSkeleton(prev => ({
+      ...prev,
+      zones: rec.zones,
+      groups: rec.groups,
+    }))
+    if (rec.changed) {
+      clearOrphanShapeGroups(deco, rec.groups)
+    }
+  }, [clearOrphanShapeGroups])
+
+  const deleteZone = useCallback((id: string) => {
+    const cur = skeletonRef.current
+    const target = cur.zones.find(z => z.id === id)
+    if (!target || target.locked) return
+    cleanupRemovedZoneBlobs(cur.zones, new Set([id]))
     commitZoneHistory()
-    setSkeleton(prev => ({ ...prev, zones: prev.zones.filter(z => !idSet.has(z.id)) }))
-    setSelectedZoneIdState(null)
-    setSelectedZoneIdsState([])
-  }, [selectedZoneIds, selectedZoneId, commitZoneHistory, revokeBlob])
+    commitReconciledZones(cur.zones.filter(z => z.id !== id))
+    const next = selectedZoneIds.filter(x => x !== id)
+    setSelectedZoneIdsState(next)
+    setSelectedZoneIdState(curSel => curSel === id ? (next[0] || null) : curSel)
+  }, [selectedZoneIds, commitZoneHistory, cleanupRemovedZoneBlobs, commitReconciledZones])
+
+  const deleteSelectedZones = useCallback(() => {
+    const rawIds = selectedZoneIds.length > 0 ? selectedZoneIds : (selectedZoneId ? [selectedZoneId] : [])
+    if (rawIds.length === 0) return
+    const cur = skeletonRef.current
+    const unlockedIds = rawIds.filter(id => {
+      const z = cur.zones.find(item => item.id === id)
+      return z && !z.locked
+    })
+    if (unlockedIds.length === 0) return
+    const idSet = new Set(unlockedIds)
+    cleanupRemovedZoneBlobs(cur.zones, idSet)
+    commitZoneHistory()
+    commitReconciledZones(cur.zones.filter(z => !idSet.has(z.id)))
+    const remaining = rawIds.filter(id => !idSet.has(id))
+    setSelectedZoneIdsState(remaining)
+    setSelectedZoneIdState(remaining[0] || null)
+    if (remaining.length === 0) setActiveGroupIdState(null)
+  }, [selectedZoneIds, selectedZoneId, commitZoneHistory, cleanupRemovedZoneBlobs, commitReconciledZones])
 
   const clearAll = useCallback(() => {
     const cur = skeletonRef.current
@@ -500,9 +624,11 @@ export function FormatBuilderProvider({
       ...prev,
       zones: [],
       decorations: [],
+      groups: [],
     }))
     setSelectedZoneIdState(null)
     setSelectedZoneIdsState([])
+    setActiveGroupIdState(null)
     setPanMode(false)
     setMarqueeMode(false)
 
@@ -524,6 +650,7 @@ export function FormatBuilderProvider({
     commitZoneHistory()
     const copy: FormatZone = JSON.parse(JSON.stringify(zone))
     copy.id = `${zone.type}-${Date.now()}-dup`
+    delete (copy as any).groupId
     if (copy.position) {
       copy.position = { ...copy.position, x: copy.position.x + 20, y: copy.position.y + 20 }
     }
@@ -550,6 +677,7 @@ export function FormatBuilderProvider({
     commitZoneHistory()
     const copy: any = JSON.parse(JSON.stringify(zone))
     copy.id = `${zone.type}-${Date.now()}-rnext`
+    delete copy.groupId
     if (copy.position) {
       const dy = Math.max(24, Math.round((copy.position.height || 40) + 12))
       copy.position = {
@@ -601,7 +729,7 @@ export function FormatBuilderProvider({
     const idSet = new Set(ids)
     markDirty()
     setSkeleton(prev => {
-      const targets = prev.zones.filter(z => idSet.has(z.id) && z.position)
+      const targets = prev.zones.filter(z => idSet.has(z.id) && z.position && !z.locked)
       if (targets.length === 0) return prev
       const d = prev.dimensions
       const minX = Math.min(...targets.map(z => z.position!.x))
@@ -613,7 +741,7 @@ export function FormatBuilderProvider({
       return {
         ...prev,
         zones: prev.zones.map(z => {
-          if (!idSet.has(z.id) || !z.position) return z
+          if (!idSet.has(z.id) || !z.position || z.locked) return z
           return {
             ...z,
             position: {
@@ -627,22 +755,264 @@ export function FormatBuilderProvider({
     })
   }, [selectedZoneIds, selectedZoneId])
 
-  const moveZoneOrder = useCallback((id: string, direction: 'up' | 'down') => {
-    const idx = skeletonRef.current.zones.findIndex(z => z.id === id)
-    if (idx < 0) return
-    const target = direction === 'up' ? idx - 1 : idx + 1
-    if (target < 0 || target >= skeletonRef.current.zones.length) return
+  const reorderZoneLayer = useCallback((ids: string | string[], action: ZoneLayerAction) => {
+    const list = typeof ids === 'string' ? [ids] : ids
+    if (list.length === 0) return
     commitZoneHistory()
     setSkeleton(prev => {
-      const i = prev.zones.findIndex(z => z.id === id)
-      if (i < 0) return prev
-      const newZones = [...prev.zones]
-      const t = direction === 'up' ? i - 1 : i + 1
-      if (t < 0 || t >= newZones.length) return prev
-      ;[newZones[i], newZones[t]] = [newZones[t], newZones[i]]
-      return { ...prev, zones: newZones }
+      const nextZones = reorderZoneZIndex(prev.zones, list, action)
+      return nextZones === prev.zones ? prev : { ...prev, zones: nextZones }
     })
   }, [commitZoneHistory])
+
+  const toggleZoneLock = useCallback((ids: string | string[], forceLocked?: boolean) => {
+    const idSet = new Set(Array.isArray(ids) ? ids : [ids])
+    if (idSet.size === 0) return
+    commitZoneHistory()
+    setSkeleton(prev => ({
+      ...prev,
+      zones: prev.zones.map(z => {
+        if (!idSet.has(z.id)) return z
+        const locked = forceLocked !== undefined ? forceLocked : !z.locked
+        return { ...z, locked } as FormatZone
+      }),
+    }))
+  }, [commitZoneHistory])
+
+  const toggleZoneVisibility = useCallback((ids: string | string[], forceVisible?: boolean) => {
+    const idSet = new Set(Array.isArray(ids) ? ids : [ids])
+    if (idSet.size === 0) return
+    commitZoneHistory()
+    setSkeleton(prev => ({
+      ...prev,
+      zones: prev.zones.map(z => {
+        if (!idSet.has(z.id)) return z
+        const currentVisible = z.visible !== false
+        const visible = forceVisible !== undefined ? forceVisible : !currentVisible
+        return { ...z, visible } as FormatZone
+      }),
+    }))
+  }, [commitZoneHistory])
+
+  // ─── Grouping CRUD ─────────────────────────
+  const selectGroup = useCallback((groupId: string) => {
+    const cur = skeletonRef.current
+    const deco = useDecorationStore.getState()
+    const zoneIds = cur.zones.filter(z => z.groupId === groupId).map(z => z.id)
+    const shapeIds = deco.shapes.filter(s => s.groupId === groupId).map(s => s.id)
+    suppressNextZoneClearRef.current = true
+    if (shapeIds.length > 0) {
+      deco.setSelectedShapeIds(shapeIds)
+    } else {
+      deco.setSelectedShapeId(null)
+      deco.clearMultiSelect()
+    }
+    setSelectedZoneIdsState(zoneIds)
+    setSelectedZoneIdState(zoneIds[0] || null)
+    setActiveGroupIdState(groupId)
+  }, [])
+
+  const createGroupFromSelection = useCallback((): string | null => {
+    const cur = skeletonRef.current
+    const deco = useDecorationStore.getState()
+    const selZones = (selectedZoneIdsRef.current.length > 0 ? selectedZoneIdsRef.current : (selectedZoneId ? [selectedZoneId] : []))
+      .filter(id => cur.zones.some(z => z.id === id && z.type !== 'background'))
+    const selShapes = deco.selectedShapeIds.length > 0
+      ? deco.selectedShapeIds
+      : (deco.selectedShapeId ? [deco.selectedShapeId] : [])
+    if (selZones.length + selShapes.length < 2) return null
+
+    const existingNames = new Set((cur.groups || []).map(g => g.name.toLowerCase()))
+    let n = (cur.groups?.length || 0) + 1
+    while (existingNames.has(`group ${n}`)) n++
+    const groupId = `grp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+    const newGroup: FormatGroup = { id: groupId, name: `Group ${n}`, locked: false, visible: true }
+
+    const zoneSet = new Set(selZones)
+    const shapeSet = new Set(selShapes)
+    const updatedZones = cur.zones.map(z => zoneSet.has(z.id) ? ({ ...z, groupId } as FormatZone) : z)
+    const updatedShapes = deco.shapes.map(s => shapeSet.has(s.id) ? { ...s, groupId } : s)
+    const rec = reconcileGroups(updatedZones, updatedShapes, [...(cur.groups || []), newGroup])
+
+    commitZoneHistory()
+    suppressNextZoneClearRef.current = true
+    if (selShapes.length > 0) {
+      deco.commitHistory()
+      deco.setShapesGroup(selShapes, groupId)
+      clearOrphanShapeGroups(deco, rec.groups, shapeSet)
+      deco.setSelectedShapeIds(selShapes)
+    }
+    setSkeleton(prev => ({ ...prev, zones: rec.zones, groups: rec.groups }))
+    setSelectedZoneIdsState(selZones)
+    setSelectedZoneIdState(selZones[0] || null)
+    setActiveGroupIdState(groupId)
+    return groupId
+  }, [selectedZoneId, commitZoneHistory, clearOrphanShapeGroups])
+
+  const ungroupById = useCallback((groupId: string) => {
+    const cur = skeletonRef.current
+    const deco = useDecorationStore.getState()
+    const memberZones = cur.zones.filter(z => z.groupId === groupId).map(z => z.id)
+    const memberShapes = deco.shapes.filter(s => s.groupId === groupId).map(s => s.id)
+    commitZoneHistory()
+    suppressNextZoneClearRef.current = true
+    if (memberShapes.length > 0) {
+      deco.commitHistory()
+      deco.setShapesGroup(memberShapes, undefined)
+      deco.setSelectedShapeIds(memberShapes)
+    }
+    setSkeleton(prev => ({
+      ...prev,
+      groups: (prev.groups || []).filter(g => g.id !== groupId),
+      zones: prev.zones.map(z => {
+        if (z.groupId !== groupId) return z
+        const copy = { ...z }
+        delete copy.groupId
+        return copy as FormatZone
+      }),
+    }))
+    setSelectedZoneIdsState(memberZones)
+    setSelectedZoneIdState(memberZones[0] || null)
+    setActiveGroupIdState(curId => curId === groupId ? null : curId)
+  }, [commitZoneHistory])
+
+  const ungroupSelection = useCallback(() => {
+    const cur = skeletonRef.current
+    const deco = useDecorationStore.getState()
+    const selZones = selectedZoneIdsRef.current.length > 0 ? selectedZoneIdsRef.current : (selectedZoneId ? [selectedZoneId] : [])
+    const selShapes = deco.selectedShapeIds.length > 0 ? deco.selectedShapeIds : (deco.selectedShapeId ? [deco.selectedShapeId] : [])
+    const groupIds = new Set<string>()
+    if (activeGroupIdState) groupIds.add(activeGroupIdState)
+    for (const zid of selZones) {
+      const z = cur.zones.find(item => item.id === zid)
+      if (z?.groupId) groupIds.add(z.groupId)
+    }
+    for (const sid of selShapes) {
+      const s = deco.shapes.find(item => item.id === sid)
+      if (s?.groupId) groupIds.add(s.groupId)
+    }
+    groupIds.forEach(gid => ungroupById(gid))
+  }, [selectedZoneId, activeGroupIdState, ungroupById])
+
+  const renameGroup = useCallback((groupId: string, name: string) => {
+    const trimmed = name.trim()
+    if (!trimmed) return
+    commitZoneHistory(`rename-group:${groupId}`)
+    setSkeleton(prev => ({
+      ...prev,
+      groups: (prev.groups || []).map(g => g.id === groupId ? { ...g, name: trimmed } : g),
+    }))
+  }, [commitZoneHistory])
+
+  const toggleGroupFlag = useCallback((groupId: string, field: 'locked' | 'visible') => {
+    const cur = skeletonRef.current
+    const group = cur.groups?.find(g => g.id === groupId)
+    const deco = useDecorationStore.getState()
+    const zoneIds = new Set(cur.zones.filter(z => z.groupId === groupId).map(z => z.id))
+    const shapeIds = deco.shapes.filter(s => s.groupId === groupId).map(s => s.id)
+    const nextVal = field === 'locked'
+      ? (group?.locked !== undefined ? !group.locked : !(
+          cur.zones.some(z => zoneIds.has(z.id) && z.locked) ||
+          deco.shapes.some(s => s.groupId === groupId && s.locked)
+        ))
+      : !(group?.visible !== false)
+    commitZoneHistory()
+    setSkeleton(prev => ({
+      ...prev,
+      groups: (prev.groups || []).map(g => g.id === groupId ? { ...g, [field]: nextVal } : g),
+      zones: prev.zones.map(z => zoneIds.has(z.id) ? ({ ...z, [field]: nextVal } as FormatZone) : z),
+    }))
+    if (shapeIds.length > 0) {
+      if (field === 'locked') deco.setShapesLocked(shapeIds, nextVal)
+      else deco.setShapesVisible(shapeIds, nextVal)
+    }
+  }, [commitZoneHistory])
+
+  const toggleGroupLock = useCallback((groupId: string) => toggleGroupFlag(groupId, 'locked'), [toggleGroupFlag])
+  const toggleGroupVisibility = useCallback((groupId: string) => toggleGroupFlag(groupId, 'visible'), [toggleGroupFlag])
+
+  const reorderGroupLayer = useCallback((groupId: string, action: ZoneLayerAction) => {
+    const cur = skeletonRef.current
+    const deco = useDecorationStore.getState()
+    const zoneIds = cur.zones.filter(z => z.groupId === groupId).map(z => z.id)
+    const shapeIds = deco.shapes.filter(s => s.groupId === groupId).map(s => s.id)
+    if (zoneIds.length > 0) reorderZoneLayer(zoneIds, action)
+    if (shapeIds.length > 0) applyShapeLayerOrder(deco, shapeIds, action)
+  }, [reorderZoneLayer])
+
+  const duplicateGroup = useCallback((groupId: string) => {
+    const cur = skeletonRef.current
+    const deco = useDecorationStore.getState()
+    const origGroup = cur.groups?.find(g => g.id === groupId)
+    const groupZoneIds = cur.zones.filter(z => z.groupId === groupId && z.type !== 'background').map(z => z.id)
+    const groupShapeIds = deco.shapes.filter(s => s.groupId === groupId).map(s => s.id)
+    if (groupZoneIds.length + groupShapeIds.length === 0) return
+
+    const newGroupId = `grp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+    const dupZones = duplicateZonesInList(cur.zones, groupZoneIds, cur.dimensions, Date.now(), { preserveGroupId: newGroupId })
+    const offset = groupZoneIds.length > 0 ? { dx: dupZones.dx, dy: dupZones.dy } : { dx: 20, dy: 20 }
+    let copiedShapeIds: string[] = []
+    suppressNextZoneClearRef.current = true
+    if (groupShapeIds.length > 0) {
+      copiedShapeIds = deco.duplicateShapes(groupShapeIds, { groupId: newGroupId, dx: offset.dx, dy: offset.dy })
+    }
+    const newGroup: FormatGroup = {
+      id: newGroupId,
+      name: `${origGroup?.name || 'Group'} (Copy)`,
+      locked: false,
+      visible: true,
+    }
+    commitZoneHistory()
+    setSkeleton(prev => ({
+      ...prev,
+      zones: dupZones.zones,
+      groups: [...(prev.groups || []), newGroup],
+    }))
+    if (copiedShapeIds.length > 0) {
+      deco.setSelectedShapeIds(copiedShapeIds)
+    } else {
+      deco.setSelectedShapeId(null)
+      deco.clearMultiSelect()
+    }
+    setSelectedZoneIdsState(dupZones.copiedIds)
+    setSelectedZoneIdState(dupZones.copiedIds[0] || null)
+    setActiveGroupIdState(newGroupId)
+  }, [commitZoneHistory])
+
+  const deleteGroup = useCallback((groupId: string) => {
+    const cur = skeletonRef.current
+    const deco = useDecorationStore.getState()
+    const group = cur.groups?.find(g => g.id === groupId)
+    const groupZones = cur.zones.filter(z => z.groupId === groupId)
+    const groupShapes = deco.shapes.filter(s => s.groupId === groupId)
+    if (group?.locked || groupZones.some(z => z.locked) || groupShapes.some(s => s.locked)) return
+
+    const removeZoneIds = new Set(groupZones.filter(z => z.type !== 'background').map(z => z.id))
+    cleanupRemovedZoneBlobs(cur.zones, removeZoneIds)
+    commitZoneHistory()
+    if (groupShapes.length > 0) {
+      deco.removeShapes(groupShapes.map(s => s.id))
+    }
+    setSkeleton(prev => ({
+      ...prev,
+      zones: prev.zones.filter(z => !removeZoneIds.has(z.id)),
+      groups: (prev.groups || []).filter(g => g.id !== groupId),
+    }))
+    setSelectedZoneIdsState(prev => prev.filter(id => !removeZoneIds.has(id)))
+    setSelectedZoneIdState(prev => prev && removeZoneIds.has(prev) ? null : prev)
+    setActiveGroupIdState(curId => curId === groupId ? null : curId)
+  }, [commitZoneHistory, cleanupRemovedZoneBlobs])
+
+  const reconcileAfterShapeChange = useCallback((shapes: DecorationShape[]) => {
+    const cur = skeletonRef.current
+    if (!cur.groups?.length && !cur.zones.some(z => z.groupId) && !shapes.some(s => s.groupId)) {
+      return
+    }
+    const rec = reconcileGroups(cur.zones, shapes, cur.groups)
+    if (!rec.changed) return
+    setSkeleton(prev => ({ ...prev, zones: rec.zones, groups: rec.groups }))
+    clearOrphanShapeGroups(useDecorationStore.getState(), rec.groups)
+  }, [clearOrphanShapeGroups])
 
   // ─── Dimensions / Palette ──────────────────
   const setDimensions = useCallback((width: number, height: number, aspect: string, label: string) => {
@@ -677,57 +1047,47 @@ export function FormatBuilderProvider({
   }, [commitZoneHistory])
 
   // ─── Canvas tools ──────────────────────────
-  const alignZone = useCallback((alignment: 'left' | 'center-h' | 'right' | 'top' | 'center-v' | 'bottom') => {
-    const ids = selectedZoneIds.length > 0 ? selectedZoneIds : (selectedZoneId ? [selectedZoneId] : [])
-    if (ids.length === 0) return
-    const idSet = new Set(ids)
-    commitZoneHistory()
-    setSkeleton(prev => {
-      const targets = prev.zones.filter(z => idSet.has(z.id) && z.position)
-      if (targets.length === 0) return prev
-      const d = prev.dimensions
+  const alignZone = useCallback((alignment: CanvasAlignment) => {
+    const cur = skeletonRef.current
+    const deco = useDecorationStore.getState()
+    const zoneIds = selectedZoneIdsRef.current.length > 0
+      ? selectedZoneIdsRef.current
+      : (selectedZoneId ? [selectedZoneId] : [])
+    const shapeIds = deco.selectedShapeIds.length > 0
+      ? deco.selectedShapeIds
+      : (deco.selectedShapeId ? [deco.selectedShapeId] : [])
 
-      // Single zone -> align to canvas; Multi-selected zones -> align to group bounding box
-      let refLeft = 0
-      let refTop = 0
-      let refRight = d.width
-      let refBottom = d.height
-
-      if (targets.length > 1) {
-        refLeft = Math.min(...targets.map(z => z.position!.x))
-        refTop = Math.min(...targets.map(z => z.position!.y))
-        refRight = Math.max(...targets.map(z => z.position!.x + z.position!.width))
-        refBottom = Math.max(...targets.map(z => z.position!.y + z.position!.height))
-      }
-
-      const refCenterX = (refLeft + refRight) / 2
-      const refCenterY = (refTop + refBottom) / 2
-
-      return {
-        ...prev,
-        zones: prev.zones.map(z => {
-          if (!idSet.has(z.id) || !z.position) return z
-          const pos = { ...z.position }
-          switch (alignment) {
-            case 'left':     pos.x = Math.round(refLeft); break
-            case 'center-h': pos.x = Math.round(refCenterX - pos.width / 2); break
-            case 'right':    pos.x = Math.round(refRight - pos.width); break
-            case 'top':      pos.y = Math.round(refTop); break
-            case 'center-v': pos.y = Math.round(refCenterY - pos.height / 2); break
-            case 'bottom':   pos.y = Math.round(refBottom - pos.height); break
-          }
-          return { ...z, position: pos } as FormatZone
-        }),
-      }
+    const { zonePositions, shapeUpdates } = computeUnifiedAlignment({
+      zones: cur.zones,
+      zoneIds,
+      shapes: deco.shapes,
+      shapeIds,
+      alignment,
+      dims: cur.dimensions,
     })
-  }, [selectedZoneIds, selectedZoneId])
+
+    if (zonePositions.size > 0) {
+      commitZoneHistory()
+      setSkeleton(prev => ({
+        ...prev,
+        zones: prev.zones.map(z => (
+          zonePositions.has(z.id)
+            ? ({ ...z, position: zonePositions.get(z.id)! } as FormatZone)
+            : z
+        )),
+      }))
+    }
+    if (shapeUpdates.length > 0) {
+      deco.updateShapes(shapeUpdates)
+    }
+  }, [selectedZoneId, commitZoneHistory])
 
   const distributeZones = useCallback((axis: 'horizontal' | 'vertical') => {
     if (selectedZoneIds.length < 3) return
     const idSet = new Set(selectedZoneIds)
     commitZoneHistory()
     setSkeleton(prev => {
-      const targets = prev.zones.filter(z => idSet.has(z.id) && z.position)
+      const targets = prev.zones.filter(z => idSet.has(z.id) && z.position && !z.locked)
       if (targets.length < 3) return prev
 
       const sorted = [...targets].sort((a, b) =>
@@ -776,8 +1136,14 @@ export function FormatBuilderProvider({
     selectedZoneId, setSelectedZoneId,
     selectedZoneIds, setSelectedZoneIds, toggleZoneSelection, clearZoneMultiSelect,
     selectedZone,
+    activeGroupId,
+    setActiveGroupId: setActiveGroupIdState,
+    suppressNextZoneClearRef,
     zoom, setZoom,
     showGuides, setShowGuides,
+    showRulers, setShowRulers,
+    smartGuidesEnabled, setSmartGuidesEnabled,
+    customGuides, addCustomGuide, updateCustomGuide, removeCustomGuide, clearCustomGuides,
     gridSize, setGridSize,
     panMode, setPanMode,
     marqueeMode, setMarqueeMode,
@@ -785,7 +1151,10 @@ export function FormatBuilderProvider({
     addZone: addZoneHandler,
     deleteZone, deleteSelectedZones, clearAll, duplicateZone, duplicateSelectedZones, duplicateZoneIncrementRank,
     updateZone, updateZoneStyle, updateZonePosition, moveSelectedZones,
-    moveZoneOrder,
+    reorderZoneLayer, toggleZoneLock, toggleZoneVisibility,
+    createGroupFromSelection, ungroupById, ungroupSelection, selectGroup,
+    renameGroup, toggleGroupLock, toggleGroupVisibility, reorderGroupLayer, duplicateGroup, deleteGroup,
+    reconcileAfterShapeChange,
     setDimensions, setPalette, applyStylePack,
     alignZone, distributeZones,
     isEditing, editFormat, adminMode,
@@ -797,10 +1166,14 @@ export function FormatBuilderProvider({
   }), [
     skeleton, formatName, formatDesc, category, tagsInput, sortOrder,
     selectedZoneId, setSelectedZoneId, selectedZoneIds, setSelectedZoneIds, toggleZoneSelection, clearZoneMultiSelect,
-    selectedZone, zoom, showGuides, gridSize,
+    selectedZone, activeGroupId, zoom, showGuides, showRulers, smartGuidesEnabled, customGuides, addCustomGuide, updateCustomGuide, removeCustomGuide, clearCustomGuides, gridSize,
     panMode, setPanMode, marqueeMode, setMarqueeMode, panOffset, setPanOffset,
     addZoneHandler, deleteZone, deleteSelectedZones, clearAll, duplicateZone, duplicateSelectedZones, duplicateZoneIncrementRank, updateZone, updateZoneStyle,
-    updateZonePosition, moveSelectedZones, moveZoneOrder, setDimensions, setPalette, applyStylePack, alignZone, distributeZones,
+    updateZonePosition, moveSelectedZones, reorderZoneLayer, toggleZoneLock, toggleZoneVisibility,
+    createGroupFromSelection, ungroupById, ungroupSelection, selectGroup,
+    renameGroup, toggleGroupLock, toggleGroupVisibility, reorderGroupLayer, duplicateGroup, deleteGroup,
+    reconcileAfterShapeChange,
+    setDimensions, setPalette, applyStylePack, alignZone, distributeZones,
     isEditing, editFormat, adminMode,
     isDirty, markDirty, markSaved, clearDraft, historyCounts, commitZoneHistory, undoZones, redoZones, initialShapeHistory,
     registerBlob, revokeBlob,

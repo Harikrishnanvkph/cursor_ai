@@ -1,7 +1,22 @@
 "use client"
 
 import React, { useState } from 'react'
-import { Sliders, Sparkles, ChevronDown, ChevronUp, Copy, CopyPlus, Trash2, Unlink } from 'lucide-react'
+import {
+  Sliders,
+  Sparkles,
+  ChevronDown,
+  Copy,
+  CopyPlus,
+  Eye,
+  EyeOff,
+  Group,
+  Lock,
+  Trash2,
+  Unlink,
+  Unlock,
+} from 'lucide-react'
+import { LayerOrderMenu } from '../zone-floating-toolbar'
+import { toast } from 'sonner'
 import { useFormatBuilder } from '../format-builder-context'
 import { getZoneLabel } from '../format-builder-utils'
 import { ZonePropertiesContent } from './zone-properties-panel'
@@ -39,7 +54,10 @@ export function EditZoneSectionPanel({
     duplicateZone,
     deleteZone,
     deleteSelectedZones,
-    moveZoneOrder,
+    reorderZoneLayer,
+    toggleZoneLock,
+    toggleZoneVisibility,
+    createGroupFromSelection,
     duplicateZoneIncrementRank,
   } = useFormatBuilder()
 
@@ -180,16 +198,33 @@ export function EditZoneSectionPanel({
                 </button>
               </div>
               <p className="text-[9px] text-gray-400">
-                Use <strong>Align</strong> in the top toolbar to align or distribute, drag to move together, or delete all.
+                Right-click selection to align or arrange, group them, drag together, or delete unlocked items.
               </p>
-              <button
-                type="button"
-                onClick={deleteSelectedZones}
-                className="w-full h-6 rounded bg-red-500/20 hover:bg-red-500/30 border border-red-500/35 text-red-300 text-[10px] font-semibold inline-flex items-center justify-center gap-1 transition-colors"
-              >
-                <Trash2 className="w-3 h-3" />
-                Delete {selectedZoneIds.length} Zones
-              </button>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const gid = createGroupFromSelection()
+                    if (gid) toast.success('Grouped selected zones')
+                  }}
+                  className="h-6 rounded bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/35 text-sky-300 text-[10px] font-semibold inline-flex items-center justify-center gap-1 transition-colors"
+                >
+                  <Group className="w-3 h-3" />
+                  Group (Ctrl+G)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const anyLocked = zones.some(z => selectedZoneIds.includes(z.id) && z.locked)
+                    if (anyLocked) toast.info('Locked items were kept — unlock before deleting')
+                    deleteSelectedZones()
+                  }}
+                  className="h-6 rounded bg-red-500/20 hover:bg-red-500/30 border border-red-500/35 text-red-300 text-[10px] font-semibold inline-flex items-center justify-center gap-1 transition-colors"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  Delete ({selectedZoneIds.length})
+                </button>
+              </div>
             </div>
           )}
 
@@ -216,35 +251,59 @@ export function EditZoneSectionPanel({
                   <div className="flex items-center gap-0.5 shrink-0">
                     <button
                       type="button"
-                      onClick={() => moveZoneOrder(baseZone.id, 'up')}
-                      disabled={zones.findIndex(z => z.id === baseZone.id) === 0}
-                      className="h-7 w-6 flex items-center justify-center rounded border border-gray-800 bg-gray-950 text-gray-400 hover:text-white hover:bg-gray-800 disabled:opacity-30 transition-colors"
-                      title="Send backward"
+                      onClick={() => toggleZoneVisibility(baseZone.id)}
+                      className={`h-7 w-6 flex items-center justify-center rounded border border-gray-800 bg-gray-950 transition-colors ${
+                        baseZone.visible === false
+                          ? 'text-gray-500 hover:text-white hover:bg-gray-800'
+                          : 'text-gray-400 hover:text-white hover:bg-gray-800'
+                      }`}
+                      title={baseZone.visible === false ? 'Show zone' : 'Hide zone'}
                     >
-                      <ChevronUp className="w-3 h-3" />
+                      {baseZone.visible === false ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
                     </button>
                     <button
                       type="button"
-                      onClick={() => moveZoneOrder(baseZone.id, 'down')}
-                      disabled={zones.findIndex(z => z.id === baseZone.id) === zones.length - 1}
-                      className="h-7 w-6 flex items-center justify-center rounded border border-gray-800 bg-gray-950 text-gray-400 hover:text-white hover:bg-gray-800 disabled:opacity-30 transition-colors"
-                      title="Bring forward"
+                      onClick={() => toggleZoneLock(baseZone.id)}
+                      className={`h-7 w-6 flex items-center justify-center rounded border transition-colors ${
+                        baseZone.locked
+                          ? 'border-amber-500/40 bg-amber-500/15 text-amber-400 hover:bg-amber-500/25'
+                          : 'border-gray-800 bg-gray-950 text-gray-400 hover:text-white hover:bg-gray-800'
+                      }`}
+                      title={baseZone.locked ? 'Unlock zone' : 'Lock zone'}
                     >
-                      <ChevronDown className="w-3 h-3" />
+                      {baseZone.locked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
                     </button>
+                    {baseZone.type !== 'background' && (
+                      <>
+                        <LayerOrderMenu
+                          triggerClassName="h-7 w-6 flex items-center justify-center rounded border border-gray-800 bg-gray-950 text-gray-400 hover:text-white hover:bg-gray-800 transition-colors"
+                          onAction={(action) => reorderZoneLayer(baseZone.id, action)}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => duplicateZone(baseZone.id)}
+                          className="h-7 w-6 flex items-center justify-center rounded border border-gray-800 bg-gray-950 text-gray-400 hover:text-white hover:bg-gray-800 transition-colors"
+                          title="Duplicate zone"
+                        >
+                          <Copy className="w-3 h-3" />
+                        </button>
+                      </>
+                    )}
                     <button
                       type="button"
-                      onClick={() => duplicateZone(baseZone.id)}
-                      className="h-7 w-6 flex items-center justify-center rounded border border-gray-800 bg-gray-950 text-gray-400 hover:text-white hover:bg-gray-800 transition-colors"
-                      title="Duplicate zone"
-                    >
-                      <Copy className="w-3 h-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => deleteZone(baseZone.id)}
-                      className="h-7 w-6 flex items-center justify-center rounded border border-gray-800 bg-gray-950 text-gray-400 hover:text-red-400 hover:bg-red-500/15 hover:border-red-500/35 transition-colors"
-                      title="Delete zone"
+                      onClick={() => {
+                        if (baseZone.locked) {
+                          toast.info('Object is locked — unlock before deleting')
+                          return
+                        }
+                        deleteZone(baseZone.id)
+                      }}
+                      className={`h-7 w-6 flex items-center justify-center rounded border border-gray-800 bg-gray-950 transition-colors ${
+                        baseZone.locked
+                          ? 'text-gray-600 cursor-not-allowed'
+                          : 'text-gray-400 hover:text-red-400 hover:bg-red-500/15 hover:border-red-500/35'
+                      }`}
+                      title={baseZone.locked ? 'Unlock before deleting' : 'Delete zone'}
                     >
                       <Trash2 className="w-3 h-3" />
                     </button>

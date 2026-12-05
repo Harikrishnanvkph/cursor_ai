@@ -2,11 +2,12 @@
 
 import React, { useState, useRef, useEffect, useCallback } from 'react'
 import dynamic from 'next/dynamic'
-import { Plus, Component, GripHorizontal, Loader2, LayoutTemplate, Sliders, Shapes } from 'lucide-react'
+import { Plus, Component, GripHorizontal, Loader2, LayoutTemplate, Sliders, Shapes, Layers } from 'lucide-react'
 import { AddZonePanel } from './panels/add-zone-panel'
 import { PresetsPanel } from './panels/presets-panel'
 import { EditZoneSectionPanel } from './panels/edit-zone-section-panel'
 import { EditGraphicsPanel } from './panels/edit-graphics-panel'
+import { SelectionPanel } from './panels/selection-panel'
 import { ModernPanelProvider } from '@/components/editor/modern-panel-context'
 import { useFormatBuilder } from './format-builder-context'
 import { useDecorationStore } from '@/lib/stores/decoration-store'
@@ -29,7 +30,9 @@ const MAX_UPPER_PCT = 82
 
 export function FormatBuilderSidebar() {
   const [upperTab, setUpperTab] = useState<'add-zone' | 'graphics' | 'presets'>('add-zone')
-  const [lowerTab, setLowerTab] = useState<'edit-zone' | 'edit-graphics'>('edit-zone')
+  const [lowerTab, setLowerTab] = useState<'edit-zone' | 'edit-graphics' | 'selection'>('edit-zone')
+  const lowerTabRef = useRef(lowerTab)
+  lowerTabRef.current = lowerTab
   const [upperPct, setUpperPct] = useState<number>(DEFAULT_UPPER_PCT)
   const [isResizing, setIsResizing] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -39,14 +42,17 @@ export function FormatBuilderSidebar() {
   const selectedShapeId = useDecorationStore(s => s.selectedShapeId)
   const selectedShapeIds = useDecorationStore(s => s.selectedShapeIds)
 
-  // Auto-focus matching Lower Box tab when selecting a graphic vs a zone on canvas
+  // Auto-focus matching Lower Box tab when selecting a graphic vs a zone on canvas,
+  // unless user explicitly opened the Selection & Layers tab.
   useEffect(() => {
+    if (lowerTabRef.current === 'selection') return
     if (selectedShapeId || selectedShapeIds.length > 0) {
       setLowerTab('edit-graphics')
     }
   }, [selectedShapeId, selectedShapeIds.length])
 
   useEffect(() => {
+    if (lowerTabRef.current === 'selection') return
     if (selectedZoneId || selectedZoneIds.length > 0) {
       setLowerTab('edit-zone')
     }
@@ -212,14 +218,14 @@ export function FormatBuilderSidebar() {
         )}
       </div>
 
-      {/* ── Lower Box: Two Tabs (Edit Zone | Edit Graphics) ── */}
+      {/* ── Lower Box: Three Tabs (Edit Zone | Edit Graphics | Selection) ── */}
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-gray-900/40">
         <div className="shrink-0 p-1.5 bg-gray-900/90 border-b border-gray-800">
-          <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-gray-950/90 border border-gray-800/80">
+          <div className="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-gray-950/90 border border-gray-800/80">
             <button
               type="button"
               onClick={() => setLowerTab('edit-zone')}
-              className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md text-[11px] font-semibold transition-all cursor-pointer ${
+              className={`flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-md text-[11px] font-semibold transition-all cursor-pointer ${
                 lowerTab === 'edit-zone'
                   ? 'bg-gray-800 text-white shadow-sm border border-gray-700/70'
                   : 'text-gray-400 hover:text-gray-200 border border-transparent'
@@ -231,7 +237,7 @@ export function FormatBuilderSidebar() {
             <button
               type="button"
               onClick={() => setLowerTab('edit-graphics')}
-              className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md text-[11px] font-semibold transition-all cursor-pointer ${
+              className={`flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-md text-[11px] font-semibold transition-all cursor-pointer ${
                 lowerTab === 'edit-graphics'
                   ? 'bg-gray-800 text-white shadow-sm border border-gray-700/70'
                   : 'text-gray-400 hover:text-gray-200 border border-transparent'
@@ -240,14 +246,28 @@ export function FormatBuilderSidebar() {
               <Shapes className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
               <span className="truncate">Edit Graphics</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setLowerTab('selection')}
+              className={`flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-md text-[11px] font-semibold transition-all cursor-pointer ${
+                lowerTab === 'selection'
+                  ? 'bg-gray-800 text-white shadow-sm border border-gray-700/70'
+                  : 'text-gray-400 hover:text-gray-200 border border-transparent'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+              <span className="truncate">Selection</span>
+            </button>
           </div>
         </div>
 
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
           {lowerTab === 'edit-zone' ? (
             <EditZoneSectionPanel embedded hideHeader />
-          ) : (
+          ) : lowerTab === 'edit-graphics' ? (
             <EditGraphicsPanel />
+          ) : (
+            <SelectionPanel />
           )}
         </div>
       </div>

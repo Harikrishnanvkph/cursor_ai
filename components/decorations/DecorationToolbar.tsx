@@ -149,6 +149,14 @@ export function DecorationToolbar({ shapeId, x, y, editingShapeId, onStartEditin
   const isToolbarBelow = placement ? placement === 'below' : (toolbarY > (shape.y + (shape.height || 0) / 2))
   const popoverSide: 'top' | 'bottom' = isToolbarBelow ? 'bottom' : 'top'
 
+  const handleDeleteShape = () => {
+    if (blueprintMode && shape.locked) {
+      toast.info('Object is locked — unlock before deleting')
+      return
+    }
+    removeShape(shapeId)
+  }
+
   const renderLayerDropdown = () => (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -189,20 +197,24 @@ export function DecorationToolbar({ shapeId, x, y, editingShapeId, onStartEditin
         <DropdownMenuItem onClick={() => sendToBack(shapeId)}>
           <ArrowDownToLine className="h-3.5 w-3.5 mr-2" /> Send to Back
         </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuLabel className="text-[10px] uppercase tracking-wider text-slate-400 py-1">
-          Layer
-        </DropdownMenuLabel>
-        {layerOptions.map((opt) => (
-          <DropdownMenuItem
-            key={opt.value}
-            onClick={() => setShapeLayer(shapeId, opt.value)}
-            className="flex items-center justify-between"
-          >
-            <span>{opt.label}</span>
-            {currentLayer === opt.value && <Check className="h-3.5 w-3.5 text-blue-600 ml-2" />}
-          </DropdownMenuItem>
-        ))}
+        {!blueprintMode && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel className="text-[10px] uppercase tracking-wider text-slate-400 py-1">
+              Layer
+            </DropdownMenuLabel>
+            {layerOptions.map((opt) => (
+              <DropdownMenuItem
+                key={opt.value}
+                onClick={() => setShapeLayer(shapeId, opt.value)}
+                className="flex items-center justify-between"
+              >
+                <span>{opt.label}</span>
+                {currentLayer === opt.value && <Check className="h-3.5 w-3.5 text-blue-600 ml-2" />}
+              </DropdownMenuItem>
+            ))}
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -377,7 +389,9 @@ export function DecorationToolbar({ shapeId, x, y, editingShapeId, onStartEditin
               size="sm"
               className={
                 blueprintMode
-                  ? "h-8 w-8 p-0 rounded-lg hover:bg-gray-800 text-gray-200 hover:text-white shrink-0"
+                  ? shape.locked
+                    ? "h-8 w-8 p-0 rounded-lg bg-amber-500/20 text-amber-400 hover:bg-amber-500/30 shrink-0"
+                    : "h-8 w-8 p-0 rounded-lg hover:bg-gray-800 text-gray-200 hover:text-white shrink-0"
                   : "h-8 w-8 p-0 rounded-lg hover:bg-slate-100 text-slate-800 shrink-0"
               }
               onClick={() => toggleLock(shapeId)}
@@ -403,11 +417,11 @@ export function DecorationToolbar({ shapeId, x, y, editingShapeId, onStartEditin
               size="sm"
               className={
                 blueprintMode
-                  ? "h-8 w-8 p-0 rounded-lg hover:bg-red-500/20 text-gray-200 hover:text-red-400 shrink-0"
+                  ? `h-8 w-8 p-0 rounded-lg hover:bg-red-500/20 text-gray-200 hover:text-red-400 shrink-0 ${shape.locked ? 'opacity-40 cursor-not-allowed' : ''}`
                   : "h-8 w-8 p-0 rounded-lg hover:bg-slate-100 hover:text-red-600 text-slate-800 shrink-0"
               }
-              onClick={() => removeShape(shapeId)}
-              title="Delete"
+              onClick={handleDeleteShape}
+              title={blueprintMode && shape.locked ? "Unlock before deleting" : "Delete"}
             >
               <Trash2 className="w-3.5 h-3.5" />
             </Button>
@@ -733,7 +747,9 @@ export function DecorationToolbar({ shapeId, x, y, editingShapeId, onStartEditin
           size="sm"
           className={
             blueprintMode
-              ? "h-8 w-8 p-0 rounded-lg hover:bg-gray-800 text-gray-200 hover:text-white shrink-0"
+              ? shape.locked
+                ? "h-8 w-8 p-0 rounded-lg bg-amber-500/20 text-amber-400 hover:bg-amber-500/30 shrink-0"
+                : "h-8 w-8 p-0 rounded-lg hover:bg-gray-800 text-gray-200 hover:text-white shrink-0"
               : "h-8 w-8 p-0 rounded-lg hover:bg-slate-100 text-slate-800 shrink-0"
           }
           onClick={() => toggleLock(shapeId)}
@@ -759,11 +775,11 @@ export function DecorationToolbar({ shapeId, x, y, editingShapeId, onStartEditin
           size="sm"
           className={
             blueprintMode
-              ? "h-8 w-8 p-0 rounded-lg hover:bg-red-500/20 text-gray-200 hover:text-red-400 shrink-0"
+              ? `h-8 w-8 p-0 rounded-lg hover:bg-red-500/20 text-gray-200 hover:text-red-400 shrink-0 ${shape.locked ? 'opacity-40 cursor-not-allowed' : ''}`
               : "h-8 w-8 p-0 rounded-lg hover:bg-slate-100 hover:text-red-600 text-slate-800 shrink-0"
           }
-          onClick={() => removeShape(shapeId)}
-          title="Delete"
+          onClick={handleDeleteShape}
+          title={blueprintMode && shape.locked ? "Unlock before deleting" : "Delete"}
         >
           <Trash2 className="w-3.5 h-3.5" />
         </Button>

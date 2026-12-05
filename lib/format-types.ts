@@ -185,6 +185,9 @@ export interface BaseZone {
   type: ZoneType;
   position?: ZonePosition;       // Background and border zones may not need position
   visible?: boolean;             // Defaults to true
+  locked?: boolean;              // When true, position & size are locked against drag/resize
+  zIndex?: number;               // Explicit vertical stack order inside [2..19]
+  groupId?: string;              // Optional parent FormatGroup id
   contextual?: boolean;          // If true, content is filled from keywords at runtime
   /** Content sourcing mode in FormatBuilder: fixed static, AI-generated, or dynamically data-bound */
   contentMode?: 'static' | 'ai' | 'bound';
@@ -343,6 +346,9 @@ export interface FormatSkeleton {
   /** Decoration layer — static visual elements (shapes, lines, icons, images, SVGs) */
   decorations?: FormatDecoration[];
 
+  /** Named single-level object groups (zones, graphics, or mixed) */
+  groups?: FormatGroup[];
+
   colorPalette: FormatColorPalette;
   stylePackId?: string;
   tags: string[];
@@ -364,6 +370,14 @@ export interface FormatSkeleton {
   updatedAt?: string;
 }
 
+/** Single-level named group containing zones, decoration graphics, or both */
+export interface FormatGroup {
+  id: string;
+  name: string;
+  locked?: boolean;
+  visible?: boolean;
+}
+
 /** A decoration element in the format (static visual, not AI-filled) */
 export interface FormatDecoration {
   id: string;
@@ -381,7 +395,10 @@ export interface FormatDecoration {
   strokeWidth: number;
   strokeStyle: 'solid' | 'dashed' | 'dotted';
   visible?: boolean;
+  locked?: boolean;
   zIndex?: number;
+  layer?: 'front' | 'behind-title' | 'behind-labels' | 'behind-chart';
+  groupId?: string;
   // Image fields
   imageUrl?: string;
   imageFit?: 'fill' | 'cover' | 'contain';
@@ -613,4 +630,20 @@ export interface FormatBlueprintRow {
   sort_order: number;
   created_at: string;
   updated_at: string;
+}
+
+export type ZoneLayerAction = 'front' | 'back' | 'forward' | 'backward'
+
+/** Effective CSS z-index for a zone; honors explicit zIndex override while keeping legacy type defaults when unset. */
+export function getZoneZIndex(zone: Pick<FormatZone, 'type' | 'zIndex'>): number {
+  if (typeof zone.zIndex === 'number' && Number.isFinite(zone.zIndex)) return zone.zIndex
+  switch (zone.type) {
+    case 'background': return 0
+    case 'decoration': return 2
+    case 'chart': return 4
+    case 'image': return 5
+    case 'text':
+    case 'stat':
+    default: return 15
+  }
 }

@@ -1,4 +1,4 @@
-import type { FormatColorPalette, FormatDimensions, FormatZone } from '@/lib/format-types'
+import type { FormatColorPalette, FormatDimensions, FormatGroup, FormatZone } from '@/lib/format-types'
 import type { DecorationShape } from '@/lib/stores/decoration-store'
 import { isAspectLockedImageShape } from '@/lib/format-image-shapes'
 
@@ -6,6 +6,7 @@ export interface ZoneHistorySnapshot {
   zones: FormatZone[]
   dimensions: FormatDimensions
   colorPalette: FormatColorPalette
+  groups?: FormatGroup[]
 }
 
 export interface HistoryStack<T> {

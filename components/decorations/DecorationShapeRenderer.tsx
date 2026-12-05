@@ -7,6 +7,7 @@ import React, { useRef, useCallback, useEffect, useState } from "react"
 import { useShallow } from "zustand/react/shallow"
 import {
   useDecorationStore,
+  applyShapeLayerOrder,
   getShapeLayer,
   DECORATION_LAYER_Z_INDEX,
   type DecorationShape,
@@ -15,7 +16,18 @@ import {
 } from "@/lib/stores/decoration-store"
 import { DecorationToolbar } from "./DecorationToolbar"
 import { MultiSelectContextMenu } from "@/components/shared/multi-select-context-menu"
-import { hasExceededDragThreshold } from "@/lib/format-image-shapes"
+import { hasExceededDragThreshold, resizeRectFree, resizeRectWithAspect } from "@/lib/format-image-shapes"
+import {
+  buildSnapIndex,
+  computeAdaptiveSnapThreshold,
+  getShapeVisualSnapRect,
+  snapMoveRect,
+  snapResizeRect,
+  type CustomGuideLine,
+  type SmartGuideRenderState,
+  type SnapIndex,
+  type SnapSourceItem,
+} from "@/lib/canvas-smart-guides"
 import { getProxiedImageUrl, quantizeImageWidth } from "@/lib/utils/image-proxy-utils"
 import {
   BindingContextProvider,
@@ -1319,9 +1331,46 @@ interface DecorationShapeRendererProps {
   bindingContext?: NormalizedBindingContext | null
   /** Blueprint authoring mode (FormatBuilder): displays raw {{...}} tokens instead of live chart data */
   blueprintMode?: boolean
+  /** Optional external sibling rects (e.g., FormatBuilder zones) evaluated once at drag start */
+  getExternalSnapItems?: () => SnapSourceItem[]
+  /** Optional canvas custom ruler guide lines for snapping */
+  customGuides?: CustomGuideLine[]
+  /** Whether smart object alignment snapping is enabled (default true) */
+  smartSnapEnabled?: boolean
+  /** Optional isolated guide channel publisher (skips internal SVG guide state re-renders when provided) */
+  onSmartGuidesChange?: (state: SmartGuideRenderState | null) => void
+  /** True when shapes are grouped together with FormatBuilder zones */
+  externalMultiSelected?: boolean
+  /** Notifies parent before shape selection updates (e.g. preserve FormatBuilder zones on Shift+click) */
+  onBeforeShapeSelect?: (isShift: boolean, keepZones: boolean) => void
+  /** Called on single click of a grouped shape; return 'mixed' or 'shapes' when handled (or false to skip) */
+  onGroupClick?: (groupId: string) => 'mixed' | 'shapes' | false
+  /** Called on double-click of a grouped shape to drill into individual member editing */
+  onShapeDoubleClick?: (shapeId: string) => void
+  /** Optional custom right-click handler (used by FormatBuilderCanvas to open unified zone/shape menus) */
+  onShapeContextMenu?: (shape: DecorationShape, e: React.MouseEvent) => void
 }
 
-export const DecorationShapeRenderer = React.memo(function DecorationShapeRenderer({ containerWidth, containerHeight, panMode, gridSize = 0, readOnly = false, shapes: propsShapes, zoom = 1.0, bindingContext: propBindingContext, blueprintMode = false }: DecorationShapeRendererProps) {
+export const DecorationShapeRenderer = React.memo(function DecorationShapeRenderer({
+  containerWidth,
+  containerHeight,
+  panMode,
+  gridSize = 0,
+  readOnly = false,
+  shapes: propsShapes,
+  zoom = 1.0,
+  bindingContext: propBindingContext,
+  blueprintMode = false,
+  getExternalSnapItems,
+  customGuides,
+  smartSnapEnabled = true,
+  onSmartGuidesChange,
+  externalMultiSelected = false,
+  onBeforeShapeSelect,
+  onGroupClick,
+  onShapeDoubleClick,
+  onShapeContextMenu,
+}: DecorationShapeRendererProps) {
   const storeState = useDecorationStore(useShallow(s => ({
     shapes: s.shapes,
     selectedShapeId: s.selectedShapeId,
@@ -1373,57 +1422,96 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
   } | null>(null)
 
   // Per-gesture cache: avoids layout thrashing (getScreenCTM), snap recomputation, and >1 update per frame
+  const latestSmartRef = useRef({
+    getExternalSnapItems,
+    customGuides,
+    smartSnapEnabled,
+    onSmartGuidesChange,
+    onBeforeShapeSelect,
+    onGroupClick,
+    onShapeDoubleClick,
+    onShapeContextMenu,
+    externalMultiSelected,
+    zoom,
+  })
+  latestSmartRef.current = {
+    getExternalSnapItems,
+    customGuides,
+    smartSnapEnabled,
+    onSmartGuidesChange,
+    onBeforeShapeSelect,
+    onGroupClick,
+    onShapeDoubleClick,
+    onShapeContextMenu,
+    externalMultiSelected,
+    zoom,
+  }
+
   const gestureRef = useRef<{
     invCTM: DOMMatrix | null
-    snapTargets: { xs: number[]; ys: number[] } | null
+    smartIndex: SnapIndex | null
     snapNodes: { x: number; y: number }[] | null
     rafId: number | null
     pendingEvent: { clientX: number; clientY: number; altKey: boolean; shiftKey: boolean; ctrlKey?: boolean; preventDefault: () => void; stopPropagation: () => void } | null
+    lastPointer: { clientX: number; clientY: number } | null
     drag: typeof dragState
     dragOrigin: { x: number; y: number } | null
     hasMoved: boolean
-  }>({ invCTM: null, snapTargets: null, snapNodes: null, rafId: null, pendingEvent: null, drag: null, dragOrigin: null, hasMoved: false })
+  }>({ invCTM: null, smartIndex: null, snapNodes: null, rafId: null, pendingEvent: null, lastPointer: null, drag: null, dragOrigin: null, hasMoved: false })
 
   const clearGestureCache = useCallback(() => {
     const g = gestureRef.current
     g.invCTM = null
-    g.snapTargets = null
+    g.smartIndex = null
     g.snapNodes = null
     g.dragOrigin = null
+    g.lastPointer = null
     g.hasMoved = false
     if (g.rafId !== null) {
       cancelAnimationFrame(g.rafId)
       g.rafId = null
     }
     g.pendingEvent = null
+    latestSmartRef.current.onSmartGuidesChange?.(null)
   }, [])
 
   useEffect(() => clearGestureCache, [clearGestureCache])
+
+  const createShapeSnapIndex = useCallback((shapeId: string, movingIds?: Set<string>): SnapIndex => {
+    const smartCfg = latestSmartRef.current
+    const activeIds = movingIds ? new Set(movingIds) : new Set([shapeId])
+    const items: SnapSourceItem[] = []
+    shapes.forEach(s => {
+      if (!activeIds.has(s.id) && s.visible) items.push(getShapeVisualSnapRect(s))
+    })
+    const externalItems = smartCfg.getExternalSnapItems?.() || []
+    return buildSnapIndex({
+      items: externalItems.length > 0 ? [...items, ...externalItems] : items,
+      activeIds,
+      bounds: { width: containerWidth, height: containerHeight },
+      customGuides: smartCfg.customGuides,
+    })
+  }, [shapes, containerWidth, containerHeight])
 
   const buildSnapCache = useCallback((next: NonNullable<typeof dragState>) => {
     const g = gestureRef.current
     const ctm = svgRef.current?.getScreenCTM()
     g.invCTM = ctm ? ctm.inverse() : null
-    if (next.type === 'move') {
-      const xs = [containerWidth / 2]
-      const ys = [containerHeight / 2]
-      shapes.forEach(s => {
-        if (s.id === next.shapeId || next.movingIds?.has(s.id) || !s.visible) return
-        const b = getShapeBounds(s)
-        xs.push(b.x, b.x + b.width / 2, b.x + b.width)
-        ys.push(b.y, b.y + b.height / 2, b.y + b.height)
-      })
-      g.snapTargets = { xs, ys }
-    } else if (next.type === 'resize' || next.type === 'endpoint') {
+    const smartCfg = latestSmartRef.current
+    if (next.type === 'move' || ((smartCfg.onSmartGuidesChange || smartCfg.getExternalSnapItems) && next.type === 'resize')) {
+      g.smartIndex = createShapeSnapIndex(next.shapeId, next.movingIds)
+    }
+    if (next.type === 'resize' || next.type === 'endpoint') {
       g.snapNodes = getSnapNodes(shapes, next.shapeId)
     }
-  }, [shapes, containerWidth, containerHeight])
+  }, [createShapeSnapIndex, shapes])
 
   const startDrag = useCallback((next: NonNullable<typeof dragState>, sourceEvent?: React.MouseEvent | React.TouchEvent) => {
     const g = gestureRef.current
     g.drag = next
     const origin = sourceEvent ? getPointerClientPos(sourceEvent) : null
     g.dragOrigin = origin
+    g.lastPointer = origin ? { clientX: origin.x, clientY: origin.y } : null
     g.hasMoved = !origin
     if (!origin) buildSnapCache(next)
     setDragState(next)
@@ -1643,103 +1731,41 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
       }
 
       if (dragState.type === 'move') {
-        let finalDx = dx
-        let finalDy = dy
-        let snapX: number | null = null
-        let snapY: number | null = null
-
-        // Smart snapping (disable if altKey/option is pressed)
-        if (!e.altKey) {
-          const SNAP_THRESHOLD = 5
-          const draggedBounds = getShapeBounds(orig)
-          const dCenter = {
-            x: draggedBounds.x + draggedBounds.width / 2 + dx,
-            y: draggedBounds.y + draggedBounds.height / 2 + dy
-          }
-
-          let targetXs: number[]
-          let targetYs: number[]
-          if (gestureRef.current.snapTargets) {
-            targetXs = gestureRef.current.snapTargets.xs
-            targetYs = gestureRef.current.snapTargets.ys
-          } else {
-            targetXs = [containerWidth / 2]; targetYs = [containerHeight / 2]
-            shapes.forEach(s => {
-              if (s.id === dragState.shapeId || dragState.movingIds?.has(s.id) || !s.visible) return
-              const b = getShapeBounds(s)
-              targetXs.push(b.x, b.x + b.width / 2, b.x + b.width)
-              targetYs.push(b.y, b.y + b.height / 2, b.y + b.height)
-            })
-          }
-
-          const candidateXs = [draggedBounds.x + dx, dCenter.x, draggedBounds.x + draggedBounds.width + dx]
-          const candidateYs = [draggedBounds.y + dy, dCenter.y, draggedBounds.y + draggedBounds.height + dy]
-
-          let bestXMatch = { dist: SNAP_THRESHOLD + 1, diff: 0, target: 0 }
-          for (const cx of candidateXs) {
-            for (const tx of targetXs) {
-              const dist = Math.abs(cx - tx)
-              if (dist < bestXMatch.dist) bestXMatch = { dist, diff: tx - cx, target: tx }
-            }
-          }
-          if (bestXMatch.dist <= SNAP_THRESHOLD) {
-            finalDx += bestXMatch.diff; snapX = bestXMatch.target
-          }
-
-          let bestYMatch = { dist: SNAP_THRESHOLD + 1, diff: 0, target: 0 }
-          for (const cy of candidateYs) {
-            for (const ty of targetYs) {
-              const dist = Math.abs(cy - ty)
-              if (dist < bestYMatch.dist) bestYMatch = { dist, diff: ty - cy, target: ty }
-            }
-          }
-          if (bestYMatch.dist <= SNAP_THRESHOLD) {
-            finalDy += bestYMatch.diff; snapY = bestYMatch.target
-          }
+        const smartCfg = latestSmartRef.current
+        const sharedIndex = gestureRef.current.smartIndex ?? (gestureRef.current.smartIndex = createShapeSnapIndex(dragState.shapeId, dragState.movingIds))
+        const draggingShapes = dragState.origShapes || [orig]
+        let minX = Infinity, minY = Infinity, maxR = -Infinity, maxB = -Infinity
+        for (const s of draggingShapes) {
+          const b = getShapeVisualSnapRect(s)
+          if (b.x < minX) minX = b.x
+          if (b.y < minY) minY = b.y
+          if (b.x + b.width > maxR) maxR = b.x + b.width
+          if (b.y + b.height > maxB) maxB = b.y + b.height
         }
+        const groupRect = { x: minX, y: minY, width: Math.max(1, maxR - minX), height: Math.max(1, maxB - minY) }
+        const { rect: snappedRect, guides } = snapMoveRect(
+          { x: groupRect.x + dx, y: groupRect.y + dy, width: groupRect.width, height: groupRect.height },
+          sharedIndex,
+          {
+            threshold: smartCfg.onSmartGuidesChange ? computeAdaptiveSnapThreshold(smartCfg.zoom) : 5,
+            gridSize,
+            altKey: e.altKey,
+            smartEnabled: smartCfg.smartSnapEnabled !== false,
+            showDistance: Boolean(smartCfg.onSmartGuidesChange),
+          }
+        )
+        const finalClampedDx = snappedRect.x - groupRect.x
+        const finalClampedDy = snappedRect.y - groupRect.y
 
-        // Grid snap fallback for move (only if no smart guide matched)
-        if (gridSize > 0 && snapX === null && snapY === null) {
-          const draggedBounds = getShapeBounds(orig)
-          const newX = draggedBounds.x + finalDx
-          const newY = draggedBounds.y + finalDy
-          const gridX = snapToGrid(newX, gridSize)
-          const gridY = snapToGrid(newY, gridSize)
-          finalDx += (gridX - newX)
-          finalDy += (gridY - newY)
-        }
-
-        // Clamp to container boundaries (like Zones) so shapes don't go off-screen
-        let finalClampedDx = finalDx
-        let finalClampedDy = finalDy
-        if (dragState.origShapes) {
-          const draggedShapes = dragState.origShapes
-          const minX = Math.min(...draggedShapes.map(s => getShapeBounds(s).x))
-          const minY = Math.min(...draggedShapes.map(s => getShapeBounds(s).y))
-          const maxR = Math.max(...draggedShapes.map(s => { const b = getShapeBounds(s); return b.x + b.width }))
-          const maxB = Math.max(...draggedShapes.map(s => { const b = getShapeBounds(s); return b.y + b.height }))
-          const groupWidth = maxR - minX
-          const groupHeight = maxB - minY
-          let clampedX = minX + finalDx
-          let clampedY = minY + finalDy
-          clampedX = Math.max(0, Math.min(clampedX, containerWidth - groupWidth))
-          clampedY = Math.max(0, Math.min(clampedY, containerHeight - groupHeight))
-          finalClampedDx = clampedX - minX
-          finalClampedDy = clampedY - minY
+        if (smartCfg.onSmartGuidesChange) {
+          smartCfg.onSmartGuidesChange(guides)
         } else {
-          const draggedBounds = getShapeBounds(orig)
-          let clampedX = draggedBounds.x + finalDx
-          let clampedY = draggedBounds.y + finalDy
-          clampedX = Math.max(0, Math.min(clampedX, containerWidth - draggedBounds.width))
-          clampedY = Math.max(0, Math.min(clampedY, containerHeight - draggedBounds.height))
-          finalClampedDx = clampedX - draggedBounds.x
-          finalClampedDy = clampedY - draggedBounds.y
+          const snapX = guides.lines.find(l => l.axis === 'x')?.pos ?? null
+          const snapY = guides.lines.find(l => l.axis === 'y')?.pos ?? null
+          setSnapGuides(prev => (prev.x === snapX && prev.y === snapY) ? prev : { x: snapX, y: snapY })
         }
-
-        setSnapGuides(prev => (prev.x === snapX && prev.y === snapY) ? prev : { x: snapX, y: snapY })
 
         // Apply
-        const draggingShapes = dragState.origShapes || [orig]
         const newCurrentShapes: Record<string, DecorationShape> = {}
         let mainMoved: DecorationShape | undefined
 
@@ -1816,40 +1842,59 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
       } else if (dragState.type === 'resize' && dragState.handle) {
         const h = dragState.handle
         const oBounds = getShapeBounds(orig)
-
-        let newX = oBounds.x, newY = oBounds.y, newW = oBounds.width, newH = oBounds.height
-        if (h.includes('w')) { newX = oBounds.x + localDx; newW = oBounds.width - localDx }
-        if (h.includes('e')) { newW = oBounds.width + localDx }
-        if (h.includes('n')) { newY = oBounds.y + localDy; newH = oBounds.height - localDy }
-        if (h.includes('s')) { newH = oBounds.height + localDy }
+        const centerExpand = 'altKey' in e && Boolean((e as React.MouseEvent).altKey)
         const isPointText = orig.autoSize && orig.type === 'textbox-auto'
         const hasRatioModifier = ('shiftKey' in e && Boolean((e as React.MouseEvent).shiftKey)) || ('ctrlKey' in e && Boolean((e as React.MouseEvent).ctrlKey))
         const forceAspect = isPointText || hasRatioModifier
+        const ratio = forceAspect && oBounds.width > 0 && oBounds.height > 0 ? oBounds.width / oBounds.height : undefined
 
-        if (forceAspect && oBounds.width > 0 && oBounds.height > 0) {
-          const ratio = oBounds.width / oBounds.height
-          if (h === 'nw' || h === 'se' || h === 'sw' || h === 'ne') {
-            // Smooth continuous normalized scale avoids jumps when dominant drag axis flips
-            const avgScale = ((newW / oBounds.width) + (newH / oBounds.height)) / 2
-            newW = oBounds.width * avgScale
-            newH = oBounds.height * avgScale
-            if (h.includes('w')) newX = oBounds.x + (oBounds.width - newW)
-            if (h.includes('n')) newY = oBounds.y + (oBounds.height - newH)
-          } else {
-            // For edge handles when holding Ctrl/Shift (or point text), scale proportionally around perpendicular center
-            if (h === 'n' || h === 's') {
-              newW = newH * ratio
-              newX = oBounds.x + (oBounds.width - newW) / 2
-            } else if (h === 'e' || h === 'w') {
-              newH = newW / ratio
-              newY = oBounds.y + (oBounds.height - newH) / 2
+        const resized = ratio
+          ? resizeRectWithAspect({
+              handle: h,
+              start: oBounds,
+              dx: localDx,
+              dy: localDy,
+              minW: 10,
+              minH: 10,
+              aspectRatio: ratio,
+              bypassSnap: true,
+              centerExpand,
+            })
+          : resizeRectFree({
+              handle: h,
+              start: oBounds,
+              dx: localDx,
+              dy: localDy,
+              minW: 10,
+              minH: 10,
+              bypassSnap: true,
+              centerExpand,
+            })
+        let { x: newX, y: newY, width: newW, height: newH } = resized
+
+        const sharedIndex = gestureRef.current.smartIndex
+        if (sharedIndex && Math.abs(rotation) <= 0.01) {
+          const smartCfg = latestSmartRef.current
+          const { rect: snappedRect, guides } = snapResizeRect(
+            { x: newX, y: newY, width: newW, height: newH },
+            h,
+            sharedIndex,
+            {
+              threshold: computeAdaptiveSnapThreshold(smartCfg.zoom),
+              gridSize,
+              centerExpand,
+              smartEnabled: smartCfg.smartSnapEnabled !== false,
+              minWidth: 10,
+              minHeight: 10,
+              aspectRatio: ratio,
             }
-          }
+          )
+          newX = snappedRect.x
+          newY = snappedRect.y
+          newW = snappedRect.width
+          newH = snappedRect.height
+          smartCfg.onSmartGuidesChange?.(guides)
         }
-
-        // Enforce minimum size
-        if (newW < 10) { newW = 10; if (h.includes('w')) newX = oBounds.x + oBounds.width - 10 }
-        if (newH < 10) { newH = 10; if (h.includes('n')) newY = oBounds.y + oBounds.height - 10 }
 
         if (isPointText) {
           // Proportionally scale the fontSize when resizing point text based on height scale
@@ -1916,6 +1961,18 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
     }
   }, [])
 
+  const schedulePointerEvent = useCallback((clientX: number, clientY: number, altKey: boolean, shiftKey: boolean, ctrlKey: boolean) => {
+    const g = gestureRef.current
+    g.pendingEvent = { clientX, clientY, altKey, shiftKey, ctrlKey, preventDefault: () => {}, stopPropagation: () => {} }
+    if (g.rafId === null) {
+      g.rafId = requestAnimationFrame(() => {
+        g.rafId = null
+        const ev = g.pendingEvent
+        if (ev) { g.pendingEvent = null; moveHandlerRef.current(ev as any) }
+      })
+    }
+  }, [])
+
   const handlePointerMoveThrottled = useCallback((e: React.MouseEvent | React.TouchEvent) => {
     if (!dragState && !marqueeState && !drawingInProgress && (!drawingMode || drawingMode === 'freehand' || drawingMode === 'marquee-select')) return
     if (dragState) { e.preventDefault(); e.stopPropagation() }
@@ -1926,26 +1983,20 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
     if (!pos) return
 
     const g = gestureRef.current
+    g.lastPointer = { clientX: pos.x, clientY: pos.y }
     if (g.drag && !g.hasMoved && g.dragOrigin) {
       if (!hasExceededDragThreshold(g.dragOrigin.x, g.dragOrigin.y, pos.x, pos.y)) return
       g.hasMoved = true
       buildSnapCache(g.drag)
     }
-    g.pendingEvent = {
-      clientX: pos.x, clientY: pos.y,
-      altKey: 'altKey' in e ? Boolean((e as React.MouseEvent).altKey) : false,
-      shiftKey: 'shiftKey' in e ? Boolean((e as React.MouseEvent).shiftKey) : false,
-      ctrlKey: 'ctrlKey' in e ? Boolean((e as React.MouseEvent).ctrlKey) : false,
-      preventDefault: () => {}, stopPropagation: () => {}
-    }
-    if (g.rafId === null) {
-      g.rafId = requestAnimationFrame(() => {
-        g.rafId = null
-        const ev = g.pendingEvent
-        if (ev) { g.pendingEvent = null; moveHandlerRef.current(ev as any) }
-      })
-    }
-  }, [handleCanvasPointerMove, dragState, marqueeState, drawingInProgress, drawingMode, buildSnapCache])
+    schedulePointerEvent(
+      pos.x,
+      pos.y,
+      'altKey' in e ? Boolean((e as React.MouseEvent).altKey) : false,
+      'shiftKey' in e ? Boolean((e as React.MouseEvent).shiftKey) : false,
+      'ctrlKey' in e ? Boolean((e as React.MouseEvent).ctrlKey) : false
+    )
+  }, [handleCanvasPointerMove, dragState, marqueeState, drawingInProgress, drawingMode, buildSnapCache, schedulePointerEvent])
 
   const commitActiveDrag = useCallback(() => {
     flushPendingMove()
@@ -2219,18 +2270,48 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
 
     const isShift = 'shiftKey' in e ? (e as React.MouseEvent).shiftKey : false
 
-    if (shape.locked) {
-      if (isShift) toggleShapeSelection(shape.id)
-      else setSelectedShapeId(shape.id)
+    if (isShift) {
+      const nextCount = selectedShapeIds.includes(shape.id) ? selectedShapeIds.length - 1 : selectedShapeIds.length + 1
+      latestSmartRef.current.onBeforeShapeSelect?.(true, nextCount > 0)
+      toggleShapeSelection(shape.id)
       return
     }
 
-    if (isShift) {
-      toggleShapeSelection(shape.id)
-    } else {
-      if (!selectedShapeIds.includes(shape.id)) {
-        setSelectedShapeId(shape.id)
+    const isAlreadySelected = selectedShapeIds.includes(shape.id) || selectedShapeId === shape.id
+
+    if (shape.groupId) {
+      const isIndividuallyDrilledIn =
+        selectedShapeIds.length === 1 &&
+        selectedShapeIds[0] === shape.id &&
+        !latestSmartRef.current.externalMultiSelected
+      const groupResult = !isIndividuallyDrilledIn ? latestSmartRef.current.onGroupClick?.(shape.groupId) : false
+      if (groupResult) {
+        if (groupResult === 'shapes' && !shape.locked && isAlreadySelected) {
+          const pt = getSVGPoint(e as any)
+          const groupShapes = shapes.filter(s => s.groupId === shape.groupId)
+          if (pt && groupShapes.length > 1 && groupShapes.every(s => !s.locked)) {
+            startDrag({
+              type: 'move',
+              shapeId: shape.id,
+              startX: pt.x,
+              startY: pt.y,
+              origShape: { ...shape },
+              origShapes: groupShapes.map(s => ({ ...s })),
+              moveDx: 0,
+              moveDy: 0,
+              movingIds: new Set(groupShapes.map(s => s.id))
+            }, e)
+          }
+        }
+        return
       }
+    }
+
+    latestSmartRef.current.onBeforeShapeSelect?.(false, true)
+    // Select-first: unselected or locked shapes select on click without initiating move drag
+    if (shape.locked || !isAlreadySelected) {
+      setSelectedShapeId(shape.id)
+      return
     }
 
     const pt = getSVGPoint(e as any)
@@ -2253,7 +2334,7 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
       moveDy: 0,
       movingIds: new Set(draggingShapes.map(s => s.id))
     }, e)
-  }, [panMode, drawingMode, getSVGPoint, setSelectedShapeId, toggleShapeSelection, selectedShapeIds, shapes, startDrag])
+  }, [panMode, drawingMode, getSVGPoint, setSelectedShapeId, toggleShapeSelection, selectedShapeId, selectedShapeIds, shapes, startDrag])
 
   const handleResizePointerDown = useCallback((e: React.MouseEvent | React.TouchEvent, shape: DecorationShape, handle: HandlePosition) => {
     e.preventDefault()
@@ -2410,6 +2491,27 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
     }
   }, [])
 
+  const isResizingShape = dragState?.type === 'resize'
+  useEffect(() => {
+    if (!isResizingShape) return
+    const onResizeKeyToggle = (e: KeyboardEvent) => {
+      if (e.key === 'Alt') e.preventDefault()
+      if (e.repeat) return
+      if (e.key === 'Alt' || e.key === 'Shift' || e.key === 'Control') {
+        const g = gestureRef.current
+        if (g.hasMoved && g.lastPointer) {
+          schedulePointerEvent(g.lastPointer.clientX, g.lastPointer.clientY, e.altKey, e.shiftKey, e.ctrlKey)
+        }
+      }
+    }
+    window.addEventListener('keydown', onResizeKeyToggle)
+    window.addEventListener('keyup', onResizeKeyToggle)
+    return () => {
+      window.removeEventListener('keydown', onResizeKeyToggle)
+      window.removeEventListener('keyup', onResizeKeyToggle)
+    }
+  }, [isResizingShape, schedulePointerEvent])
+
   // ── Escape key to cancel drawing ──────────────────
 
   useEffect(() => {
@@ -2460,14 +2562,31 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
 
       // ── Delete ────────────────────────────────────────
       if (e.key === 'Delete' || e.key === 'Backspace') {
-        // Delete multi-selected shapes
+        // Delete multi-selected shapes (guard locked shapes)
         if (state.selectedShapeIds.length > 0) {
-          state.removeShapes(state.selectedShapeIds)
-          state.clearMultiSelect()
+          const unlockedIds = state.selectedShapeIds.filter(
+            id => !state.shapes.find(s => s.id === id)?.locked
+          )
+          if (unlockedIds.length < state.selectedShapeIds.length) {
+            toast.info('Object is locked — unlock before deleting')
+          }
+          if (unlockedIds.length > 0) {
+            state.removeShapes(unlockedIds)
+            if (unlockedIds.length === state.selectedShapeIds.length) {
+              state.clearMultiSelect()
+            } else {
+              state.setSelectedShapeIds(state.selectedShapeIds.filter(id => !unlockedIds.includes(id)))
+            }
+          }
           return
         }
-        // Delete single-selected shape
+        // Delete single-selected shape (guard locked)
         if (state.selectedShapeId) {
+          const targetShape = state.shapes.find(s => s.id === state.selectedShapeId)
+          if (targetShape?.locked) {
+            toast.info('Object is locked — unlock before deleting')
+            return
+          }
           state.removeShape(state.selectedShapeId)
         }
       }
@@ -2506,7 +2625,7 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
   // Base sorted shapes: stays referentially stable during move drags so React.memo(ShapeSVG)
   // doesn't re-render or mutate <clipPath>/<image> attributes while translating via SVG transform.
   const baseSortedShapes = React.useMemo(() => {
-    return [...shapes].filter(s => s.visible).sort((a, b) => a.zIndex - b.zIndex)
+    return [...shapes].filter(s => s.visible !== false).sort((a, b) => a.zIndex - b.zIndex)
   }, [shapes])
 
   const { behindChartShapes, behindLabelsShapes, behindTitleShapes, frontShapes } = React.useMemo(() => {
@@ -2553,23 +2672,36 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
     const shape = (!isMoving && dragState && dragState.type !== 'move' && dragState.shapeId === baseShape.id && dragState.currentShape)
       ? dragState.currentShape
       : baseShape
+    const isShapeSelected = selectedShapeId === shape.id || selectedShapeIds.includes(shape.id)
 
     return (
       <g
         key={shape.id}
+        data-shape-id={shape.id}
         transform={moveTransform}
         style={{
           opacity: shape.locked ? 0.8 : 1,
           pointerEvents: readOnly ? 'none' : 'auto', // Important: shapes catch clicks even if SVG doesn't
-          cursor: readOnly ? 'default' : (drawingMode ? 'crosshair' : (shape.locked ? 'default' : 'move'))
+          cursor: readOnly ? 'default' : (panMode ? undefined : (drawingMode ? 'crosshair' : (shape.locked ? 'default' : (isShapeSelected && !externalMultiSelected ? 'move' : 'default'))))
         }}
         onMouseDown={!readOnly ? ((e) => handleShapePointerDown(e, shape)) : undefined}
         onTouchStart={!readOnly ? ((e) => handleShapePointerDown(e, shape)) : undefined}
-        onMouseEnter={!readOnly ? (() => { if (!dragState) setHoveredShapeId(shape.id) }) : undefined}
-        onMouseLeave={!readOnly ? (() => { if (!dragState) setHoveredShapeId(null) }) : undefined}
+        onMouseEnter={!readOnly ? (() => { if (!dragState && !panMode && !drawingMode && !isShapeSelected) setHoveredShapeId(shape.id) }) : undefined}
+        onMouseLeave={!readOnly ? (() => { if (!dragState) setHoveredShapeId(prev => prev === null ? prev : null) }) : undefined}
         onClick={!readOnly ? ((e) => e.stopPropagation()) : undefined}
-        onDoubleClick={!readOnly ? ((e) => handleTextboxDoubleClick(e, shape)) : undefined}
+        onDoubleClick={!readOnly ? ((e) => {
+          if (shape.groupId) {
+            e.stopPropagation()
+            latestSmartRef.current.onShapeDoubleClick?.(shape.id)
+          }
+          handleTextboxDoubleClick(e, shape)
+        }) : undefined}
         onContextMenu={!readOnly ? ((e) => {
+          const customHandler = latestSmartRef.current.onShapeContextMenu
+          if (customHandler) {
+            customHandler(shape, e)
+            return
+          }
           if (selectedShapeIds.length > 1 && selectedShapeIds.includes(shape.id)) {
             e.preventDefault()
             e.stopPropagation()
@@ -2580,7 +2712,7 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
         <ShapeSVG shape={shape} readOnly={readOnly} blueprintMode={blueprintMode} />
 
         {/* Hover highlight — uses computed bounds */}
-        {!readOnly && !dragState && hoveredShapeId === shape.id && selectedShapeId !== shape.id && (() => {
+        {!readOnly && !panMode && !drawingMode && !dragState && hoveredShapeId === shape.id && !isShapeSelected && (() => {
           const hb = getShapeBounds(shape)
           const effectiveZoom = zoom < 1.0 ? Math.max(0.01, Math.sqrt(zoom)) : zoom
           return (
@@ -2606,13 +2738,13 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
         cursor: readOnly ? 'default' : getCursor(),
         // Exclusive Focus Mode: If a shape is selected, or we are drawing/dragging, 
         // the SVG catches ALL clicks and blocks the underlying format zones.
-        pointerEvents: (!readOnly && !panMode && (drawingMode || dragState || marqueeState || selectedShapeId || selectedShapeIds.length > 0 || editingShapeId)) ? 'auto' : 'none',
+        pointerEvents: (!readOnly && !panMode && (drawingMode || dragState || marqueeState || editingShapeId || (!blueprintMode && (selectedShapeId || selectedShapeIds.length > 0)))) ? 'auto' : 'none',
         zIndex: DECORATION_LAYER_Z_INDEX['front']
       }}
       // These events will only fire on the SVG itself when drawingMode is true OR during drag
       onMouseDown={(!readOnly && (drawingMode || dragState || marqueeState)) ? (handleCanvasPointerDown as any) : undefined}
       onMouseDownCapture={!readOnly ? ((e) => { lastMouseDownTargetRef.current = e.target }) : undefined}
-      onMouseMove={!readOnly ? ((e: any) => { if (drawingMode === 'textbox-auto' || cursorPos) handleCursorTrack(e); handlePointerMoveThrottled(e) }) : undefined}
+      onMouseMove={(!readOnly && (drawingMode || dragState || marqueeState || drawingInProgress || cursorPos !== null)) ? ((e: any) => { if (drawingMode === 'textbox-auto' || cursorPos !== null) handleCursorTrack(e); handlePointerMoveThrottled(e) }) : undefined}
       onMouseUp={!readOnly ? (handleCanvasPointerUp as any) : undefined}
       onMouseLeave={!readOnly ? (() => { if (cursorPos !== null) setCursorPos(null) }) : undefined}
       onDoubleClick={(!readOnly && drawingMode) ? handleCanvasDoubleClick : undefined}
@@ -2656,7 +2788,7 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
             width={Math.max(1, gMaxX - gMinX + 8)}
             height={Math.max(1, gMaxY - gMinY + 8)}
             fill="transparent"
-            pointerEvents="auto"
+            pointerEvents={blueprintMode ? 'none' : 'auto'}
             onContextMenu={(e) => {
               e.preventDefault()
               e.stopPropagation()
@@ -2668,7 +2800,7 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
       {frontShapes.map(renderShapeGroup)}
 
       {/* Multi-select highlights */}
-      {!readOnly && selectedShapeIds.length > 1 && selectedShapeIds.map(sid => {
+      {!readOnly && (selectedShapeIds.length > 1 || (externalMultiSelected && selectedShapeIds.length >= 1)) && selectedShapeIds.map(sid => {
         const ms = activeShapes.find(s => s.id === sid)
         if (!ms || !ms.visible) return null
         const msb = getShapeBounds(ms)
@@ -2680,7 +2812,7 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
             <rect
               x={msb.x - 3 / effectiveZoom} y={msb.y - 3 / effectiveZoom}
               width={msb.width + 6 / effectiveZoom} height={msb.height + 6 / effectiveZoom}
-              fill="none" stroke="#8b5cf6" strokeWidth={1.5 / effectiveZoom} strokeDasharray={`${5 / effectiveZoom},${3 / effectiveZoom}`}
+              fill="none" stroke={externalMultiSelected ? '#f97316' : '#8b5cf6'} strokeWidth={1.5 / effectiveZoom} strokeDasharray={`${5 / effectiveZoom},${3 / effectiveZoom}`}
               rx={3 / effectiveZoom} pointerEvents="none"
               transform={ms.rotation ? `rotate(${ms.rotation} ${msCx} ${msCy})` : undefined}
             />
@@ -2689,7 +2821,7 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
       })}
 
       {/* Selection UI */}
-      {!readOnly && selectedShape && (() => {
+      {!readOnly && selectedShape && !externalMultiSelected && (() => {
         const sb = getShapeBounds(selectedShape)
         const isPointsShape = isPointsBased(selectedShape.type)
         const hasPointsUI = hasEditablePoints(selectedShape.type)
@@ -2787,7 +2919,7 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
               <rect
                 x={sb.x - 3 / effectiveZoom} y={sb.y - 3 / effectiveZoom}
                 width={sb.width + 6 / effectiveZoom} height={sb.height + 6 / effectiveZoom}
-                fill="none" stroke="#3b82f6" strokeWidth={1.5 / effectiveZoom} strokeDasharray={`${5 / effectiveZoom},${3 / effectiveZoom}`}
+                fill="none" stroke={selectedShape.locked ? "#f59e0b" : "#3b82f6"} strokeWidth={1.5 / effectiveZoom} strokeDasharray={`${5 / effectiveZoom},${3 / effectiveZoom}`}
                 rx={3 / effectiveZoom} pointerEvents="none"
               />
 
@@ -3094,19 +3226,43 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
       {renderLayerSvg(behindLabelsShapes, 'behind-labels')}
       {renderLayerSvg(behindTitleShapes, 'behind-title')}
       {wrappedFrontSvg}
-      {!readOnly && multiContextMenu && selectedShapeIds.length > 1 && (
-        <MultiSelectContextMenu
-          x={multiContextMenu.x}
-          y={multiContextMenu.y}
-          onCopy={() => useDecorationStore.getState().duplicateShapes(selectedShapeIds)}
-          onDelete={() => {
-            const store = useDecorationStore.getState()
-            store.removeShapes(selectedShapeIds)
-            store.clearMultiSelect()
-          }}
-          onClose={() => setMultiContextMenu(null)}
-        />
-      )}
+      {!readOnly && multiContextMenu && selectedShapeIds.length > 1 && (() => {
+        const selectedShapesList = activeShapes.filter(s => selectedShapeIds.includes(s.id))
+        const allLocked = selectedShapesList.length > 0 && selectedShapesList.every(s => s.locked)
+        return (
+          <MultiSelectContextMenu
+            x={multiContextMenu.x}
+            y={multiContextMenu.y}
+            headerLabel={`${selectedShapeIds.length} shapes`}
+            isLocked={allLocked}
+            deleteDisabled={allLocked}
+            onToggleLock={() => useDecorationStore.getState().setShapesLocked(selectedShapeIds, !allLocked)}
+            onHide={() => {
+              const store = useDecorationStore.getState()
+              store.setShapesVisible(selectedShapeIds, false)
+              store.clearMultiSelect()
+            }}
+            onReorderLayer={(action) => applyShapeLayerOrder(useDecorationStore.getState(), selectedShapeIds, action)}
+            onCopy={() => useDecorationStore.getState().duplicateShapes(selectedShapeIds)}
+            onDelete={() => {
+              const store = useDecorationStore.getState()
+              const unlockedIds = selectedShapesList.filter(s => !s.locked).map(s => s.id)
+              if (unlockedIds.length < selectedShapeIds.length) {
+                toast.info('Locked items were kept — unlock before deleting')
+              }
+              if (unlockedIds.length > 0) {
+                store.removeShapes(unlockedIds)
+                if (unlockedIds.length === selectedShapeIds.length) {
+                  store.clearMultiSelect()
+                } else {
+                  store.setSelectedShapeIds(selectedShapeIds.filter(id => !unlockedIds.includes(id)))
+                }
+              }
+            }}
+            onClose={() => setMultiContextMenu(null)}
+          />
+        )
+      })()}
     </>
   )
 

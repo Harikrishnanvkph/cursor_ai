@@ -1,6 +1,6 @@
 "use client"
 
-import type { RenderedFormat, RenderedZone, TextZone, StatZone, BackgroundZone, DecorationZone, ChartZone, ImageZone } from "@/lib/format-types"
+import { getZoneZIndex, type RenderedFormat, type RenderedZone, type TextZone, type StatZone, type BackgroundZone, type DecorationZone, type ChartZone, type ImageZone } from "@/lib/format-types"
 import { getShapeLayer, type DecorationShape } from "@/lib/stores/decoration-store"
 import { generateChartHTMLForTemplate, type HTMLExportOptions } from "@/lib/html-exporter"
 import { generateLayeredDecorationsSVGAsync, generateDecorationsCSS } from "./decoration-html-export"
@@ -343,7 +343,7 @@ export async function exportFormatAsHTML(
     const googleFontLinks = generateGoogleFontLinks(fontFamilies)
 
     // ── Sort zones by rendering order ──────────────────
-    const sortedZones = [...processedRenderedZones].sort((a, b) => zoneOrder(a.zone.type) - zoneOrder(b.zone.type))
+    const sortedZones = [...processedRenderedZones].sort((a, b) => getZoneZIndex(a.zone) - getZoneZIndex(b.zone))
 
     // ── Generate zone HTML ────────────────────────────
     const zonesHTML = sortedZones.map(rz => renderZoneHTML(rz, colorPalette, chartComponents)).filter(Boolean).join('\n        ')
@@ -556,18 +556,6 @@ export async function exportFormatAsHTML(
 // Zone Rendering Helpers
 // ═══════════════════════════════════════════════════════
 
-function zoneOrder(type: string): number {
-    switch (type) {
-        case 'background': return 0
-        case 'decoration': return 2
-        case 'chart': return 4
-        case 'image': return 5
-        case 'text': return 15
-        case 'stat': return 15
-        default: return 15
-    }
-}
-
 function renderZoneHTML(
     rz: RenderedZone,
     palette: any,
@@ -727,7 +715,7 @@ function renderTextZoneHTML(rz: RenderedZone): string {
         'word-break:break-word',
         `white-space:${hasHtml ? 'normal' : 'pre-wrap'}`,
         'overflow:hidden',
-        'z-index:15'
+        `z-index:${getZoneZIndex(zone)}`
     ].filter(Boolean).join(';')
 
     const renderedText = hasHtml ? sanitizeHTML(text) : escapeHtml(text)
@@ -779,6 +767,7 @@ function renderStatZoneHTML(rz: RenderedZone): string {
         surface.boxShadow ? `box-shadow:${surface.boxShadow}` : '',
         surface.textShadow ? `text-shadow:${surface.textShadow}` : '',
         `text-align:${escapeHtml(String(zone.style.textAlign || 'center'))}`,
+        `z-index:${getZoneZIndex(zone)}`,
     ].filter(Boolean).join(';')
 
     const valueStyle = [
@@ -826,6 +815,7 @@ function renderChartZoneHTML(rz: RenderedZone, chartComponents: { chartContainer
         surface.border ? `border:${escapeHtml(surface.border)}` : '',
         surface.borderRadius ? `border-radius:${surface.borderRadius}` : '',
         surface.boxShadow ? `box-shadow:${surface.boxShadow}` : '',
+        typeof (zone as any).zIndex === 'number' ? `z-index:${getZoneZIndex(zone)}` : '',
     ].filter(Boolean).join(';')
 
     return `<div class="chart-area" style="${style}">
@@ -844,6 +834,7 @@ function renderDecorationZoneHTML(rz: RenderedZone): string {
         `width:${pos.width}px`,
         `height:${pos.height}px`,
         'pointer-events:none',
+        `z-index:${getZoneZIndex(zone)}`,
     ]
 
     // SVG decoration
@@ -943,9 +934,10 @@ function renderImageZoneHTML(rz: RenderedZone): string {
                 'display:flex',
                 'align-items:center',
                 'justify-content:center',
-                `font-size:${fontSize}px`,
+                'font-size:' + `${fontSize}px`,
                 'font-weight:700',
                 'font-family:Inter, Arial, sans-serif',
+                `z-index:${getZoneZIndex(zone)}`,
             ].filter(Boolean).join(';')
             const svgBorder = buildSvgBorder(String(mono.borderTint), 1.5)
             return `<div class="format-zone" style="${monoStyle}">${escapeHtml(String(mono.initials || ''))}${svgBorder}</div>`
@@ -970,6 +962,7 @@ function renderImageZoneHTML(rz: RenderedZone): string {
         `width:${pos.width}px`,
         `height:${pos.height}px`,
         'position:absolute',
+        `z-index:${getZoneZIndex(zone)}`,
         shapeGeom.kind === 'radius' && shapeGeom.borderRadiusCss ? `border-radius:${shapeGeom.borderRadiusCss}` : '',
         shadow.boxShadow ? `box-shadow:${shadow.boxShadow}` : '',
         shadow.filter ? `filter:${shadow.filter}` : '',

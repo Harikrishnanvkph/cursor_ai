@@ -23,16 +23,17 @@ import { useShallow } from "zustand/react/shallow"
 import { useCanvasOverlay } from "@/components/shared/canvas-overlay-context"
 import { ensureZoneFontsLoaded } from "@/lib/typography-registry"
 
-import type {
-  RenderedFormat,
-  RenderedZone,
-  TextZone,
-  ChartZone,
-  StatZone,
-  BackgroundZone,
-  DecorationZone,
-  ImageZone,
-  FormatColorPalette,
+import {
+  getZoneZIndex,
+  type RenderedFormat,
+  type RenderedZone,
+  type TextZone,
+  type ChartZone,
+  type StatZone,
+  type BackgroundZone,
+  type DecorationZone,
+  type ImageZone,
+  type FormatColorPalette,
 } from "@/lib/format-types"
 import { useFormatGalleryStore } from "@/lib/stores/format-gallery-store"
 import { useFormatHoverStore } from "@/lib/stores/format-hover-store"
@@ -548,7 +549,7 @@ export const FormatRenderer = React.memo(function FormatRenderer({
         const zoneTitleOverlay = enableTitleOverlay ?? (renderLocalCanvas ? (skHasBehindTitle || skHasBehindLabels) : undefined)
         return renderedZones
           .filter(rz => (rz.zone as any).visible !== false)
-          .sort((a, b) => zoneOrder(a.zone.type) - zoneOrder(b.zone.type))
+          .sort((a, b) => getZoneZIndex(a.zone) - getZoneZIndex(b.zone))
           .map((rz, idx) => (
             <ZoneView
               key={rz.zone.id || idx}
@@ -617,19 +618,6 @@ export const FormatRenderer = React.memo(function FormatRenderer({
   )
 })
 
-/** Render order: background → decoration → chart → image → text/stat */
-function zoneOrder(type: string): number {
-  switch (type) {
-    case 'background': return 0
-    case 'decoration': return 2
-    case 'chart': return 4
-    case 'image': return 5
-    case 'text': return 15
-    case 'stat': return 15
-    default: return 15
-  }
-}
-
 // ========================================
 // ZONE DISPATCHER
 // ========================================
@@ -690,6 +678,7 @@ function ZoneView({
     ? (imgShapeGeom?.kind === 'radius' ? imgShapeGeom.borderRadiusCss : undefined)
     : (typeof zRadius === 'number' && zRadius > 0 ? `${zRadius * scale}px` : undefined)
 
+  const explicitZIndex = (zone as any).zIndex
   // Positioned zone wrapper: keeps overflow:visible when boxShadow is set so shadows match HTML export unclipped
   const style: React.CSSProperties = {
     position: 'absolute',
@@ -702,6 +691,7 @@ function ZoneView({
     ...(zBoxShadow ? { boxShadow: zBoxShadow } : {}),
     ...(imgShadow?.filter ? { filter: imgShadow.filter } : {}),
     ...(zone.type === 'image' ? {} : zBgLayer),
+    ...(zone.type === 'chart' && typeof explicitZIndex !== 'number' ? {} : { zIndex: getZoneZIndex(zone) }),
   }
 
   // Determine the inner content
@@ -753,6 +743,7 @@ function ZoneView({
         zoneId={zone.id}
         zoneType={zone.type}
         zoneRole={(zone as any).role}
+        zoneZIndex={(zone as any).zIndex}
         zonePosition={pos}
         isBoundText={isTextZoneBound}
         imageShape={zone.type === 'image' ? (zStyle.shape as string | undefined) : undefined}
@@ -785,6 +776,7 @@ function InteractiveZoneWrapper({
   zoneId,
   zoneType,
   zoneRole,
+  zoneZIndex,
   zonePosition,
   isBoundText = false,
   imageShape,
@@ -799,6 +791,7 @@ function InteractiveZoneWrapper({
   zoneId: string
   zoneType: string
   zoneRole?: string
+  zoneZIndex?: number
   zonePosition?: { x: number; y: number; width: number; height: number }
   isBoundText?: boolean
   imageShape?: string
@@ -1129,7 +1122,7 @@ function InteractiveZoneWrapper({
   }
 
   const zoneDisplayName = zoneRole || zoneType
-  const baseZIndex = zoneOrder(zoneType)
+  const baseZIndex = getZoneZIndex({ type: zoneType as any, zIndex: zoneZIndex })
   // Keep zones in their natural layer order on hover and normal selection so fixed
   // image/chart zones never jump above text zones or the freeform decorations overlay (zIndex: 20).
   // Only elevate above sibling zones (still strictly below zIndex: 20) while inline-editing or resizing.
@@ -1137,7 +1130,7 @@ function InteractiveZoneWrapper({
     ? 19
     : (isResizeMode && isSelected)
     ? 18
-    : zoneType === 'chart'
+    : (zoneType === 'chart' && typeof zoneZIndex !== 'number')
     ? undefined
     : baseZIndex
 
