@@ -1,12 +1,20 @@
 "use client"
 
-import React from "react"
+import React, { Suspense } from "react"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import { AlertCircle, ArrowLeft, RefreshCw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 
 export default function PaymentCancelPage() {
+  return (
+    <Suspense fallback={null}>
+      <PaymentCancelContent />
+    </Suspense>
+  )
+}
+
+function PaymentCancelContent() {
   const searchParams = useSearchParams()
   const reason = searchParams.get("reason") || "Payment was cancelled or could not be completed."
 

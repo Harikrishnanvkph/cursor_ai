@@ -1,6 +1,6 @@
 "use client"
 
-import React, { createContext, useContext, useState, ReactNode } from "react"
+import React, { createContext, useContext, useMemo, useState, ReactNode } from "react"
 
 interface SidebarPortalContextType {
   sidebarContainer: HTMLElement | null
@@ -12,8 +12,13 @@ export const SidebarPortalContext = createContext<SidebarPortalContextType | und
 export function SidebarPortalProvider({ children }: { children: ReactNode }) {
   const [sidebarContainer, setSidebarContainer] = useState<HTMLElement | null>(null)
 
+  const value = useMemo(
+    () => ({ sidebarContainer, setSidebarContainer }),
+    [sidebarContainer]
+  )
+
   return (
-    <SidebarPortalContext.Provider value={{ sidebarContainer, setSidebarContainer }}>
+    <SidebarPortalContext.Provider value={value}>
       {children}
     </SidebarPortalContext.Provider>
   )

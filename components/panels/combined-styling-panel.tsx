@@ -13,6 +13,7 @@ import { LabelsPanel } from "./labels-panel"
 import { GroupedSettingsFilter } from "./grouped-settings-filter"
 import { useIsModernPanel, MODERN_PANEL_UI } from "@/components/editor/modern-panel-context"
 import { cn } from "@/lib/utils"
+import { useShallow } from "zustand/react/shallow"
 
 interface CombinedStylingPanelProps {
     initialTab?: string
@@ -23,7 +24,7 @@ let lastActiveTab: string = "bg"
 
 export function CombinedStylingPanel({ initialTab }: CombinedStylingPanelProps) {
     const isModern = useIsModernPanel()
-    const { chartConfig, chartType } = useChartStore()
+    const { chartConfig, chartType } = useChartStore(useShallow((s) => ({ chartConfig: s.chartConfig, chartType: s.chartType })))
     const { updateChartConfig } = useChartActions()
     const [activeTab, setActiveTab] = useState(() => initialTab || lastActiveTab || "bg")
     const prevInitialTabRef = React.useRef(initialTab)

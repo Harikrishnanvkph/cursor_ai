@@ -44,6 +44,7 @@ import { AddImageButton, type AddImageResult } from "@/components/shared/add-ima
 import { compressImage } from "@/lib/image-utils"
 import { useIsModernPanel, MODERN_PANEL_UI } from "@/components/editor/modern-panel-context"
 import { cn } from "@/lib/utils"
+import { useShallow } from "zustand/react/shallow"
 
 // ═══════════════════════════════════════════════════════
 // Shape definitions for the picker
@@ -902,7 +903,7 @@ export function DecorationsPanel({ hideTopBar = false }: { hideTopBar?: boolean 
     canRedo,
     undoShapeAction,
     redoShapeAction
-  } = useDecorationStore()
+  } = useDecorationStore(useShallow((s) => ({ shapes: s.shapes, selectedShapeId: s.selectedShapeId, selectedShapeIds: s.selectedShapeIds, drawingMode: s.drawingMode, setSelectedShapeId: s.setSelectedShapeId, clearMultiSelect: s.clearMultiSelect, setDrawingMode: s.setDrawingMode, updateShape: s.updateShape, removeShape: s.removeShape, clearShapes: s.clearShapes, addShape: s.addShape, duplicateShape: s.duplicateShape, duplicateShapeIncrementRank: s.duplicateShapeIncrementRank, globalShapeSettings: s.globalShapeSettings, setGlobalShapeSettings: s.setGlobalShapeSettings, toggleLock: s.toggleLock, bringToFront: s.bringToFront, sendToBack: s.sendToBack, bringForward: s.bringForward, sendBackward: s.sendBackward, setShapeLayer: s.setShapeLayer, canUndo: s.canUndo, canRedo: s.canRedo, undoShapeAction: s.undoShapeAction, redoShapeAction: s.redoShapeAction })))
 
   const isModern = useIsModernPanel()
   const [isPickerOpen, setIsPickerOpen] = useState(true)

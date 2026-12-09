@@ -81,7 +81,7 @@ export function StylingTab({ chartData, chartConfig, chartType, handleUpdateData
 
     // Slice-level targeting
     const chartMode = useChartStore(s => s.chartMode)
-    const { settingsSliceIndex } = useUIStore()
+    const settingsSliceIndex = useUIStore((s) => s.settingsSliceIndex)
     const isSliceMode = settingsSliceIndex !== null
 
     // Safely get a reference to the primary dataset we are editing to read its current values

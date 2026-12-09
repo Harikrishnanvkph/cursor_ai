@@ -26,7 +26,6 @@ import { getEffectiveChartTitle, resolveActiveCloudConversationId } from "@/lib/
 import { DatasetService } from "@/lib/services/dataset-service"
 import { GroupService } from "@/lib/services/group-service"
 import { useFormatGalleryStore } from "@/lib/stores/format-gallery-store"
-import { FullSizeFormatView } from "@/components/gallery/FullSizeFormatView"
 
 // parseDimension imported from shared utility
 import { parseDimension } from "@/lib/utils/dimension-utils"
@@ -36,6 +35,7 @@ const DimensionMismatchDialog = dynamic(() => import("@/components/dialogs/dimen
 const SaveChartDialog = dynamic(() => import("@/components/ui/save-chart-dialog").then(m => m.SaveChartDialog), { ssr: false })
 const SaveModeConflictDialog = dynamic(() => import("@/components/dialogs/save-mode-conflict-dialog").then(m => m.SaveModeConflictDialog), { ssr: false })
 const ClearChartDialog = dynamic(() => import("@/components/dialogs/clear-chart-dialog").then(m => m.ClearChartDialog), { ssr: false })
+const FullSizeFormatView = dynamic(() => import("@/components/gallery/FullSizeFormatView").then(m => m.FullSizeFormatView), { ssr: false })
 const FormatGallery = dynamic(() => import("@/components/gallery/FormatGallery").then(m => m.FormatGallery), { ssr: false })
 
 export function ChartLayout({ leftSidebarOpen, setLeftSidebarOpen }: { leftSidebarOpen: boolean, setLeftSidebarOpen: (open: boolean) => void }) {

@@ -59,6 +59,36 @@ export interface GaugePluginOptions {
   numberFormat?: any
 }
 
+const gaugeNumberFormatterCache = new Map<string, Intl.NumberFormat>();
+
+function getCachedNumberFormatter(
+  useGrouping: boolean,
+  minFractionDigits: number,
+  maxFractionDigits: number,
+  compact: boolean
+): Intl.NumberFormat {
+  const key = `${useGrouping ? 1 : 0}:${minFractionDigits}:${maxFractionDigits}:${compact ? 1 : 0}`;
+  let formatter = gaugeNumberFormatterCache.get(key);
+  if (!formatter) {
+    const opts: Intl.NumberFormatOptions = {
+      useGrouping,
+      maximumFractionDigits: maxFractionDigits,
+      minimumFractionDigits: minFractionDigits,
+    };
+    if (compact) {
+      opts.notation = 'compact';
+      opts.compactDisplay = 'short';
+    }
+    formatter = new Intl.NumberFormat('en-US', opts);
+    if (gaugeNumberFormatterCache.size >= 64) {
+      const oldestKey = gaugeNumberFormatterCache.keys().next().value;
+      if (oldestKey) gaugeNumberFormatterCache.delete(oldestKey);
+    }
+    gaugeNumberFormatterCache.set(key, formatter);
+  }
+  return formatter;
+}
+
 function formatGaugeNumber(val: number, formatConfig: any): string {
   if (!formatConfig || typeof formatConfig !== 'object') return val.toString();
   const preset = formatConfig.preset || 'none';
@@ -74,18 +104,10 @@ function formatGaugeNumber(val: number, formatConfig: any): string {
 
   let formatted = '';
   const fracDigits = (decimals !== undefined && decimals !== 'auto') ? Number(decimals) : (val % 1 === 0 ? 0 : 2);
+  const minFracDigits = (decimals !== undefined && decimals !== 'auto') ? fracDigits : 0;
 
   try {
-    const opts: Intl.NumberFormatOptions = {
-      useGrouping,
-      maximumFractionDigits: fracDigits,
-      minimumFractionDigits: (decimals !== undefined && decimals !== 'auto') ? fracDigits : 0,
-    };
-    if (compact) {
-      opts.notation = 'compact';
-      opts.compactDisplay = 'short';
-    }
-    formatted = new Intl.NumberFormat('en-US', opts).format(val);
+    formatted = getCachedNumberFormatter(useGrouping, minFracDigits, fracDigits, compact).format(val);
   } catch {
     formatted = val.toString();
   }

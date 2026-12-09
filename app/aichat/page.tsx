@@ -10,6 +10,7 @@ import { getEffectiveChartTitle, resolveActiveCloudConversationId, useChartRenam
 import { useChartStore, prepareChartDataForSave } from "@/lib/chart-store"
 import { useChatStore } from "@/lib/chat-store"
 import { ChartLayout } from "@/components/chart-layout"
+import { PanelErrorBoundary } from "@/components/ui/panel-error-boundary"
 import { useHistoryStore } from "@/lib/history-store"
 import { useTemplateStore } from "@/lib/template-store"
 import { useAuth } from "@/components/auth/AuthProvider"
@@ -965,7 +966,9 @@ function AiChatPageContent() {
                 setLeftSidebarOpen={(open) => setModernPanelCollapsed(!open)}
               />
             ) : isStyleGalleryOpen ? (
-              <ChartStyleGalleryPage />
+              <PanelErrorBoundary panelName="Chart Style Gallery">
+                <ChartStyleGalleryPage />
+              </PanelErrorBoundary>
             ) : hasVisualContent ? (
               <div
                 className="flex-1 min-h-0 w-full flex flex-col overflow-hidden relative"
@@ -998,14 +1001,16 @@ function AiChatPageContent() {
                 )}
 
                 <div className="flex-1 min-h-0 w-full flex flex-col overflow-hidden">
-                  <ChartPreview
-                    variant="aichat"
-                    hideToolbar={true}
-                    externalZoomPan={zoomPan}
-                    externalContainerRef={chartContainerRef}
-                    onToggleLeftSidebar={() => setModernPanelCollapsed(v => !v)}
-                    isLeftSidebarCollapsed={modernPanelCollapsed}
-                  />
+                  <PanelErrorBoundary panelName="Chart Preview">
+                    <ChartPreview
+                      variant="aichat"
+                      hideToolbar={true}
+                      externalZoomPan={zoomPan}
+                      externalContainerRef={chartContainerRef}
+                      onToggleLeftSidebar={() => setModernPanelCollapsed(v => !v)}
+                      isLeftSidebarCollapsed={modernPanelCollapsed}
+                    />
+                  </PanelErrorBoundary>
                 </div>
 
                 <ModernWorkspaceBottomBar
@@ -1115,7 +1120,11 @@ function AiChatPageContent() {
   }
 
   if (isStyleGalleryOpen) {
-    return <ChartStyleGalleryPage />
+    return (
+      <PanelErrorBoundary panelName="Chart Style Gallery">
+        <ChartStyleGalleryPage />
+      </PanelErrorBoundary>
+    )
   }
 
   // Tablet Layout (768px - 1023px)

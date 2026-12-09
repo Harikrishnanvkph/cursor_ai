@@ -1,10 +1,11 @@
 "use client"
 
-import { useState, useEffect, useMemo, useRef } from "react"
+import { Suspense, useState, useEffect, useMemo, useRef } from "react"
 import { useShallow } from "zustand/react/shallow"
 import { Sidebar, CHART_TABS, TEMPLATE_TABS, getVisibleTemplateTabs } from "@/components/sidebar"
 import { ChartPreview } from "@/components/chart-preview"
 import { ConfigPanel } from "@/components/config-panel"
+import { PanelErrorBoundary } from "@/components/ui/panel-error-boundary"
 import { useChartStore, getDefaultConfigForType, prepareChartDataForSave } from "@/lib/chart-store"
 import type { SupportedChartType } from "@/lib/chart-defaults"
 import { saveChartToCloud } from "@/lib/save-utils"
@@ -72,7 +73,11 @@ import { parseDimension } from "@/lib/utils/dimension-utils"
 
 
 export default function EditorPage() {
-  return <EditorPageContent />
+  return (
+    <Suspense fallback={null}>
+      <EditorPageContent />
+    </Suspense>
+  )
 }
 
 function EditorPageContent() {
@@ -356,14 +361,6 @@ function EditorPageContent() {
     }
   }, [])
 
-  // Keep decoration store isolated correctly based on active editor mode
-  useEffect(() => {
-    // Only sync if hydrated to avoid overwriting IDB with empty state during load
-    if (useDecorationStore.persist?.hasHydrated()) {
-      useDecorationStore.getState().setActiveMode(useTemplateStore.getState().editorMode)
-    }
-  }, [useTemplateStore.getState().editorMode])
-
   const { user, sessionReady, signOut } = useAuth()
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -421,6 +418,13 @@ function EditorPageContent() {
     confirmModeChange: s.confirmModeChange,
     cancelModeChange: s.cancelModeChange,
   })))
+
+  // Keep decoration store isolated correctly based on active editor mode (reactive subscription)
+  useEffect(() => {
+    if (useDecorationStore.persist?.hasHydrated()) {
+      useDecorationStore.getState().setActiveMode(editorMode)
+    }
+  }, [editorMode])
   const { selectedFormatId, contentPackage, formats, userFormats, selectedFormatSnapshot } = useFormatGalleryStore(useShallow(s => ({
     selectedFormatId: s.selectedFormatId,
     contentPackage: s.contentPackage,
@@ -1728,14 +1732,16 @@ function EditorPageContent() {
             renderCenterAreaLoader()
           ) : hasJSON ? (
             <div className="w-full max-w-full flex-1 flex flex-col justify-center items-center" style={{ maxHeight: 'calc(100vh - 120px)', height: '100%' }}>
-              <ChartPreview
-                activeTab={mobilePanel || activeTab}
-                onTabChange={(tab) => {
-                  setMobilePanel(tab);
-                  setActiveTab(tab);
-                }}
-                onNewChart={handleNewChart}
-              />
+              <PanelErrorBoundary panelName="Chart Preview">
+                <ChartPreview
+                  activeTab={mobilePanel || activeTab}
+                  onTabChange={(tab) => {
+                    setMobilePanel(tab);
+                    setActiveTab(tab);
+                  }}
+                  onNewChart={handleNewChart}
+                />
+              </PanelErrorBoundary>
             </div>
           ) : (
             <EditorWelcomeScreen
@@ -1804,13 +1810,15 @@ function EditorPageContent() {
               </button>
             </div>
             <div className="flex-1 overflow-y-auto p-1">
-              <ConfigPanel
-                activeTab={mobilePanel}
-                onToggleSidebar={() => setMobilePanel(null)}
-                isSidebarCollapsed={false}
-                onTabChange={setMobilePanel}
-                onSaveClick={handleSaveClick}
-              />
+              <PanelErrorBoundary panelName="Configuration Panel">
+                <ConfigPanel
+                  activeTab={mobilePanel}
+                  onToggleSidebar={() => setMobilePanel(null)}
+                  isSidebarCollapsed={false}
+                  onTabChange={setMobilePanel}
+                  onSaveClick={handleSaveClick}
+                />
+              </PanelErrorBoundary>
             </div>
           </div>
         )}
@@ -1931,7 +1939,7 @@ function EditorPageContent() {
           {/* Drawer Header */}
           <div className="flex items-center justify-between pl-[18px] pr-3 py-2.5 border-b border-slate-100 flex-shrink-0">
             <div className="flex items-center gap-2">
-              <img src="/logo.png" alt="AIChartor" className="h-6 w-6 object-contain" />
+              <img src="/svg/aichartor-icon-top-rounded.svg" alt="AIChartor" className="h-6 w-6 object-contain" />
               <span className="text-sm font-bold text-slate-700">AIChartor</span>
             </div>
             <button 
@@ -2032,7 +2040,7 @@ function EditorPageContent() {
                 className="p-2 bg-slate-50 border border-slate-200 rounded-xl shadow-xs hover:bg-slate-100 transition-all flex items-center justify-center w-9 h-9"
                 title="Expand Sidebar"
               >
-                <img src="/logo.png" alt="Company Logo" className="w-5 h-5 object-contain group-hover:hidden" />
+                <img src="/svg/aichartor-icon-top-rounded.svg" alt="Company Logo" className="w-5 h-5 object-contain group-hover:hidden" />
                 <PanelLeft className="w-5 h-5 hidden group-hover:block text-slate-500 hover:text-slate-800" />
               </button>
 
@@ -2166,18 +2174,20 @@ function EditorPageContent() {
               }
             >
               <div className="flex-1 min-h-0 w-full flex flex-col overflow-hidden">
-                <ChartPreview
-                  onToggleLeftSidebar={() => setLeftSidebarCollapsed((v) => !v)}
-                  isLeftSidebarCollapsed={leftSidebarCollapsed}
-                  onToggleSidebar={!isModern ? () => setRightSidebarCollapsed((v) => !v) : undefined}
-                  isSidebarCollapsed={!isModern ? rightSidebarCollapsed : undefined}
-                  activeTab={activeTab}
-                  onTabChange={setActiveTab}
-                  onNewChart={handleNewChart}
-                  hideToolbar={isModern}
-                  externalZoomPan={zoomPan}
-                  externalContainerRef={chartContainerRef}
-                />
+                <PanelErrorBoundary panelName="Chart Preview">
+                  <ChartPreview
+                    onToggleLeftSidebar={() => setLeftSidebarCollapsed((v) => !v)}
+                    isLeftSidebarCollapsed={leftSidebarCollapsed}
+                    onToggleSidebar={!isModern ? () => setRightSidebarCollapsed((v) => !v) : undefined}
+                    isSidebarCollapsed={!isModern ? rightSidebarCollapsed : undefined}
+                    activeTab={activeTab}
+                    onTabChange={setActiveTab}
+                    onNewChart={handleNewChart}
+                    hideToolbar={isModern}
+                    externalZoomPan={zoomPan}
+                    externalContainerRef={chartContainerRef}
+                  />
+                </PanelErrorBoundary>
               </div>
               {isModern && (
                 <ModernWorkspaceBottomBar
@@ -2318,7 +2328,7 @@ function EditorPageContent() {
                   <div className="flex flex-col border-b border-gray-100 flex-shrink-0 pt-2 pb-2">
                     <div className="flex justify-center mb-2">
                       <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-2.5">
-                        <img src="/logo.png" alt="Company Logo" className="w-[22px] h-[22px] object-contain" />
+                        <img src="/svg/aichartor-icon-top-rounded.svg" alt="Company Logo" className="w-[22px] h-[22px] object-contain" />
                         <span className="text-slate-300 font-light text-sm">|</span>
                         <span>Advanced Editor</span>
                       </span>
@@ -2360,13 +2370,15 @@ function EditorPageContent() {
               {/* Right Sidebar Overlay when expanded */}
               {(!rightSidebarCollapsed) && (
                 <div className="fixed top-0 right-0 h-full w-80 z-40 bg-white shadow-2xl border-l border-gray-200 flex flex-col">
-                  <ConfigPanel
-                    activeTab={activeTab}
-                    onToggleSidebar={() => setRightSidebarCollapsed(true)}
-                    isSidebarCollapsed={false}
-                    onTabChange={setActiveTab}
-                    onSaveClick={handleSaveClick}
-                  />
+                  <PanelErrorBoundary panelName="Configuration Panel">
+                    <ConfigPanel
+                      activeTab={activeTab}
+                      onToggleSidebar={() => setRightSidebarCollapsed(true)}
+                      isSidebarCollapsed={false}
+                      onTabChange={setActiveTab}
+                      onSaveClick={handleSaveClick}
+                    />
+                  </PanelErrorBoundary>
                 </div>
               )}
 
@@ -2487,14 +2499,16 @@ function EditorPageContent() {
             </div>
           ) : (
             <div className="w-80 flex-shrink-0 border-l border-gray-200 bg-white overflow-hidden h-full flex flex-col min-h-0">
-              <ConfigPanel
-                activeTab={activeTab}
-                onToggleSidebar={() => setRightSidebarCollapsed((v) => !v)}
-                isSidebarCollapsed={rightSidebarCollapsed}
-                onTabChange={setActiveTab}
-                onNewChart={handleNewChart}
-                onSaveClick={handleSaveClick}
-              />
+              <PanelErrorBoundary panelName="Configuration Panel">
+                <ConfigPanel
+                  activeTab={activeTab}
+                  onToggleSidebar={() => setRightSidebarCollapsed((v) => !v)}
+                  isSidebarCollapsed={rightSidebarCollapsed}
+                  onTabChange={setActiveTab}
+                  onNewChart={handleNewChart}
+                  onSaveClick={handleSaveClick}
+                />
+              </PanelErrorBoundary>
             </div>
           )
         )}

@@ -14,6 +14,7 @@ import {
     hasBindingTokens,
     resolveTemplateString,
 } from "@/lib/data-binding"
+import { sanitizeHTML, escapeHtml, sanitizeCssText } from "@/lib/utils/sanitize"
 
 export const exportTemplateAsHTML = async (
     template: TemplateLayout,
@@ -261,29 +262,34 @@ export const exportTemplateAsHTML = async (
                     processedContent = await embedImagesInHtmlString(processedContent)
                 }
 
+                // Sanitize text area markup after token resolution (blocks embedded script/event payloads)
+                processedContent = isHTML
+                    ? sanitizeHTML(processedContent)
+                    : escapeHtml(processedContent)
+
                 // Support rotation, opacity, border, border-radius, box-shadow, padding, font-style
                 const pos = textArea.position as any
                 const style = textArea.style as any
                 const transform = pos.rotation ? `transform: rotate(${pos.rotation}deg);` : ''
                 const opacity = style.opacity !== undefined ? `opacity: ${style.opacity};` : ''
-                const border = style.border ? `border: ${style.border};` : ''
+                const border = style.border ? `border: ${escapeHtml(sanitizeCssText(style.border))};` : ''
                 const borderRadius = style.borderRadius !== undefined ? `border-radius: ${style.borderRadius}px;` : ''
-                const boxShadow = style.boxShadow ? `box-shadow: ${style.boxShadow};` : ''
+                const boxShadow = style.boxShadow ? `box-shadow: ${escapeHtml(sanitizeCssText(style.boxShadow))};` : ''
                 const padding = style.padding !== undefined ? `padding: ${style.padding}px;` : 'padding: 8px;'
-                const fontStyle = style.fontStyle ? `font-style: ${style.fontStyle};` : ''
+                const fontStyle = style.fontStyle ? `font-style: ${escapeHtml(style.fontStyle)};` : ''
                 const zIndex = (textArea as any).zIndex !== undefined ? (textArea as any).zIndex : 30
 
                 return `
-                <div class="text-area ${contentClass}" style="
+                <div class="text-area ${escapeHtml(contentClass)}" style="
                     left: ${textArea.position.x}px;
                     top: ${textArea.position.y}px;
                     width: ${textArea.position.width}px;
                     height: ${textArea.position.height}px;
                     font-size: ${textArea.style.fontSize}px;
-                    font-family: ${textArea.style.fontFamily || 'sans-serif'};
-                    font-weight: ${textArea.style.fontWeight || 'normal'};
-                    color: ${textArea.style.color || '#000'};
-                    text-align: ${textArea.style.textAlign || 'left'};
+                    font-family: ${escapeHtml(sanitizeCssText(textArea.style.fontFamily || 'sans-serif'))};
+                    font-weight: ${escapeHtml(textArea.style.fontWeight || 'normal')};
+                    color: ${escapeHtml(textArea.style.color || '#000')};
+                    text-align: ${escapeHtml(textArea.style.textAlign || 'left')};
                     line-height: ${textArea.style.lineHeight || 1.4};
                     letter-spacing: ${textArea.style.letterSpacing || 0}px;
                     z-index: ${zIndex};
@@ -306,7 +312,7 @@ export const exportTemplateAsHTML = async (
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>${template.name}</title>
+    <title>${escapeHtml(template.name || 'Chart Template')}</title>
     ${googleFontLinks}
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>

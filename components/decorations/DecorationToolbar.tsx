@@ -13,6 +13,7 @@ import { DataBindingPopover } from "@/components/data-binding"
 import { expressionToConfig, hasBindingTokens, resolveTemplateString, useLiveChartBindingContext } from "@/lib/data-binding"
 import { useCanvasOverlay } from "@/components/shared/canvas-overlay-context"
 import { toast } from "sonner"
+import { useShallow } from "zustand/react/shallow"
 
 function appendBindingToken(current: string | undefined, expression: string): string {
   const base = current || ""
@@ -110,7 +111,7 @@ export function DecorationToolbar({ shapeId, x, y, editingShapeId, onStartEditin
     sendBackward,
     setShapeLayer,
     updateShape,
-  } = useDecorationStore()
+  } = useDecorationStore(useShallow((s) => ({ shapes: s.shapes, activeMode: s.activeMode, duplicateShape: s.duplicateShape, duplicateShapeIncrementRank: s.duplicateShapeIncrementRank, toggleLock: s.toggleLock, removeShape: s.removeShape, bringToFront: s.bringToFront, sendToBack: s.sendToBack, bringForward: s.bringForward, sendBackward: s.sendBackward, setShapeLayer: s.setShapeLayer, updateShape: s.updateShape })))
   const liveBindingContext = useLiveChartBindingContext()
   const overlay = useCanvasOverlay()
   const [isBindingOpen, setIsBindingOpen] = React.useState(false)

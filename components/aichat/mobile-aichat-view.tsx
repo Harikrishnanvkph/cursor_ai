@@ -1160,7 +1160,7 @@ export function MobileAiChatView({
             className="flex items-center gap-2 hover:opacity-85 transition-opacity cursor-pointer text-left"
             title="Go to Home"
           >
-            <img src="/logo.png" alt="AIChartor" className="h-6 w-6 object-contain" />
+            <img src="/svg/aichartor-icon-top-rounded.svg" alt="AIChartor" className="h-6 w-6 object-contain dark:invert" />
             <span className="text-sm font-bold text-slate-700 dark:text-slate-200">AIChartor</span>
           </button>
           <button

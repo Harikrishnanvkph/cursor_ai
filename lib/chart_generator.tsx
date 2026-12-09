@@ -5,7 +5,8 @@
 
 import React from "react"
 import { createPortal } from "react-dom"
-import { useRef, useEffect, useLayoutEffect, useState, useMemo, memo } from "react"
+import { useRef, useEffect, useLayoutEffect, useState, useMemo, useCallback, memo } from "react"
+import { evaluateSandboxedFormatter, compileSandboxedChartCallback } from "@/lib/utils/safe-callback-evaluator"
 import {
   Chart as ChartJS,
   CategoryScale,
@@ -42,6 +43,7 @@ import { useTemplateStore } from "@/lib/template-store"
 import exportPlugin from "@/lib/export-plugin"
 import { customLabelPlugin } from "@/lib/custom-label-plugin"
 import { enhancedTitlePlugin } from "@/lib/enhanced-title-plugin"
+import { getProxiedImageUrl } from "@/lib/utils/image-proxy-utils"
 import { watermarkPlugin } from "@/lib/plugins/watermark-plugin"
 import { zeroLineHighlightPlugin } from "@/lib/plugins/zero-line-plugin"
 import { timelineCrosshairPlugin } from "@/lib/plugins/timeline-crosshair-plugin"
@@ -717,8 +719,23 @@ export const ChartGenerator = memo(function ChartGenerator({
     }
   };
 
-  useLayoutEffect(syncOverlayCanvases);
-  useEffect(syncOverlayCanvases);
+  const syncOverlayCanvasesRef = useRef(syncOverlayCanvases);
+  syncOverlayCanvasesRef.current = syncOverlayCanvases;
+
+  // Attaches overlays synchronously when <Chart> creates a new ChartJS instance (mount or key remount)
+  const handleChartRef = useCallback((instance: ChartJS | null) => {
+    (chartRef as React.MutableRefObject<ChartJS | null>).current = instance;
+    if (instance) {
+      syncOverlayCanvasesRef.current();
+    }
+  }, []);
+
+  useLayoutEffect(syncOverlayCanvases, [needsLabelOverlay, needsTitleOverlay, chartData, chartConfig, chartType, chartMode]);
+  useEffect(syncOverlayCanvases, [needsLabelOverlay, needsTitleOverlay, chartData, chartConfig, chartType, chartMode]);
+  const chartPlugins = useMemo(
+    () => [watermarkPlugin, zeroLineHighlightPlugin, actualAnnotationPlugin],
+    []
+  );
   const [hoveredDatasetIndex, setHoveredDatasetIndex] = useState<number | null>(null);
   const [isMobile, setIsMobile] = useState(false);
   const [timelineRange, setTimelineRange] = useState<string>(() => chartConfig?.plugins?.timelineRangeSelector?.selectedRange || 'Max');
@@ -1107,14 +1124,21 @@ export const ChartGenerator = memo(function ChartGenerator({
           : (typeof rawBgColor === 'string' && rawBgColor !== 'transparent' ? rawBgColor : '#3b82f6');
         const topAlpha = typeof processedDs.gradientTopOpacity === 'number' ? processedDs.gradientTopOpacity : 0.45;
         const bottomAlpha = typeof processedDs.gradientBottomOpacity === 'number' ? processedDs.gradientBottomOpacity : 0.0;
+        const gradientCache = new WeakMap<CanvasRenderingContext2D, { key: string; gradient: CanvasGradient }>();
 
         processedDs.backgroundColor = function(context: any) {
           const chart = context.chart;
           const { ctx, chartArea } = chart;
           if (!chartArea) return null;
+          const cacheKey = `${chartArea.top}:${chartArea.bottom}:${baseColor}:${topAlpha}:${bottomAlpha}`;
+          const cached = gradientCache.get(ctx);
+          if (cached && cached.key === cacheKey) {
+            return cached.gradient;
+          }
           const gradient = ctx.createLinearGradient(0, chartArea.top, 0, chartArea.bottom);
           gradient.addColorStop(0, fadeColor(baseColor, topAlpha));
           gradient.addColorStop(1, fadeColor(baseColor, bottomAlpha));
+          gradientCache.set(ctx, { key: cacheKey, gradient });
           return gradient;
         };
       }
@@ -1409,39 +1433,17 @@ export const ChartGenerator = memo(function ChartGenerator({
     return signPrefix + prefix + currencySymbol + formatted + suffix;
   };
 
-  const UNSAFE_CALLBACK_TOKENS = /\b(window|document|globalThis|self|top|parent|frames|fetch|XMLHttpRequest|WebSocket|Worker|EventSource|navigator|location|history|localStorage|sessionStorage|indexedDB|caches|cookie|eval|Function|constructor|__proto__|prototype|import|require|process|alert|prompt|confirm)\b/;
-
-  const isSafeUserCallback = (code: string): boolean => {
-    if (isStoreIsolated) return false;
-    if (!code || code.length > 2000) return false;
-    return !UNSAFE_CALLBACK_TOKENS.test(code);
-  };
-
-  // Apply custom formatter function if provided
+  // Apply custom formatter function if provided (sandboxed interpreter; never uses new Function)
   const applyCustomFormatter = (text: string, value: any, config: any): string => {
+    if (isStoreIsolated) return text;
     if (config.customFormatter && typeof config.customFormatter === 'string' && config.customFormatter.trim()) {
-      if (!isSafeUserCallback(config.customFormatter)) return text;
-      try {
-        // Create a safe function from the string
-        const formatterFn = new Function('value', 'text', `
-          "use strict";
-          try {
-            ${config.customFormatter}
-            return text;
-          } catch(e) {
-            return text;
-          }
-        `);
-        const result = formatterFn(value, text);
-        if (typeof result === 'string') return result;
-      } catch (e) {
-        console.warn('Custom formatter error:', e);
-      }
+      const result = evaluateSandboxedFormatter(config.customFormatter, value, text);
+      if (typeof result === 'string') return result;
     }
     return text;
   };
 
-  // Apply conditional formatting if provided
+  // Apply conditional formatting if provided (sandboxed interpreter; never uses new Function)
   const applyConditionalFormatting = (text: string, value: any, config: any): {
     text: string;
     color?: string;
@@ -1450,34 +1452,22 @@ export const ChartGenerator = memo(function ChartGenerator({
     backgroundColor?: string;
     borderColor?: string;
   } => {
+    if (isStoreIsolated) return { text };
     if (config.conditionalFormatting && typeof config.conditionalFormatting === 'string' && config.conditionalFormatting.trim()) {
-      if (!isSafeUserCallback(config.conditionalFormatting)) return { text };
-      try {
-        const condFn = new Function('value', 'text', `
-          "use strict";
-          try {
-            ${config.conditionalFormatting}
-            return { text: text };
-          } catch(e) {
-            return { text: text };
-          }
-        `);
-        const result = condFn(typeof value === 'number' ? value : (value?.y ?? 0), text);
-        if (result && typeof result === 'object') {
-          return {
-            text: result.text || text,
-            color: result.color,
-            fontSize: result.fontSize,
-            fontWeight: result.fontWeight,
-            backgroundColor: result.backgroundColor,
-            borderColor: result.borderColor
-          };
-        }
-        if (typeof result === 'string') {
-          return { text: result };
-        }
-      } catch (e) {
-        console.warn('Conditional formatting error:', e);
+      const numVal = typeof value === 'number' ? value : (value?.y ?? 0);
+      const result = evaluateSandboxedFormatter(config.conditionalFormatting, numVal, text);
+      if (result && typeof result === 'object') {
+        return {
+          text: result.text || text,
+          color: result.color,
+          fontSize: result.fontSize,
+          fontWeight: result.fontWeight,
+          backgroundColor: result.backgroundColor,
+          borderColor: result.borderColor
+        };
+      }
+      if (typeof result === 'string') {
+        return { text: result };
       }
     }
     return { text };
@@ -1629,6 +1619,8 @@ export const ChartGenerator = memo(function ChartGenerator({
   });
   }, [
     chartType,
+    chartMode,
+    hoveredDatasetIndex,
     filteredDatasetsPatched,
     globalCustomLabelsConfig,
     chartConfig,
@@ -1929,7 +1921,7 @@ export const ChartGenerator = memo(function ChartGenerator({
             style={{
               position: 'absolute',
               inset: 0,
-              backgroundImage: `url(${background.imageUrl})`,
+              backgroundImage: `url(${getProxiedImageUrl(background.imageUrl)})`,
               backgroundSize: background.imageFit === 'fill' ? '100% 100%' :
                 background.imageFit === 'contain' ? 'contain' : 'cover',
               backgroundPosition: 'center',
@@ -2284,26 +2276,14 @@ export const ChartGenerator = memo(function ChartGenerator({
     };
   }
 
-  // HELPER: Recursively parse stringified functions in the options
+  // HELPER: Recursively compile stringified callback functions via sandboxed evaluator (no new Function)
   const parseCallbacks = (obj: any): any => {
     if (!obj) return obj;
     if (typeof obj === 'string') {
-      // Check if string looks like a function definition
       const trimmed = obj.trim();
       if (trimmed.startsWith('function') || trimmed.startsWith('(') || trimmed.includes('=>')) {
-        try {
-          // Identify if it's a function declaration or expression
-          // Basic handling for "function(val) { ... }" pattern which is common from AI
-          if (trimmed.startsWith('function')) {
-            if (!isSafeUserCallback(trimmed)) {
-              return undefined;
-            }
-            return new Function('"use strict"; return (' + trimmed + ')')();
-          }
-        } catch (e) {
-          console.warn('Failed to parse callback string:', trimmed, e);
-          return obj; // Return original string if parsing fails
-        }
+        if (isStoreIsolated) return undefined;
+        return compileSandboxedChartCallback(trimmed);
       }
       return obj;
     }
@@ -2948,7 +2928,7 @@ export const ChartGenerator = memo(function ChartGenerator({
                 <ChartErrorBoundary resetKey={`${chartTypeForChart}-${sanitizedDatasetsForChart?.length}-${chartDataForChart?.labels?.length}`}>
                   <Chart
                   key={`${chartTypeForChart}-${useFixedDimensions ? 'fixed-zoom' : (isResponsive ? 'responsive' : 'fixed')}-${useFixedDimensions ? `${finalWidth}-${finalHeight}` : 'auto'}`}
-                  ref={chartRef}
+                  ref={handleChartRef}
                   type={chartTypeForChart as any}
                   data={chartDataForChart}
                   {...((chartConfig.manualDimensions) && {
@@ -3288,7 +3268,7 @@ export const ChartGenerator = memo(function ChartGenerator({
                       },
                     } as any),
                   }}
-                  plugins={[watermarkPlugin, zeroLineHighlightPlugin, actualAnnotationPlugin]}
+                  plugins={chartPlugins}
                 />
                 </ChartErrorBoundary>
                 {needsLabelOverlay && (

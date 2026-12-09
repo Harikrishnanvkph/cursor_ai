@@ -47,6 +47,8 @@ interface HistoryStore {
   hydrateSnapshots: (conversationIds: string[]) => Promise<void>;
 }
 
+let activeRestoreSeq = 0;
+
 export const useHistoryStore = create<HistoryStore>()(
   persist(
     (set, get) => ({
@@ -68,17 +70,22 @@ export const useHistoryStore = create<HistoryStore>()(
       },
       deleteConversation: async (id) => {
         const deletedConv = get().conversations.find((c) => c.id === id);
+        const prevConversations = get().conversations;
+        const prevSnapshotCache = get().snapshotCache;
+        const prevLastSyncedAt = get().lastSyncedAt;
 
         // Optimistically remove from local state & snapshot cache immediately
-        const { [id]: _removedSnap, ...remainingCache } = get().snapshotCache;
+        const { [id]: _removedSnap, ...remainingCache } = prevSnapshotCache;
         set({
-          conversations: get().conversations.filter((c) => c.id !== id),
+          conversations: prevConversations.filter((c) => c.id !== id),
           snapshotCache: remainingCache,
           lastSyncedAt: null,
         });
 
         // Clean up snap state cache for this chart
         const snapStore = useSnapStateStore.getState();
+        const prevChartSnaps = snapStore.chartSnaps;
+        const prevSnapState = snapStore.snapState;
         if (snapStore.chartSnaps[id] || snapStore.snapState?.chartId === id) {
           const { [id]: _, ...restSnaps } = snapStore.chartSnaps;
           useSnapStateStore.setState({
@@ -89,6 +96,39 @@ export const useHistoryStore = create<HistoryStore>()(
 
         // Remove deleted chart's dataset(s) and group(s) from local workspace & storage
         const state = useChartStore.getState();
+        const prevChartSnapshot = {
+          chartType: state.chartType,
+          chartData: state.chartData,
+          singleModeData: state.singleModeData,
+          groupedModeData: state.groupedModeData,
+          groups: state.groups,
+          chartMode: state.chartMode,
+          activeDatasetIndex: state.activeDatasetIndex,
+          activeGroupId: state.activeGroupId,
+          hasJSON: state.hasJSON,
+          chartTitle: state.chartTitle,
+          currentSnapshotId: state.currentSnapshotId,
+          originalCloudDimensions: state.originalCloudDimensions,
+          chartConfig: state.chartConfig,
+        };
+        const prevChatBackendId = useChatStore.getState().backendConversationId;
+        const tplState = useTemplateStore.getState();
+        const prevTemplateSnapshot = {
+          editorMode: tplState.editorMode,
+          currentTemplate: tplState.currentTemplate,
+          templateInBackground: tplState.templateInBackground,
+        };
+        const decoState = useDecorationStore.getState();
+        const prevDecoMode = decoState.activeMode;
+        const prevDecoShapes = decoState.shapes;
+        const galleryState = useFormatGalleryStore.getState();
+        const prevGallerySnapshot = {
+          selectedFormatId: galleryState.selectedFormatId,
+          contentPackage: galleryState.contentPackage,
+          contextualImageUrl: galleryState.contextualImageUrl,
+          selectedFormatSnapshot: galleryState.selectedFormatSnapshot,
+        };
+
         const deletedGroupIds = new Set(
           state.groups.filter((g: any) => !g.isDefault && (g.sourceId === id || g.id === id)).map((g) => g.id)
         );
@@ -171,22 +211,39 @@ export const useHistoryStore = create<HistoryStore>()(
           }
         }
 
+        const rollbackOptimisticDelete = () => {
+          set({
+            conversations: prevConversations,
+            snapshotCache: prevSnapshotCache,
+            lastSyncedAt: prevLastSyncedAt,
+          });
+          useSnapStateStore.setState({ chartSnaps: prevChartSnaps, snapState: prevSnapState });
+          useChartStore.setState(prevChartSnapshot);
+          useChatStore.getState().setBackendConversationId(prevChatBackendId);
+          useTemplateStore.setState(prevTemplateSnapshot);
+          useFormatGalleryStore.setState(prevGallerySnapshot);
+          useDecorationStore.getState().setShapes(prevDecoShapes, prevDecoMode);
+        };
+
         try {
           // Then delete from backend
           const response = await dataService.deleteConversation(id);
           if (response.error) {
             console.error('Failed to delete conversation from backend:', response.error);
+            rollbackOptimisticDelete();
           } else {
             console.log('✅ Conversation deleted from backend:', id);
           }
         } catch (error) {
           console.error('Error deleting conversation from backend:', error);
+          rollbackOptimisticDelete();
         }
       },
       restoreConversation: async (id, options) => {
         if (!options?.skipModeConfirm && useTemplateStore.getState().showModeChangeConfirm) {
           return;
         }
+        const restoreSeq = ++activeRestoreSeq;
 
         // Try to find conversation in local store first
         let conv = get().conversations.find((c) => c.id === id);
@@ -202,6 +259,9 @@ export const useHistoryStore = create<HistoryStore>()(
             // Single API call — getConversation returns chat_messages(*) and chart_snapshots(*)
             // via Supabase relational join, eliminating 3 redundant sequential requests
             const response = await dataService.getConversation(id);
+            if (restoreSeq !== activeRestoreSeq) {
+              return;
+            }
             if (response.data) {
               const convData = response.data;
 
@@ -282,6 +342,10 @@ export const useHistoryStore = create<HistoryStore>()(
             console.error('Failed to fetch conversation from backend:', error);
             return;
           }
+        }
+
+        if (restoreSeq !== activeRestoreSeq) {
+          return;
         }
 
         if (!conv) {

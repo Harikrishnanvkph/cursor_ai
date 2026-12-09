@@ -1,6 +1,7 @@
 "use client"
 
 import { useRef, useEffect, useState, useCallback } from "react"
+import dynamic from "next/dynamic"
 import { useShallow } from "zustand/react/shallow"
 import { Pencil, Check, Loader2, Hand, Search, ZoomIn, ZoomOut, Undo2, Redo2, ScanSearch, Ellipsis, Camera, RotateCcw, Download, Palette, Eye, EyeOff, RulerDimensionLine, Sparkles, FileImage, ImageIcon, FileCode, FileText } from "lucide-react"
 import { ChartBgColorPicker } from "./chart-bg-color-picker"
@@ -37,8 +38,12 @@ import {
 } from "@/lib/hooks/use-chart-state"
 import { Card, CardContent } from "@/components/ui/card"
 import { useTemplateStore } from "@/lib/template-store"
-import { TemplateChartPreview } from "@/components/template-chart-preview"
 import { ScatterBubbleSetupScreen } from "@/components/scatter-bubble-setup-screen"
+
+const TemplateChartPreview = dynamic(
+  () => import("@/components/template-chart-preview").then((m) => m.TemplateChartPreview),
+  { ssr: false }
+)
 import { CreateScatterDataModal } from "@/components/dialogs/create-scatter-data-modal"
 import { ChartTransitionDialog } from "@/components/dialogs/chart-transition-dialog"
 import { parseDimension, getBackgroundConfig } from "@/lib/utils/dimension-utils"
@@ -225,25 +230,6 @@ export function ChartPreview({ onToggleSidebar, isSidebarCollapsed, onToggleLeft
       }
     }
   }, [chartType, chartData.datasets.length]);
-
-  // --- Hover cleanup ---
-  useEffect(() => {
-    const clearHover = () => { };
-    const handleWindowMouseLeave = (e: MouseEvent) => { if (e.relatedTarget === null) clearHover(); };
-    const handleVisibilityChange = () => { if (document.visibilityState !== 'visible') clearHover(); };
-    const handleWindowBlur = () => clearHover();
-
-    window.addEventListener('mouseout', handleWindowMouseLeave);
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('blur', handleWindowBlur);
-
-    return () => {
-      window.removeEventListener('mouseout', handleWindowMouseLeave);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('blur', handleWindowBlur);
-      clearHover();
-    };
-  }, []);
 
   // --- Non-responsive canvas DPI handling ---
   const isResponsive = false;

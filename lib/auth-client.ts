@@ -128,6 +128,13 @@ async function request<T>(path: string, init?: RequestInit & { timeoutMs?: numbe
   }
 }
 
+function createApiError(response: { message?: string; code?: string; status?: number }): Error {
+  const err: any = new Error(response.message || 'Request failed')
+  if (response.code) err.code = response.code
+  if (response.status !== undefined) err.status = response.status
+  return err
+}
+
 export const authApi = {
   me: async (): Promise<{ user: AuthUser | null; isAuthError?: boolean; isNetworkError?: boolean }> => {
     // 8s (not the 12s default): this runs on every page load and the provider retries transient failures,
@@ -166,7 +173,7 @@ export const authApi = {
 
     // Check if this is an API error response (throw it so it goes to catch block)
     if ('error' in response) {
-      throw new Error(response.message)
+      throw createApiError(response as any)
     }
 
     // TypeScript guard to ensure response has user
@@ -190,7 +197,7 @@ export const authApi = {
 
     // Check if this is an API error response (throw it so it goes to catch block)
     if ('error' in response) {
-      throw new Error(response.message)
+      throw createApiError(response as any)
     }
 
     // TypeScript guard to ensure response has user
@@ -343,7 +350,7 @@ export const authApi = {
     })
 
     if ('error' in response) {
-      throw new Error(response.message)
+      throw createApiError(response as any)
     }
 
     return response
@@ -355,7 +362,7 @@ export const authApi = {
     })
 
     if ('error' in response) {
-      throw new Error(response.message)
+      throw createApiError(response as any)
     }
 
     return response

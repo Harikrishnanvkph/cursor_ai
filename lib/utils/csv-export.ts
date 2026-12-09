@@ -1,4 +1,5 @@
 import { filterChartDataForExport, processTimelineDataForExport } from "@/lib/html-exporter"
+import { sanitizeSpreadsheetCell } from "@/lib/utils/spreadsheet-parser"
 
 export interface ExportChartCSVOptions {
   chartData: any
@@ -55,7 +56,7 @@ export function exportChartDataAsCSV({
       }
       return `"${JSON.stringify(val).replace(/"/g, '""')}"`
     }
-    const str = String(val)
+    const str = sanitizeSpreadsheetCell(String(val))
     if (str.includes(",") || str.includes('"') || str.includes("\n")) {
       return `"${str.replace(/"/g, '""')}"`
     }

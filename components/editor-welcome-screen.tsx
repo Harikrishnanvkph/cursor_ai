@@ -1,17 +1,24 @@
 "use client"
 
 import { useState, useEffect } from "react"
+import dynamic from "next/dynamic"
 import Link from "next/link"
 import { BarChart2, Layers, Database, Sparkles, Ruler, Zap, Info, ChevronRight, ArrowRight } from "lucide-react"
 import { useChartStore } from "@/lib/chart-store"
 import { useChartActions } from "@/lib/hooks/use-chart-actions"
 import { useChatStore } from "@/lib/chat-store"
 import { useTemplateStore } from "@/lib/template-store"
-import { ChartSetupDialog, type ChartDimensions } from "@/components/dialogs/chart-setup-dialog"
+import type { ChartDimensions } from "@/components/dialogs/chart-setup-dialog"
+
+const ChartSetupDialog = dynamic(
+  () => import("@/components/dialogs/chart-setup-dialog").then((m) => m.ChartSetupDialog),
+  { ssr: false }
+)
 import { DEFAULT_CHART_WIDTH, DEFAULT_CHART_HEIGHT } from "@/lib/utils/dimension-utils"
 import { getDefaultConfigForType } from "@/lib/chart-defaults"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { useIsMobile, useIsTablet } from "@/lib/hooks/use-screen-dimensions"
+import { useShallow } from "zustand/react/shallow"
 
 interface EditorWelcomeScreenProps {
   onDatasetClick?: () => void
@@ -20,9 +27,9 @@ interface EditorWelcomeScreenProps {
 }
 
 export function EditorWelcomeScreen({ onDatasetClick, size = "default", className = "" }: EditorWelcomeScreenProps) {
-  const { setFullChart, setHasJSON, setChartMode } = useChartStore()
-  const { setEditorMode } = useTemplateStore()
-  const { clearMessages, setBackendConversationId } = useChatStore()
+  const { setFullChart, setHasJSON, setChartMode } = useChartStore(useShallow((s) => ({ setFullChart: s.setFullChart, setHasJSON: s.setHasJSON, setChartMode: s.setChartMode })))
+  const setEditorMode = useTemplateStore((s) => s.setEditorMode)
+  const { clearMessages, setBackendConversationId } = useChatStore(useShallow((s) => ({ clearMessages: s.clearMessages, setBackendConversationId: s.setBackendConversationId })))
   const { addDataset } = useChartActions()
 
   // ── Setup dialog state ──

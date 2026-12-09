@@ -58,6 +58,19 @@ export async function embedImagesAsBase64(
     const newChartData = JSON.parse(JSON.stringify(chartData));
     const newChartConfig = JSON.parse(JSON.stringify(chartConfig));
 
+    // Deduplicate image fetches across pointImages, background image, and watermark
+    const cache = new Map<string, Promise<string>>();
+    const fetchDeduped = (url: string): Promise<string> => {
+        let p = cache.get(url);
+        if (!p) {
+            p = fetchImageAsBase64(url);
+            cache.set(url, p);
+        }
+        return p;
+    };
+
+    const tasks: Promise<void>[] = [];
+
     // 1. Process Dataset Point Images
     if (newChartData?.datasets && Array.isArray(newChartData.datasets)) {
         for (let dsIndex = 0; dsIndex < newChartData.datasets.length; dsIndex++) {
@@ -66,32 +79,40 @@ export async function embedImagesAsBase64(
                 for (let i = 0; i < dataset.pointImages.length; i++) {
                     const url = dataset.pointImages[i];
                     if (url && typeof url === 'string' && !url.startsWith('data:image/')) {
-                        updateStatusCallback?.(`Embedding point image ${i + 1}/${dataset.pointImages.length}...`);
-                        dataset.pointImages[i] = await fetchImageAsBase64(url);
+                        tasks.push(
+                            fetchDeduped(url).then((resolved) => {
+                                dataset.pointImages[i] = resolved;
+                            })
+                        );
                     }
                 }
             }
         }
     }
 
-
-
     // 3. Process Generic Background Image (if any standard chart plugin uses it)
-    if (newChartConfig?.plugins?.customCanvasBackgroundColor?.image) {
-        const url = newChartConfig.plugins.customCanvasBackgroundColor.image;
-        if (url && typeof url === 'string' && !url.startsWith('data:image/')) {
-            updateStatusCallback?.(`Embedding background image...`);
-            newChartConfig.plugins.customCanvasBackgroundColor.image = await fetchImageAsBase64(url);
-        }
+    const bgUrl = newChartConfig?.plugins?.customCanvasBackgroundColor?.image;
+    if (bgUrl && typeof bgUrl === 'string' && !bgUrl.startsWith('data:image/')) {
+        tasks.push(
+            fetchDeduped(bgUrl).then((resolved) => {
+                newChartConfig.plugins.customCanvasBackgroundColor.image = resolved;
+            })
+        );
     }
 
     // 4. Process Watermark Image
-    if (newChartConfig?.watermark?.imageUrl) {
-        const url = newChartConfig.watermark.imageUrl;
-        if (url && typeof url === 'string' && !url.startsWith('data:image/')) {
-            updateStatusCallback?.(`Embedding watermark image...`);
-            newChartConfig.watermark.imageUrl = await fetchImageAsBase64(url);
-        }
+    const wmUrl = newChartConfig?.watermark?.imageUrl;
+    if (wmUrl && typeof wmUrl === 'string' && !wmUrl.startsWith('data:image/')) {
+        tasks.push(
+            fetchDeduped(wmUrl).then((resolved) => {
+                newChartConfig.watermark.imageUrl = resolved;
+            })
+        );
+    }
+
+    if (tasks.length > 0) {
+        updateStatusCallback?.(`Embedding ${cache.size} unique image(s)...`);
+        await Promise.all(tasks);
     }
 
     updateStatusCallback?.('Finished embedding images.');
@@ -104,25 +125,38 @@ export async function embedImagesAsBase64(
 export async function embedImagesInHtmlString(htmlString: string): Promise<string> {
     if (!htmlString) return htmlString;
 
-    const imgTagRegex = /<img[^>]+src=["']([^"']+)["']/gi;
+    const imgTagRegex = /(<img\b[^>]*\bsrc=)(["'])([^"']+)\2/gi;
+    const uniqueUrls = new Set<string>();
     let match;
-    const urlsToReplace: { original: string; base64: string }[] = [];
 
     while ((match = imgTagRegex.exec(htmlString)) !== null) {
-        const url = match[1];
+        const url = match[3];
         if (url && typeof url === 'string' && !url.startsWith('data:image/')) {
-            const base64 = await fetchImageAsBase64(url);
-            if (base64 && base64 !== url) {
-                urlsToReplace.push({ original: url, base64 });
-            }
+            uniqueUrls.add(url);
         }
     }
 
-    let result = htmlString;
-    for (const { original, base64 } of urlsToReplace) {
-        result = result.replaceAll(original, base64);
-    }
-    return result;
+    if (uniqueUrls.size === 0) return htmlString;
+
+    const urlMap = new Map<string, string>();
+    await Promise.all(
+        Array.from(uniqueUrls).map(async (url) => {
+            const base64 = await fetchImageAsBase64(url);
+            if (base64 && base64 !== url) {
+                urlMap.set(url, base64);
+            }
+        })
+    );
+
+    if (urlMap.size === 0) return htmlString;
+
+    return htmlString.replace(
+        /(<img\b[^>]*\bsrc=)(["'])([^"']+)\2/gi,
+        (full, prefix, quote, url) => {
+            const resolved = urlMap.get(url);
+            return resolved ? `${prefix}${quote}${resolved}${quote}` : full;
+        }
+    );
 }
 
 const SYSTEM_FONTS = new Set([

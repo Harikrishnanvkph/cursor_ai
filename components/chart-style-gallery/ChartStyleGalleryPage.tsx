@@ -117,6 +117,7 @@ import {
 import type { SupportedChartType } from "@/lib/chart-defaults"
 import { parseDimension } from "@/lib/utils/dimension-utils"
 import { PresetPreviewDialog } from "./preset-preview-dialog"
+import { useShallow } from "zustand/react/shallow"
 
 // Category filter options matching the preset categories
 const CATEGORY_OPTIONS: { label: string; value: string; color: string }[] = [
@@ -170,9 +171,9 @@ export function ChartStyleGalleryPage() {
     getFilteredPresets,
     selectedPresetId,
     applyPreset,
-  } = useChartStyleStore()
+  } = useChartStyleStore(useShallow((s) => ({ isGalleryOpen: s.isGalleryOpen, closeGallery: s.closeGallery, isLoading: s.isLoading, loadPresets: s.loadPresets, officialPresets: s.officialPresets, userPresets: s.userPresets, filters: s.filters, setFilters: s.setFilters, resetFilters: s.resetFilters, getFilteredPresets: s.getFilteredPresets, selectedPresetId: s.selectedPresetId, applyPreset: s.applyPreset })))
 
-  const { chartData, chartType, chartConfig, hasJSON } = useChartStore()
+  const { chartData, chartType, chartConfig, hasJSON } = useChartStore(useShallow((s) => ({ chartData: s.chartData, chartType: s.chartType, chartConfig: s.chartConfig, hasJSON: s.hasJSON })))
   const hasChartData = hasJSON && chartData?.datasets?.length > 0
 
   // Compute chart aspect ratio from dimensions for preview cards

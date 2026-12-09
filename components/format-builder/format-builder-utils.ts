@@ -98,7 +98,7 @@ export const DEFAULT_PALETTE: FormatColorPalette = {
 export function createDefaultSkeleton(): FormatSkeleton {
   return {
     id: `fmt-${Date.now()}`,
-    name: 'New Format',
+    name: 'New Template',
     description: '',
     category: 'infographic',
     dimensions: { width: 1080, height: 1080, aspect: '1:1', label: 'Instagram Post' },
@@ -529,9 +529,9 @@ export function buildCopyFormatName(
     if (direct && !existingLower.has(direct.toLowerCase())) return direct
   }
 
-  const rawBase = trimmedCurrent || trimmedOriginal || 'Untitled Format'
+  const rawBase = trimmedCurrent || trimmedOriginal || 'Untitled Template'
   const match = rawBase.match(/^(.*?)\s+\(Copy(?:\s+(\d+))?\)$/i)
-  const root = (match ? match[1].trim() : rawBase) || 'Untitled Format'
+  const root = (match ? match[1].trim() : rawBase) || 'Untitled Template'
   let n = match ? (match[2] ? parseInt(match[2], 10) + 1 : 2) : 1
 
   const formatCandidate = (idx: number) => {

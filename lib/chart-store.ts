@@ -193,6 +193,9 @@ function applyStyleToggle(state: any, toggleFn: keyof typeof ChartStyleService) 
   return updates;
 }
 
+let flushPendingTemporalSnapshot = () => {};
+let discardPendingTemporalSnapshot = () => {};
+
 export const useChartStore = create<ChartStore>()(
   temporal(
     persist(
@@ -691,18 +694,70 @@ export const useChartStore = create<ChartStore>()(
     // Throttle undo snapshot recording so 60fps slider/color-picker drags coalesce into 1 history step
     handleSet: (handleSet) => {
       let timeoutId: ReturnType<typeof setTimeout> | null = null;
+      let leadingArgs: Parameters<typeof handleSet> | null = null;
       let latestArgs: Parameters<typeof handleSet> | null = null;
+
+      const flush = () => {
+        if (timeoutId) {
+          clearTimeout(timeoutId);
+          timeoutId = null;
+        }
+        if (leadingArgs && latestArgs) {
+          // Keep arg[0] (pastState) from when the edit burst began, while keeping latest trailing args
+          const merged = [...latestArgs] as Parameters<typeof handleSet>;
+          merged[0] = leadingArgs[0];
+          leadingArgs = null;
+          latestArgs = null;
+          handleSet(...merged);
+        } else {
+          leadingArgs = null;
+          latestArgs = null;
+        }
+      };
+
+      const discard = () => {
+        if (timeoutId) {
+          clearTimeout(timeoutId);
+          timeoutId = null;
+        }
+        leadingArgs = null;
+        latestArgs = null;
+      };
+
+      flushPendingTemporalSnapshot = flush;
+      discardPendingTemporalSnapshot = discard;
+
       return (...args: Parameters<typeof handleSet>) => {
+        if (!leadingArgs) {
+          leadingArgs = args;
+        }
         latestArgs = args;
         if (!timeoutId) {
-          timeoutId = setTimeout(() => {
-            timeoutId = null;
-            if (latestArgs) {
-              handleSet(...latestArgs);
-              latestArgs = null;
-            }
-          }, 500);
+          timeoutId = setTimeout(flush, 500);
         }
+      };
+    },
+    // Flush or discard any pending throttled drag snapshot before undo/redo/pause/clear
+    wrapTemporal: (temporalConfig) => (set, get, store) => {
+      const base = temporalConfig(set, get, store);
+      return {
+        ...base,
+        undo: (steps?: number) => {
+          flushPendingTemporalSnapshot();
+          return base.undo(steps);
+        },
+        redo: (steps?: number) => {
+          flushPendingTemporalSnapshot();
+          return base.redo(steps);
+        },
+        clear: () => {
+          discardPendingTemporalSnapshot();
+          return base.clear();
+        },
+        pause: () => {
+          flushPendingTemporalSnapshot();
+          return base.pause();
+        },
       };
     },
     // Prevent duplicate snapshots when state hasn't actually changed (shallow is faster than JSON.stringify)

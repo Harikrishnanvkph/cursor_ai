@@ -27,6 +27,7 @@ import {
   type DataBindingConfig,
   type MissingRecordBehavior,
 } from '@/lib/data-binding'
+import { useShallow } from "zustand/react/shallow"
 
 const LINE_LIKE_TYPES = new Set([
   'freehand',
@@ -160,7 +161,7 @@ export function EditGraphicsPanel() {
     bringForward,
     sendBackward,
     sendToBack,
-  } = useDecorationStore()
+  } = useDecorationStore(useShallow((s) => ({ shapes: s.shapes, selectedShapeId: s.selectedShapeId, selectedShapeIds: s.selectedShapeIds, setSelectedShapeId: s.setSelectedShapeId, clearMultiSelect: s.clearMultiSelect, updateShape: s.updateShape, removeShape: s.removeShape, removeShapes: s.removeShapes, duplicateShape: s.duplicateShape, duplicateShapeIncrementRank: s.duplicateShapeIncrementRank, toggleLock: s.toggleLock, bringToFront: s.bringToFront, bringForward: s.bringForward, sendBackward: s.sendBackward, sendToBack: s.sendToBack })))
   const { createGroupFromSelection } = useFormatBuilder()
 
   const selectedShape = shapes.find((s) => s.id === selectedShapeId) || null

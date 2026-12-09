@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button"
 import { useSettingsStore, type EditorInterface } from "@/lib/stores/settings-store"
 import { Settings, Layout, PanelLeft, Check } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { useShallow } from "zustand/react/shallow"
 
 interface SettingsDialogProps {
   open: boolean
@@ -48,7 +49,7 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
     setShowModeChangeNotification,
     editorInterface,
     setEditorInterface,
-  } = useSettingsStore()
+  } = useSettingsStore(useShallow((s) => ({ showModeChangeNotification: s.showModeChangeNotification, setShowModeChangeNotification: s.setShowModeChangeNotification, editorInterface: s.editorInterface, setEditorInterface: s.setEditorInterface })))
 
   React.useEffect(() => {
     setMounted(true)

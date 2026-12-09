@@ -96,6 +96,8 @@ export const useSnapStateStore = create<SnapStateStore>()(
 
           const id = chartId || chartState.currentSnapshotId || chartState.chartData?.datasets?.[0]?.sourceId || `chart-${Date.now()}`;
 
+          const activeChartConfig = chartState.getActiveChartConfig?.() ?? chartState.chartConfig ?? {};
+
           const snap: SnapStateData = {
             chartId: id,
             source,
@@ -104,7 +106,7 @@ export const useSnapStateStore = create<SnapStateStore>()(
 
             chartType: chartState.chartType,
             chartData: JSON.parse(JSON.stringify(chartState.chartData || { labels: [], datasets: [] })),
-            chartConfig: JSON.parse(JSON.stringify(chartState.chartConfig || {})),
+            chartConfig: JSON.parse(JSON.stringify(activeChartConfig)),
             chartMode: chartState.chartMode,
             singleModeData: chartState.singleModeData ? JSON.parse(JSON.stringify(chartState.singleModeData)) : undefined,
             groupedModeData: chartState.groupedModeData ? JSON.parse(JSON.stringify(chartState.groupedModeData)) : undefined,
@@ -185,7 +187,7 @@ export const useSnapStateStore = create<SnapStateStore>()(
             currentSnapshotId: snapshot?.id || id,
             originalCloudDimensions: extraMeta?.dimensions || null,
 
-            canvasBgType: extraMeta?.canvasBgType || 'default',
+            canvasBgType: (extraMeta?.canvasBgType === 'transparent' ? 'transparent' : 'color'),
             canvasBgColor: extraMeta?.canvasBgColor,
 
             decorations: extraMeta?.decorations ? JSON.parse(JSON.stringify(extraMeta.decorations)) : [],
@@ -256,9 +258,10 @@ export const useSnapStateStore = create<SnapStateStore>()(
               originalCloudDimensions: snapState.originalCloudDimensions ?? null,
             });
 
-            // 2. Restore canvas background
+            // 2. Restore canvas background (normalize legacy 'default' to 'color')
             if (snapState.canvasBgType) {
-              useUIStore.getState().setCanvasBg(snapState.canvasBgType as any, snapState.canvasBgColor);
+              const normalizedBgType = snapState.canvasBgType === 'transparent' ? 'transparent' : 'color';
+              useUIStore.getState().setCanvasBg(normalizedBgType, snapState.canvasBgColor);
             }
 
             // 3. Restore format / template BEFORE decorations so editorMode subscribers don't overwrite shapes

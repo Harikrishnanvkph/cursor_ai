@@ -26,6 +26,7 @@ import { useRouter, usePathname } from "next/navigation"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
 import { useEditorSidebarContext } from "@/components/editor/editor-sidebar-context"
+import { useShallow } from "zustand/react/shallow"
 
 // Helper to format chart/template dimensions
 const formatDimensions = (width?: string, height?: string) => {
@@ -66,8 +67,8 @@ export function HistoryDropdown({ variant = 'full', className, onConversationRes
   // Dropdown filter state: 'All' | 'Single Chart' | 'Group Chart' | 'Template Chart'
   const [filterType, setFilterType] = useState<'All' | 'Single Chart' | 'Group Chart' | 'Template Chart'>('All')
 
-  const { conversations, restoreConversation, clearAllConversations, deleteConversation, loadConversationsFromBackend, loading } = useHistoryStore()
-  const { startNewConversation, historyConversationId, backendConversationId } = useChatStore()
+  const { conversations, restoreConversation, clearAllConversations, deleteConversation, loadConversationsFromBackend, loading } = useHistoryStore(useShallow((s) => ({ conversations: s.conversations, restoreConversation: s.restoreConversation, clearAllConversations: s.clearAllConversations, deleteConversation: s.deleteConversation, loadConversationsFromBackend: s.loadConversationsFromBackend, loading: s.loading })))
+  const { startNewConversation, historyConversationId, backendConversationId } = useChatStore(useShallow((s) => ({ startNewConversation: s.startNewConversation, historyConversationId: s.historyConversationId, backendConversationId: s.backendConversationId })))
   const { user, sessionReady } = useAuth()
   const router = useRouter()
   const pathname = usePathname()

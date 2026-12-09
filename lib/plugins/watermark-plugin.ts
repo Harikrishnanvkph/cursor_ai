@@ -1,4 +1,6 @@
 import { Plugin } from 'chart.js';
+import { getProxiedImageUrl } from '../utils/image-proxy-utils';
+import { fetchCorsSafeDataUri, isInlineOrBlobUrl } from '../utils/cors-image-loader';
 
 // Cache to prevent reloading images continuously during chart re-renders
 const imageCache = new Map<string, HTMLImageElement>();
@@ -27,17 +29,43 @@ export const watermarkPlugin: Plugin = {
     if (imageUrl) {
       let img = imageCache.get(imageUrl);
       if (!img) {
+        const proxiedUrl = getProxiedImageUrl(imageUrl);
         img = new Image();
-        img.crossOrigin = 'anonymous';
-        img.src = imageUrl;
+        if (!isInlineOrBlobUrl(proxiedUrl)) {
+          img.crossOrigin = 'anonymous';
+        }
+        const safeRedraw = () => {
+          if (!(chart as any).isDestroyed && chart.ctx && chart.canvas) {
+            chart.draw();
+          }
+        };
         img.onload = () => {
           imageCache.set(imageUrl, img as HTMLImageElement);
           // Trigger a re-draw once the image is loaded
-          chart.draw();
+          safeRedraw();
         };
         img.onerror = () => {
-          console.warn(`[WatermarkPlugin] Failed to load image: ${imageUrl}`);
+          if (isInlineOrBlobUrl(imageUrl)) {
+            console.warn(`[WatermarkPlugin] Failed to load image: ${imageUrl}`);
+            return;
+          }
+          void fetchCorsSafeDataUri(imageUrl).then((dataUri) => {
+            if (!dataUri) {
+              console.warn(`[WatermarkPlugin] Failed CORS-safe image load: ${imageUrl}`);
+              return;
+            }
+            const safeImg = new Image();
+            safeImg.onload = () => {
+              imageCache.set(imageUrl, safeImg);
+              safeRedraw();
+            };
+            safeImg.onerror = () => {
+              console.warn(`[WatermarkPlugin] Failed to decode fallback watermark image: ${imageUrl}`);
+            };
+            safeImg.src = dataUri;
+          });
         };
+        img.src = proxiedUrl;
         imageCache.set(imageUrl, img);
         ctx.restore();
         return; // Don't draw yet

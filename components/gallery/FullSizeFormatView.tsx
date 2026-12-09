@@ -17,6 +17,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { toast } from "sonner"
+import { useShallow } from "zustand/react/shallow"
 
 export type ExportQuality = 1 | 2 | 3 | 4
 
@@ -65,7 +66,7 @@ const QUALITY_OPTIONS: QualityOption[] = [
 ]
 
 export function FullSizeFormatView() {
-  const { formats, contentPackage, selectedFormatId, openGallery, clearSelection, contextualImageUrl } = useFormatGalleryStore()
+  const { formats, contentPackage, selectedFormatId, openGallery, clearSelection, contextualImageUrl } = useFormatGalleryStore(useShallow((s) => ({ formats: s.formats, contentPackage: s.contentPackage, selectedFormatId: s.selectedFormatId, openGallery: s.openGallery, clearSelection: s.clearSelection, contextualImageUrl: s.contextualImageUrl })))
   const containerRef = useRef<HTMLDivElement>(null)
   const formatRef = useRef<HTMLDivElement>(null)
   const [scale, setScale] = useState(1)

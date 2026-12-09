@@ -11,6 +11,7 @@ import { toast } from "sonner"
 import { cn } from "@/lib/utils"
 import { useIsModernPanel, MODERN_PANEL_UI } from "@/components/editor/modern-panel-context"
 import { getImageShapeGeometry } from "@/lib/format-image-shapes"
+import { useShallow } from "zustand/react/shallow"
 
 // Zone type → color mapping for skeleton preview
 const ZONE_COLORS: Record<string, { bg: string; border: string }> = {
@@ -119,7 +120,7 @@ interface TemplateListTabProps {
 
 export function TemplateListTab({ mode = 'editor' }: TemplateListTabProps = {}) {
     const isModern = useIsModernPanel()
-    const { setGenerateMode } = useTemplateStore()
+    const setGenerateMode = useTemplateStore((s) => s.setGenerateMode)
 
     const [confirmFormatOpen, setConfirmFormatOpen] = React.useState(false)
     const [pendingDeleteFormatId, setPendingDeleteFormatId] = React.useState<string | null>(null)
@@ -172,8 +173,8 @@ export function TemplateListTab({ mode = 'editor' }: TemplateListTabProps = {}) 
         userFormats,
         isLoadingUserFormats,
         loadFormats
-    } = useFormatGalleryStore()
-    const { chartData, chartType, chartConfig } = useChartStore()
+    } = useFormatGalleryStore(useShallow((s) => ({ formats: s.formats, selectedFormatId: s.selectedFormatId, selectedFormatSnapshot: s.selectedFormatSnapshot, unsavedTemplates: s.unsavedTemplates, promoteActiveToUnsaved: s.promoteActiveToUnsaved, saveUnsavedTemplate: s.saveUnsavedTemplate, discardUnsavedTemplate: s.discardUnsavedTemplate, setSelectedFormat: s.setSelectedFormat, contentPackage: s.contentPackage, setContentPackage: s.setContentPackage, userFormats: s.userFormats, isLoadingUserFormats: s.isLoadingUserFormats, loadFormats: s.loadFormats })))
+    const { chartData, chartType, chartConfig } = useChartStore(useShallow((s) => ({ chartData: s.chartData, chartType: s.chartType, chartConfig: s.chartConfig })))
     const templateShapes = useDecorationStore(s => s.templateShapes)
     const editorMode = useTemplateStore(s => s.editorMode)
 

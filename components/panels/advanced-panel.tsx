@@ -19,6 +19,7 @@ import { Copy, Download, ChevronDown, MessageSquare, Sparkles, MousePointerClick
 import { useState } from "react"
 import { useIsModernPanel, MODERN_PANEL_UI } from "@/components/editor/modern-panel-context"
 import { cn } from "@/lib/utils"
+import { useShallow } from "zustand/react/shallow"
 
 const allowedEasings = [
   "linear",
@@ -42,7 +43,7 @@ export function AdvancedPanel() {
     activeDatasetIndex,
     chartMode,
     datasetBackups
-  } = useChartStore()
+  } = useChartStore(useShallow((s) => ({ chartConfig: s.chartConfig, chartData: s.chartData, chartType: s.chartType, activeDatasetIndex: s.activeDatasetIndex, chartMode: s.chartMode, datasetBackups: s.datasetBackups })))
   const { updateChartConfig } = useChartActions()
   const [rawOpen, setRawOpen] = useState(false)
   const [watermarkOpen, setWatermarkOpen] = useState(false)

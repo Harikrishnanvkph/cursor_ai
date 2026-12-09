@@ -74,7 +74,7 @@ export function EditorLeftSidebar() {
               title="Expand Sidebar"
             >
               {/* Logo image, hidden when parent sidebar is hovered */}
-              <img src="/logo.png" alt="Company Logo" className="w-5 h-5 object-contain group-hover:hidden" />
+              <img src="/svg/aichartor-icon-top-rounded.svg" alt="Company Logo" className="w-5 h-5 object-contain group-hover:hidden" />
               
               {/* PanelLeft icon, visible only when parent sidebar is hovered */}
               <PanelLeft className="w-5 h-5 hidden group-hover:block text-slate-500 hover:text-slate-800" />
@@ -220,7 +220,7 @@ export function EditorLeftSidebar() {
                   className="flex items-center gap-2 px-2 py-1.5 -ml-1 rounded-xl hover:bg-slate-100 transition-colors group cursor-pointer outline-none focus:outline-none focus-visible:outline-none select-none"
                   title="Switch View"
                 >
-                  <img src="/logo.png" alt="Logo" className="w-5 h-5 object-contain" />
+                  <img src="/svg/aichartor-icon-top-rounded.svg" alt="Logo" className="w-5 h-5 object-contain" />
                   <span className="text-sm font-semibold tracking-tight text-slate-800">
                     Advanced Editor
                   </span>

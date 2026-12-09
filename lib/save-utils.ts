@@ -193,6 +193,7 @@ export async function saveChartToCloud(options: SaveChartOptions): Promise<SaveC
             }
         }
 
+        const uploadedShapeUpdates: Array<{ shapeId: string; originalUrl: string; publicUrl: string }> = [];
         if (pendingUploads.length > 0) {
             await Promise.all(
                 pendingUploads.map(async ({ index, shape }) => {
@@ -217,16 +218,12 @@ export async function saveChartToCloud(options: SaveChartOptions): Promise<SaveC
                         };
                         updatedShapes[index] = updatedShape;
 
-                        // Update the store so the active editing session uses the public URL
-                        useDecorationStore.getState().updateShape(shape.id, { imageUrl: res.data.publicUrl }, true);
-
-                        // Revoke blob URL and remove from registry
-                        try {
-                            URL.revokeObjectURL(originalUrl);
-                        } catch (e) {
-                            console.error('Failed to revoke blob URL during save:', e);
-                        }
-                        decorationFileRegistry.delete(originalUrl);
+                        // Defer store replacement & blob revocation until cloud save succeeds
+                        uploadedShapeUpdates.push({
+                            shapeId: shape.id,
+                            originalUrl,
+                            publicUrl: res.data.publicUrl,
+                        });
                     } else {
                         throw new Error(res.error || 'Failed to upload decoration image');
                     }
@@ -254,38 +251,40 @@ export async function saveChartToCloud(options: SaveChartOptions): Promise<SaveC
             const temporal = useChartStore.temporal?.getState();
             if (temporal) temporal.pause();
 
-            if (chartMode === 'single') {
-                const activeDs = chartStore.chartData.datasets[activeDatasetIndex];
-                if (activeDs) {
-                    const newDatasets = chartStore.chartData.datasets.map((ds, i) =>
-                        i === activeDatasetIndex ? { ...ds, chartConfig: { ...(ds.chartConfig || {}), decorationShapes: updatedShapes } } : ds
+            try {
+                if (chartMode === 'single') {
+                    const activeDs = chartStore.chartData.datasets[activeDatasetIndex];
+                    if (activeDs) {
+                        const newDatasets = chartStore.chartData.datasets.map((ds, i) =>
+                            i === activeDatasetIndex ? { ...ds, chartConfig: { ...(ds.chartConfig || {}), decorationShapes: updatedShapes } } : ds
+                        );
+                        const newChartData = { ...chartStore.chartData, datasets: newDatasets };
+                        useChartStore.setState({
+                            chartConfig: { ...(chartStore.chartConfig || {}), decorationShapes: updatedShapes },
+                            chartData: newChartData,
+                            singleModeData: newChartData
+                        });
+                    }
+                } else if (chartMode === 'grouped') {
+                    const newGroups = chartStore.groups.map(g =>
+                        g.id === activeGroupId ? { ...g, chartConfig: { ...(g.chartConfig || {}), decorationShapes: updatedShapes } } : g
+                    );
+                    const newDatasets = (chartStore.chartData.datasets || []).map((ds: any) =>
+                        (ds.groupId === activeGroupId || (!ds.groupId && activeGroupId === 'default'))
+                            ? { ...ds, chartConfig: { ...(ds.chartConfig || {}), decorationShapes: updatedShapes } }
+                            : ds
                     );
                     const newChartData = { ...chartStore.chartData, datasets: newDatasets };
                     useChartStore.setState({
                         chartConfig: { ...(chartStore.chartConfig || {}), decorationShapes: updatedShapes },
+                        groups: newGroups,
                         chartData: newChartData,
-                        singleModeData: newChartData
+                        groupedModeData: newChartData
                     });
                 }
-            } else if (chartMode === 'grouped') {
-                const newGroups = chartStore.groups.map(g =>
-                    g.id === activeGroupId ? { ...g, chartConfig: { ...(g.chartConfig || {}), decorationShapes: updatedShapes } } : g
-                );
-                const newDatasets = (chartStore.chartData.datasets || []).map((ds: any) =>
-                    (ds.groupId === activeGroupId || (!ds.groupId && activeGroupId === 'default'))
-                        ? { ...ds, chartConfig: { ...(ds.chartConfig || {}), decorationShapes: updatedShapes } }
-                        : ds
-                );
-                const newChartData = { ...chartStore.chartData, datasets: newDatasets };
-                useChartStore.setState({
-                    chartConfig: { ...(chartStore.chartConfig || {}), decorationShapes: updatedShapes },
-                    groups: newGroups,
-                    chartData: newChartData,
-                    groupedModeData: newChartData
-                });
+            } finally {
+                if (temporal) temporal.resume();
             }
-
-            if (temporal) temporal.resume();
         }
 
         // Template / Blueprint layout persistence
@@ -386,6 +385,12 @@ export async function saveChartToCloud(options: SaveChartOptions): Promise<SaveC
 
         const snapshotId = snapshotResult.data?.id;
 
+        // Cloud save succeeded; now safe to swap live decoration URLs and revoke replaced blob URLs
+        for (const { shapeId, originalUrl, publicUrl } of uploadedShapeUpdates) {
+            useDecorationStore.getState().updateShape(shapeId, { imageUrl: publicUrl }, true);
+            decorationFileRegistry.delete(originalUrl);
+        }
+
         // Update current snapshot ID in store
         if (snapshotId) {
             setCurrentSnapshotId(snapshotId);
@@ -407,7 +412,9 @@ export async function saveChartToCloud(options: SaveChartOptions): Promise<SaveC
         if (isUpdate) {
             try {
                 const existingRes = await dataService.getMessages(conversationId);
-                if (existingRes.data) {
+                if (existingRes.error) {
+                    console.warn('Could not fetch existing messages for update save, skipping message persistence to avoid duplicates:', existingRes.error);
+                } else if (existingRes.data) {
                     const existingNonGreeting = existingRes.data.filter((m: any) =>
                         !(m.role === 'assistant' && (
                             m.content?.includes('Hi! Describe the chart') ||

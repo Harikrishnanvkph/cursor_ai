@@ -1,5 +1,6 @@
 export function generateWatermarkPluginCode(): string {
     return `
+(() => {
 // Cache to prevent reloading images continuously during chart re-renders
 const imageCache = new Map();
 
@@ -55,8 +56,10 @@ const watermarkPlugin = {
           ctx.rotate(rotRadians);
           ctx.translate(-width, -height);
 
-          for (let x = -width; x < width * 3; x += imgWidth + spX) {
-            for (let y = -height; y < height * 3; y += imgHeight + spY) {
+          const stepX = Math.max(10, imgWidth + spX);
+          const stepY = Math.max(10, imgHeight + spY);
+          for (let x = -width; x < width * 3; x += stepX) {
+            for (let y = -height; y < height * 3; y += stepY) {
               ctx.drawImage(img, x, y, imgWidth, imgHeight);
             }
           }
@@ -105,8 +108,10 @@ const watermarkPlugin = {
         ctx.rotate(rotRadians); 
         ctx.translate(-width, -height);
         
-        for (let x = -width; x < width * 3; x += textWidth + spX) {
-          for (let y = -height; y < height * 3; y += fontSize + spY) {
+        const stepX = Math.max(10, textWidth + spX);
+        const stepY = Math.max(10, fontSize + spY);
+        for (let x = -width; x < width * 3; x += stepX) {
+          for (let y = -height; y < height * 3; y += stepY) {
             ctx.fillText(text, x, y);
           }
         }
@@ -151,5 +156,6 @@ const watermarkPlugin = {
   }
 };
 Chart.register(watermarkPlugin);
+})();
 `;
 }

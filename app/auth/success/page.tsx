@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState } from 'react'
+import { Suspense, useEffect, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useAuth } from '@/components/auth/AuthProvider'
 import { AuthPageShell, AuthLoadingCard, AuthCardFrame } from '@/components/auth/AuthPageShell'
@@ -21,6 +21,14 @@ function getSafeRedirectPath(raw: string | null): string {
 }
 
 export default function AuthSuccessPage() {
+  return (
+    <Suspense fallback={null}>
+      <AuthSuccessContent />
+    </Suspense>
+  )
+}
+
+function AuthSuccessContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const { user, loading, refresh } = useAuth()

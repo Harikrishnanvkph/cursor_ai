@@ -24,6 +24,7 @@ import { cn } from "@/lib/utils"
 import { GeneralTab } from "./general-tab"
 import { ColorsTab } from "./colors-tab"
 import { ImagesTab } from "./images-tab"
+import { useShallow } from "zustand/react/shallow"
 
 interface DatasetSettingsProps {
     className?: string
@@ -46,7 +47,7 @@ export function DatasetSettings({ className }: DatasetSettingsProps) {
         activeGroupId,
         hasJSON,
         setHasJSON,
-    } = useChartStore()
+    } = useChartStore(useShallow((s) => ({ chartData: s.chartData, chartType: s.chartType, chartMode: s.chartMode, setChartMode: s.setChartMode, activeDatasetIndex: s.activeDatasetIndex, setActiveDatasetIndex: s.setActiveDatasetIndex, chartConfig: s.chartConfig, groups: s.groups, activeGroupId: s.activeGroupId, hasJSON: s.hasJSON, setHasJSON: s.setHasJSON })))
 
     const { updateChartConfig } = useChartActions()
 

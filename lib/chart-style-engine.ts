@@ -728,9 +728,29 @@ export function applyPresetToChart(
   mergedConfig.dynamicDimension = false
 
   // ── 5. Backfill per-dataset chartConfig ─────────────────
-  const finalDatasets = styledDatasets.map(ds => ({
+  // Safe recursive clone: preserves function callbacks (e.g. datalabels.formatter) without DataCloneError
+  const cloneConfigSafe = <T,>(value: T, seen = new WeakMap()): T => {
+    if (value === null || typeof value !== 'object') return value
+    if (value instanceof Date) return new Date(value.getTime()) as unknown as T
+    if (seen.has(value as object)) return seen.get(value as object)
+    if (Array.isArray(value)) {
+      const copy: any[] = []
+      seen.set(value as object, copy)
+      for (let i = 0; i < value.length; i++) copy[i] = cloneConfigSafe(value[i], seen)
+      return copy as unknown as T
+    }
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    const copy: Record<string, any> = {}
+    seen.set(value as object, copy)
+    for (const key of Object.keys(value as Record<string, any>)) {
+      copy[key] = cloneConfigSafe((value as Record<string, any>)[key], seen)
+    }
+    return copy as T
+  }
+  const finalDatasets = styledDatasets.map((ds) => ({
     ...ds,
-    chartConfig: JSON.parse(JSON.stringify(mergedConfig)),
+    chartConfig: cloneConfigSafe(mergedConfig),
   }))
 
   return {

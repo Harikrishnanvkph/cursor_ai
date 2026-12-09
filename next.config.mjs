@@ -9,7 +9,7 @@ const nextConfig = {
     ignoreDuringBuilds: true,
   },
   typescript: {
-    ignoreBuildErrors: true,
+    ignoreBuildErrors: false,
   },
   images: {
     // Enable optimization and cache for remote avatars
@@ -50,7 +50,7 @@ const nextConfig = {
   // Experimental features for better chunk handling
   experimental: {
     proxyTimeout: 180_000,
-    optimizePackageImports: ['lucide-react', '@radix-ui/react-icons', 'date-fns'],
+    optimizePackageImports: ['lucide-react', 'date-fns'],
     // Improve client-side navigation reliability
     optimisticClientCache: false,
     cpus: 1,

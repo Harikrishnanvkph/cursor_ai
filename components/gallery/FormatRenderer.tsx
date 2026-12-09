@@ -1435,7 +1435,7 @@ function TextZoneContent({ renderedZone, scale, interactive }: {
     if (formatIdAtEditStartRef.current && activeFormatId !== formatIdAtEditStartRef.current) {
       return
     }
-    const currentHtml = textRef.current.innerHTML || ''
+    const currentHtml = sanitizeHTML(textRef.current.innerHTML || '')
     const currentOverride = useFormatGalleryStore.getState().zoneContentOverrides[zone.id]
     if (currentHtml !== currentOverride && currentHtml !== rawText) {
       updateZoneContent(zone.id, currentHtml)
@@ -1470,7 +1470,7 @@ function TextZoneContent({ renderedZone, scale, interactive }: {
   // Sync content while typing/formatting (debounced by 200ms to eliminate keystroke lag)
   const handleInput = useCallback(() => {
     if (!textRef.current) return
-    const currentHtml = textRef.current.innerHTML || ''
+    const currentHtml = sanitizeHTML(textRef.current.innerHTML || '')
     const expectedFormatId = formatIdAtEditStartRef.current
 
     if (debounceTimerRef.current) {
@@ -1493,7 +1493,7 @@ function TextZoneContent({ renderedZone, scale, interactive }: {
     if (textRef.current) {
       const activeFormatId = useFormatGalleryStore.getState().selectedFormatId
       if (!formatIdAtEditStartRef.current || activeFormatId === formatIdAtEditStartRef.current) {
-        const newHtml = textRef.current.innerHTML || ''
+        const newHtml = sanitizeHTML(textRef.current.innerHTML || '')
         updateZoneContent(zone.id, newHtml)
       }
     }

@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useEffect } from "react"
+import React, { Suspense, useEffect } from "react"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import { useAuth } from "@/components/auth/AuthProvider"
@@ -11,6 +11,14 @@ import { CheckCircle2, Sparkles, ArrowRight, Zap, Cloud } from "lucide-react"
 import { Button } from "@/components/ui/button"
 
 export default function PaymentSuccessPage() {
+  return (
+    <Suspense fallback={null}>
+      <PaymentSuccessContent />
+    </Suspense>
+  )
+}
+
+function PaymentSuccessContent() {
   const { refresh } = useAuth()
   const { isIndia } = useGeoLocation()
   const {

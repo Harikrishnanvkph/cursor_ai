@@ -21,6 +21,7 @@ import { rgbaToHex } from "@/lib/utils/color-utils" // Replacing inline rgbaToHe
 import { useEditorSidebarContext } from "@/components/editor/editor-sidebar-context"
 import { useIsModernPanel, MODERN_PANEL_UI } from "@/components/editor/modern-panel-context"
 import { cn } from "@/lib/utils"
+import { useShallow } from "zustand/react/shallow"
 
 interface SliceSettingsProps {
     className?: string
@@ -39,7 +40,7 @@ export function SliceSettings({ className }: SliceSettingsProps) {
         activeDatasetIndex,
         setActiveDatasetIndex,
         groups,
-    } = useChartStore()
+    } = useChartStore(useShallow((s) => ({ chartData: s.chartData, chartType: s.chartType, chartMode: s.chartMode, activeGroupId: s.activeGroupId, activeDatasetIndex: s.activeDatasetIndex, setActiveDatasetIndex: s.setActiveDatasetIndex, groups: s.groups })))
 
     const { updateDataset, updatePointImage, updateDataPoint, updateLabels, setChartType, setActiveGroup } = useChartActions()
 

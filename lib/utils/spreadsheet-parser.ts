@@ -286,7 +286,7 @@ export function parseDelimitedText(text: string, html?: string): string[][] {
     return normalizeGrid(rows)
   }
 
-  // CSV with quote support
+  // CSV with RFC-style double-quote support (do not toggle quotes on apostrophes inside text)
   const rows: string[][] = []
   for (const line of lines) {
     const row: string[] = []
@@ -294,16 +294,21 @@ export function parseDelimitedText(text: string, html?: string): string[][] {
     let current = ''
     for (let i = 0; i < line.length; i++) {
       const char = line[i]
-      if (char === '"' || char === "'") {
-        inQuotes = !inQuotes
+      if (char === '"') {
+        if (inQuotes && line[i + 1] === '"') {
+          current += '"'
+          i++
+        } else {
+          inQuotes = !inQuotes
+        }
       } else if (char === delimiter && !inQuotes) {
-        row.push(stripMarkdown(current.trim().replace(/^["']|["']$/g, '')))
+        row.push(stripMarkdown(current.trim().replace(/^"|"$/g, '')))
         current = ''
       } else {
         current += char
       }
     }
-    row.push(stripMarkdown(current.trim().replace(/^["']|["']$/g, '')))
+    row.push(stripMarkdown(current.trim().replace(/^"|"$/g, '')))
     rows.push(row)
   }
 
@@ -601,7 +606,7 @@ export function parseGridToModel(
   }
 }
 
-function sanitizeSpreadsheetCell(value: string): string {
+export function sanitizeSpreadsheetCell(value: string): string {
   // Neutralize spreadsheet formula prefixes (=, +, @, or non-numeric -/tab/carriage-return)
   if (/^[=+@\t\r]/.test(value) || (/^-/.test(value) && isNaN(Number(value)))) {
     return `'${value}`

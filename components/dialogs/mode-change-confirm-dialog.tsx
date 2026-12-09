@@ -15,6 +15,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
 import { useSettingsStore } from "@/lib/stores/settings-store"
 import { Info } from "lucide-react"
+import { useShallow } from "zustand/react/shallow"
 
 interface ModeChangeConfirmDialogProps {
   open: boolean
@@ -30,7 +31,7 @@ export function ModeChangeConfirmDialog({
   onCancel,
 }: ModeChangeConfirmDialogProps) {
   const [mounted, setMounted] = React.useState(false)
-  const { showModeChangeNotification, setShowModeChangeNotification } = useSettingsStore()
+  const { showModeChangeNotification, setShowModeChangeNotification } = useSettingsStore(useShallow((s) => ({ showModeChangeNotification: s.showModeChangeNotification, setShowModeChangeNotification: s.setShowModeChangeNotification })))
 
   React.useEffect(() => {
     setMounted(true)

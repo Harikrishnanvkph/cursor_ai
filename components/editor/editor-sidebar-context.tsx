@@ -1,6 +1,6 @@
 "use client"
 
-import React, { createContext, useContext, useState } from "react"
+import React, { createContext, useContext, useMemo, useState } from "react"
 
 export type SidebarView = 'tools' | 'recents'
 
@@ -20,17 +20,20 @@ export function EditorSidebarProvider({ children }: { children: React.ReactNode 
   const [leftSidebarCollapsed, setLeftSidebarCollapsed] = useState(false)
   const [sidebarView, setSidebarView] = useState<SidebarView>("tools")
 
+  const value = useMemo(
+    () => ({
+      activeTab,
+      setActiveTab,
+      leftSidebarCollapsed,
+      setLeftSidebarCollapsed,
+      sidebarView,
+      setSidebarView,
+    }),
+    [activeTab, leftSidebarCollapsed, sidebarView]
+  )
+
   return (
-    <EditorSidebarContext.Provider
-      value={{
-        activeTab,
-        setActiveTab,
-        leftSidebarCollapsed,
-        setLeftSidebarCollapsed,
-        sidebarView,
-        setSidebarView,
-      }}
-    >
+    <EditorSidebarContext.Provider value={value}>
       {children}
     </EditorSidebarContext.Provider>
   )

@@ -14,13 +14,14 @@ import {
   mapChartJsFontValue,
   applyChartJsFontPatch,
 } from "@/components/ui/font-setting-section"
+import { useShallow } from "zustand/react/shallow"
 
 interface PolarAreaPanelProps {
   className?: string
 }
 
 export function PolarAreaPanel({ className }: PolarAreaPanelProps) {
-  const { chartConfig, chartType } = useChartStore()
+  const { chartConfig, chartType } = useChartStore(useShallow((s) => ({ chartConfig: s.chartConfig, chartType: s.chartType })))
   const { updateChartConfig } = useChartActions()
 
   if (chartType !== 'polarArea') return null

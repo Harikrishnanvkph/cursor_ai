@@ -20,6 +20,7 @@ import { SliceSettingsFilter } from "./slice-settings-filter"
 import { StylingTab } from "./design-settings/styling-tab"
 import { useUIStore } from "@/lib/stores/ui-store"
 import { FontSettingSection } from "@/components/ui/font-setting-section"
+import { useShallow } from "zustand/react/shallow"
 
 type ConfigPathUpdate = {
     path: string;
@@ -31,7 +32,7 @@ interface LabelsPanelProps {
 }
 
 export function LabelsPanel({ mode = 'labels' }: LabelsPanelProps) {
-    const { chartConfig, chartData, chartMode, chartType } = useChartStore()
+    const { chartConfig, chartData, chartMode, chartType } = useChartStore(useShallow((s) => ({ chartConfig: s.chartConfig, chartData: s.chartData, chartMode: s.chartMode, chartType: s.chartType })))
     const { updateChartConfig, updateDataset } = useChartActions()
     const { targetIndices, isAllDatasets } = useGroupedSettingsTarget()
 
@@ -40,7 +41,7 @@ export function LabelsPanel({ mode = 'labels' }: LabelsPanelProps) {
     const applyToAll = isAllDatasets;
 
     // Slice-level targeting
-    const { settingsSliceIndex } = useUIStore()
+    const settingsSliceIndex = useUIStore((s) => s.settingsSliceIndex)
     const isSliceMode = settingsSliceIndex !== null
     const activeDatasetIndex = useChartStore(s => s.activeDatasetIndex)
 

@@ -11,6 +11,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { useEffect } from "react"
+import { useShallow } from "zustand/react/shallow"
 
 /**
  * SliceSettingsFilter - Shows a "Choose Slice" dropdown
@@ -27,12 +28,12 @@ export function SliceSettingsFilter() {
     chartData,
     chartType,
     activeDatasetIndex,
-  } = useChartStore()
+  } = useChartStore(useShallow((s) => ({ chartMode: s.chartMode, chartData: s.chartData, chartType: s.chartType, activeDatasetIndex: s.activeDatasetIndex })))
 
   const {
     settingsSliceIndex,
     setSettingsSliceIndex,
-  } = useUIStore()
+  } = useUIStore(useShallow((s) => ({ settingsSliceIndex: s.settingsSliceIndex, setSettingsSliceIndex: s.setSettingsSliceIndex })))
 
   // Get the active dataset's labels (slice names)
   const activeDataset = chartData.datasets[activeDatasetIndex]

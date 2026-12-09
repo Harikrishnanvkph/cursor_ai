@@ -27,7 +27,7 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
     setMounted(true)
   }, [])
 
-  const isFullScreenPage = pathname === "/editor/custom-format" || pathname === "/editor/custom-template"
+  const isFullScreenPage = pathname === "/editor/custom-format"
 
   if (isFullScreenPage) {
     return (

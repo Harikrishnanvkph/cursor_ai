@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState, useCallback } from "react"
 import { useLoupeStore } from "@/lib/stores/loupe-store"
 import { ScanSearch, X } from "lucide-react"
+import { useShallow } from "zustand/react/shallow"
 
 interface ChartLoupeOverlayProps {
   /** The container element of the chart or template to inspect */
@@ -13,7 +14,7 @@ const LENS_WIDTH = 160
 const LENS_HEIGHT = 110
 
 export const ChartLoupeOverlay: React.FC<ChartLoupeOverlayProps> = ({ targetContainerRef }) => {
-  const { isLoupeActive, setLoupeActive, zoomLevel, setZoomLevel } = useLoupeStore()
+  const { isLoupeActive, setLoupeActive, zoomLevel, setZoomLevel } = useLoupeStore(useShallow((s) => ({ isLoupeActive: s.isLoupeActive, setLoupeActive: s.setLoupeActive, zoomLevel: s.zoomLevel, setZoomLevel: s.setZoomLevel })))
   
   const [isHovering, setIsHovering] = useState(false)
   const [containerRect, setContainerRect] = useState<{ width: number; height: number }>({ width: 0, height: 0 })

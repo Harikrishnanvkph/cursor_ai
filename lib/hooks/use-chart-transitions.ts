@@ -57,6 +57,14 @@ export function useChartTransitions() {
         }
     }, [pendingChartTypeChange, categoricalDataBackup, scatterBubbleDataBackup, clearPendingChartTypeChange]);
 
+    const syncChartDataWithMode = useCallback((nextChartData: ExtendedChartData) => {
+        const mode = useChartStore.getState().chartMode;
+        useChartStore.setState({
+            chartData: nextChartData,
+            ...(mode === 'grouped' ? { groupedModeData: nextChartData } : { singleModeData: nextChartData }),
+        });
+    }, []);
+
     const handleQuickTransform = useCallback(() => {
         if (!scatterBubbleSetup.targetType) return;
         const isBubble = scatterBubbleSetup.targetType === 'bubble';
@@ -72,12 +80,10 @@ export function useChartTransitions() {
             return { ...dataset, data: transformedData, type: scatterBubbleSetup.targetType as any };
         });
 
-        useChartStore.setState({
-            chartData: { ...chartData, labels: [], datasets: transformedDatasets }
-        });
+        syncChartDataWithMode({ ...chartData, labels: [], datasets: transformedDatasets });
         setChartType(scatterBubbleSetup.targetType as any);
         setScatterBubbleSetup({ active: false, targetType: null, direction: null, backupData: null });
-    }, [scatterBubbleSetup.targetType, chartData, setChartType]);
+    }, [scatterBubbleSetup.targetType, chartData, setChartType, syncChartDataWithMode]);
 
     const handleLoadSampleData = useCallback(() => {
         if (!scatterBubbleSetup.targetType) return;
@@ -105,10 +111,10 @@ export function useChartTransitions() {
             chartType: scatterBubbleSetup.targetType as any,
         };
 
-        useChartStore.setState({ chartData: { labels: [], datasets: [sampleDataset] } });
+        syncChartDataWithMode({ labels: [], datasets: [sampleDataset] });
         setChartType(scatterBubbleSetup.targetType as any);
         setScatterBubbleSetup({ active: false, targetType: null, direction: null, backupData: null });
-    }, [scatterBubbleSetup.targetType, setChartType]);
+    }, [scatterBubbleSetup.targetType, setChartType, syncChartDataWithMode]);
 
     const handleLoadCategoricalData = useCallback(() => {
         if (!scatterBubbleSetup.targetType || scatterBubbleSetup.direction !== 'toCategorical') return;
@@ -133,7 +139,7 @@ export function useChartTransitions() {
             }]
         };
 
-        useChartStore.setState({ chartData: sampleCategoricalData });
+        syncChartDataWithMode(sampleCategoricalData);
         setChartType(targetType as any);
 
         const newLegendType = targetType === 'waterfall' ? 'waterfall' : ((targetType === 'pie' || targetType === 'doughnut' || targetType === 'polarArea') ? 'slice' : 'dataset');
@@ -144,13 +150,13 @@ export function useChartTransitions() {
 
         setScatterBubbleSetup({ active: false, targetType: null, direction: null, backupData: null });
         setCategoricalDataBackup(null);
-    }, [scatterBubbleSetup, chartConfig, setChartType, updateChartConfig, setCategoricalDataBackup]);
+    }, [scatterBubbleSetup, chartConfig, setChartType, updateChartConfig, setCategoricalDataBackup, syncChartDataWithMode]);
 
     const handleRestoreCategoricalData = useCallback(() => {
         if (!scatterBubbleSetup.backupData || scatterBubbleSetup.direction !== 'toCategorical') return;
         const targetType = scatterBubbleSetup.targetType as string;
 
-        useChartStore.setState({ chartData: scatterBubbleSetup.backupData });
+        syncChartDataWithMode(scatterBubbleSetup.backupData);
         setChartType(targetType as any);
 
         const newLegendType = targetType === 'waterfall' ? 'waterfall' : ((targetType === 'pie' || targetType === 'doughnut' || targetType === 'polarArea') ? 'slice' : 'dataset');
@@ -161,13 +167,13 @@ export function useChartTransitions() {
 
         setScatterBubbleSetup({ active: false, targetType: null, direction: null, backupData: null });
         setCategoricalDataBackup(null);
-    }, [scatterBubbleSetup, chartConfig, setChartType, updateChartConfig, setCategoricalDataBackup]);
+    }, [scatterBubbleSetup, chartConfig, setChartType, updateChartConfig, setCategoricalDataBackup, syncChartDataWithMode]);
 
     const handleRestoreScatterData = useCallback(() => {
         if (!scatterBubbleSetup.backupData || scatterBubbleSetup.direction !== 'toScatter') return;
         const targetType = scatterBubbleSetup.targetType as string;
 
-        useChartStore.setState({ chartData: scatterBubbleSetup.backupData });
+        syncChartDataWithMode(scatterBubbleSetup.backupData);
         setChartType(targetType as any);
 
         updateChartConfig({
@@ -177,7 +183,7 @@ export function useChartTransitions() {
 
         setScatterBubbleSetup({ active: false, targetType: null, direction: null, backupData: null });
         setScatterBubbleDataBackup(null);
-    }, [scatterBubbleSetup, chartConfig, setChartType, updateChartConfig, setScatterBubbleDataBackup]);
+    }, [scatterBubbleSetup, chartConfig, setChartType, updateChartConfig, setScatterBubbleDataBackup, syncChartDataWithMode]);
 
     const handleOpenCreateModal = useCallback(() => {
         setShowCreateDataModal(true);
@@ -199,10 +205,10 @@ export function useChartTransitions() {
             type: scatterBubbleSetup.targetType as any
         };
 
-        useChartStore.setState({ chartData: { labels: [], datasets: [newDataset] } });
+        syncChartDataWithMode({ labels: [], datasets: [newDataset] });
         setChartType(scatterBubbleSetup.targetType as any);
         setScatterBubbleSetup({ active: false, targetType: null, direction: null, backupData: null });
-    }, [scatterBubbleSetup.targetType, setChartType]);
+    }, [scatterBubbleSetup.targetType, setChartType, syncChartDataWithMode]);
 
     const handleCancelSetup = useCallback(() => {
         setScatterBubbleSetup({ active: false, targetType: null, direction: null, backupData: null });

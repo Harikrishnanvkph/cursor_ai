@@ -27,11 +27,13 @@ import {
   MousePointer2,
 } from "lucide-react"
 import { AddImageButton, type AddImageResult } from "@/components/shared/add-image-modal"
+import { getProxiedImageUrl } from "@/lib/utils/image-proxy-utils"
+import { useShallow } from "zustand/react/shallow"
 
 type DataPoint = number | { x: number; y: number } | null
 
 export function DatasetPanel() {
-  const { chartData, chartType, chartMode } = useChartStore()
+  const { chartData, chartType, chartMode } = useChartStore(useShallow((s) => ({ chartData: s.chartData, chartType: s.chartType, chartMode: s.chartMode })))
   const { addDataset, removeDataset, updateDataset, updateDataPoint, updatePointImage, setChartType } = useChartActions()
   const [newDatasetName, setNewDatasetName] = useState("")
 
@@ -641,8 +643,9 @@ export function DatasetPanel() {
                                   <Label className="text-xs font-medium">Preview</Label>
                                   <div className="w-16 h-16 border rounded overflow-hidden bg-white mt-2">
                                     <img
-                                      src={dataset.pointImages[pointIndex] || "/placeholder.svg"}
+                                      src={dataset.pointImages[pointIndex] ? getProxiedImageUrl(dataset.pointImages[pointIndex]!) : "/placeholder.svg"}
                                       alt={`Point ${pointIndex + 1}`}
+                                      crossOrigin="anonymous"
                                       className="w-full h-full object-cover"
                                       onError={(e) => {
                                         e.currentTarget.style.display = "none"

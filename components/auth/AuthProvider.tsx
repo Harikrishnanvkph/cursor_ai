@@ -1,5 +1,5 @@
 "use client"
-import React, { createContext, useContext, useEffect, useLayoutEffect, useState, useCallback, useRef } from 'react'
+import React, { createContext, useContext, useEffect, useLayoutEffect, useState, useCallback, useMemo, useRef } from 'react'
 import { authApi, setActiveSessionRefreshPromise, type AuthUser } from '@/lib/auth-client'
 import { useRouter, usePathname } from 'next/navigation'
 import { toast } from 'sonner'
@@ -714,8 +714,43 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const sessionReady = sessionVerified || cachedSessionFresh || initialCheckSettled
 
+  const authContextValue = useMemo<AuthContextValue>(
+    () => ({
+      user,
+      loading,
+      sessionVerified,
+      sessionReady,
+      signIn,
+      signUp,
+      sendOtp,
+      verifyOtp,
+      signOut,
+      signInWithGoogle,
+      signInWithGitHub,
+      refresh,
+      upgradeToPro,
+      downgradeToFree,
+    }),
+    [
+      user,
+      loading,
+      sessionVerified,
+      sessionReady,
+      signIn,
+      signUp,
+      sendOtp,
+      verifyOtp,
+      signOut,
+      signInWithGoogle,
+      signInWithGitHub,
+      refresh,
+      upgradeToPro,
+      downgradeToFree,
+    ]
+  )
+
   return (
-    <AuthContext.Provider value={{ user, loading, sessionVerified, sessionReady, signIn, signUp, sendOtp, verifyOtp, signOut, signInWithGoogle, signInWithGitHub, refresh, upgradeToPro, downgradeToFree }}>
+    <AuthContext.Provider value={authContextValue}>
       {children}
     </AuthContext.Provider>
   )

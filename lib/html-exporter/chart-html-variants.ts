@@ -3,6 +3,7 @@ import { type SupportedChartType } from "../chart-store";
 import { chartTypeMapping } from "../chart-store";
 import type { HTMLExportOptions } from "./export-types";
 import { processChartDataForExport, generateCustomLabelsFromConfig } from "./export-utils";
+import { escapeHtml, serializeForInlineScript } from "../utils/sanitize";
 import {
     generateNumberFormatHelpersJS,
     generateScaleTicksFormattingJS,
@@ -41,13 +42,13 @@ export async function generateCustomChartHTML(template: string, options: HTMLExp
 
     // Replace placeholders in template
     const htmlContent = template
-        .replace(/\{\{chartType\}\}/g, mappedChartType)
-        .replace(/\{\{chartData\}\}/g, JSON.stringify(processedChartData, null, 2))
-        .replace(/\{\{chartConfig\}\}/g, JSON.stringify(enhancedChartConfig, null, 2))
-        .replace(/\{\{title\}\}/g, options.title || 'Chart Export')
-        .replace(/\{\{width\}\}/g, String(options.width || 800))
-        .replace(/\{\{height\}\}/g, String(options.height || 600))
-        .replace(/\{\{backgroundColor\}\}/g, options.backgroundColor || '#ffffff')
+        .replace(/\{\{chartType\}\}/g, escapeHtml(mappedChartType))
+        .replace(/\{\{chartData\}\}/g, serializeForInlineScript(processedChartData, 2))
+        .replace(/\{\{chartConfig\}\}/g, serializeForInlineScript(enhancedChartConfig, 2))
+        .replace(/\{\{title\}\}/g, escapeHtml(options.title || 'Chart Export'))
+        .replace(/\{\{width\}\}/g, String(Number(options.width) || 800))
+        .replace(/\{\{height\}\}/g, String(Number(options.height) || 600))
+        .replace(/\{\{backgroundColor\}\}/g, escapeHtml(options.backgroundColor || '#ffffff'))
         .replace(/\{\{timestamp\}\}/g, new Date().toISOString())
         .replace(/\{\{date\}\}/g, new Date().toLocaleDateString());
 
@@ -82,21 +83,21 @@ export function generateMinimalChartHTML(options: HTMLExportOptions = {}) {
     const htmlContent = `<!DOCTYPE html>
 <html>
 <head>
-    <title>${options.title || 'Chart'}</title>
+    <title>${escapeHtml(options.title || 'Chart')}</title>
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
 </head>
 <body>
-    <canvas id="chart" width="${options.width || 800}" height="${options.height || 600}"></canvas>
+    <canvas id="chart" width="${Number(options.width) || 800}" height="${Number(options.height) || 600}"></canvas>
     <script>
         const ctx = document.getElementById('chart').getContext('2d');
-        const chartOptions = ${JSON.stringify(enhancedChartConfig)};
+        const chartOptions = ${serializeForInlineScript(enhancedChartConfig)};
         ${generateNumberFormatHelpersJS()}
         ${generateScaleTicksFormattingJS('chartOptions')}
         ${generateTooltipFormattingJS('chartOptions', chartType, mappedChartType)}
         new Chart(ctx, {
-            type: '${mappedChartType}',
-            data: ${JSON.stringify(chartData)},
+            type: ${serializeForInlineScript(mappedChartType)},
+            data: ${serializeForInlineScript(chartData)},
             options: chartOptions
         });
     </script>
@@ -126,7 +127,7 @@ export function generateEmbeddedChartHTML(options: HTMLExportOptions = {}) {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>${options.title || 'Embedded Chart'}</title>
+    <title>${escapeHtml(options.title || 'Embedded Chart')}</title>
     <style>
         body { margin: 0; padding: 20px; font-family: Arial, sans-serif; }
         .chart-container { max-width: 100%; overflow: hidden; }
@@ -135,7 +136,7 @@ export function generateEmbeddedChartHTML(options: HTMLExportOptions = {}) {
 </head>
 <body>
     <div class="chart-container">
-        <canvas id="chart" width="${options.width || 800}" height="${options.height || 600}"></canvas>
+        <canvas id="chart" width="${Number(options.width) || 800}" height="${Number(options.height) || 600}"></canvas>
     </div>
     
     <script>
@@ -152,13 +153,13 @@ export function generateEmbeddedChartHTML(options: HTMLExportOptions = {}) {
         
         loadChartJS().then(() => {
             const ctx = document.getElementById('chart').getContext('2d');
-            const chartOptions = ${JSON.stringify(chartConfig)};
+            const chartOptions = ${serializeForInlineScript(chartConfig)};
             ${generateNumberFormatHelpersJS()}
             ${generateScaleTicksFormattingJS('chartOptions')}
             ${generateTooltipFormattingJS('chartOptions', chartType, mappedChartType)}
             new Chart(ctx, {
-                type: '${mappedChartType}',
-                data: ${JSON.stringify(chartData)},
+                type: ${serializeForInlineScript(mappedChartType)},
+                data: ${serializeForInlineScript(chartData)},
                 options: chartOptions
             });
         }).catch(() => {

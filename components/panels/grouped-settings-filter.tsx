@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/select"
 import { useEffect } from "react"
 import { useIsModernPanel } from "@/components/editor/modern-panel-context"
+import { useShallow } from "zustand/react/shallow"
 
 /**
  * GroupedSettingsFilter - Shows Dataset and Slice dropdowns
@@ -28,14 +29,14 @@ export function GroupedSettingsFilter() {
     chartType,
     activeDatasetIndex,
     activeGroupId,
-  } = useChartStore()
+  } = useChartStore(useShallow((s) => ({ chartMode: s.chartMode, chartData: s.chartData, chartType: s.chartType, activeDatasetIndex: s.activeDatasetIndex, activeGroupId: s.activeGroupId })))
 
   const {
     settingsDatasetId,
     setSettingsDatasetId,
     settingsSliceIndex,
     setSettingsSliceIndex,
-  } = useUIStore()
+  } = useUIStore(useShallow((s) => ({ settingsDatasetId: s.settingsDatasetId, setSettingsDatasetId: s.setSettingsDatasetId, settingsSliceIndex: s.settingsSliceIndex, setSettingsSliceIndex: s.setSettingsSliceIndex })))
 
   // Slices only apply to categorical/slice-based chart types (pie, doughnut, bar, polarArea, etc.)
   // Continuous series like timeline, line, scatter, bubble do NOT have slices.
@@ -158,9 +159,9 @@ export function useGroupedSettingsTarget() {
     chartData,
     activeDatasetIndex,
     activeGroupId,
-  } = useChartStore()
+  } = useChartStore(useShallow((s) => ({ chartMode: s.chartMode, chartData: s.chartData, activeDatasetIndex: s.activeDatasetIndex, activeGroupId: s.activeGroupId })))
 
-  const { settingsDatasetId } = useUIStore()
+  const settingsDatasetId = useUIStore((s) => s.settingsDatasetId)
 
   if (settingsDatasetId !== null) {
     const specificIndex = parseInt(settingsDatasetId)

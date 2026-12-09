@@ -21,7 +21,7 @@ interface PiePanelProps {
 }
 
 export function PiePanel({ className }: PiePanelProps) {
-  const { chartConfig } = useChartStore();
+  const chartConfig = useChartStore((s) => s.chartConfig);
   const { updateChartConfig } = useChartActions();
 
   const dataLabelsConfig = chartConfig.plugins?.datalabels;

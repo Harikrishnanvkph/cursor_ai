@@ -513,7 +513,10 @@ export const useChatStore = create<ChatStore>()(
               searchProvider: result._metadata?.searchProvider || null,
               searchSources: result._metadata?.searchSources || null
             };
-            const updatedMsgs = [...messages, userMsg, clarificationMsg];
+            const liveMsgs = get().messages;
+            const updatedMsgs = liveMsgs.includes(userMsg)
+              ? [...liveMsgs, clarificationMsg]
+              : [...liveMsgs, userMsg, clarificationMsg];
             set({
               messages: updatedMsgs,
               isProcessing: false
@@ -637,8 +640,11 @@ export const useChatStore = create<ChatStore>()(
             searchSources: result._metadata?.searchSources || null
           };
 
-          // Build the full conversation manually
-          const updatedMessages = [...messages, userMsg, assistantMsg];
+          // Build the full conversation using fresh messages state
+          const liveMsgs = get().messages;
+          const updatedMessages = liveMsgs.includes(userMsg)
+            ? [...liveMsgs, assistantMsg]
+            : [...liveMsgs, userMsg, assistantMsg];
           set({
             messages: updatedMessages,
             currentChartState: assistantMsg.chartSnapshot,
@@ -931,6 +937,10 @@ export const useChatStore = create<ChatStore>()(
             set({ isProcessing: false });
             return;
           }
+          if (get().currentConversationId !== currentConversationId) {
+            set({ isProcessing: false });
+            return;
+          }
 
           console.error("Error processing chart:", error);
 
@@ -960,8 +970,11 @@ export const useChatStore = create<ChatStore>()(
             content: errorMessage,
             timestamp: Date.now()
           };
+          const liveMsgs = get().messages;
           set({
-            messages: [...messagesWithUser, errorMsg],
+            messages: liveMsgs.includes(userMsg)
+              ? [...liveMsgs, errorMsg]
+              : [...liveMsgs, userMsg, errorMsg],
             isProcessing: false
           });
 

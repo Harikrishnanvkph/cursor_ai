@@ -6,6 +6,7 @@ import { BarChart2, LayoutGrid, Sparkles, Check, X, ArrowRight, Ruler } from "lu
 import { useTemplateStore } from "@/lib/template-store"
 import { useFormatGalleryStore } from "@/lib/stores/format-gallery-store"
 import { useChartStore } from "@/lib/chart-store"
+import { useShallow } from "zustand/react/shallow"
 
 const chartTemplate = "Create a bar chart comparing the top 5 countries by smartphone usage. Include country names on the x-axis and number of users on the y-axis."
 
@@ -44,7 +45,7 @@ export function PromptTemplate({
   const {
     generateMode,
     setGenerateMode,
-  } = useTemplateStore()
+  } = useTemplateStore(useShallow((s) => ({ generateMode: s.generateMode, setGenerateMode: s.setGenerateMode })))
 
   // Auto-migrate legacy 'template' mode to 'format'
   useEffect(() => {
@@ -65,7 +66,7 @@ export function PromptTemplate({
     filters,
     setFilters,
     loadFormats,
-  } = useFormatGalleryStore()
+  } = useFormatGalleryStore(useShallow((s) => ({ formats: s.formats, userFormats: s.userFormats, selectedFormatId: s.selectedFormatId, selectedFormatSnapshot: s.selectedFormatSnapshot, isLoadingFormats: s.isLoadingFormats, clearSelection: s.clearSelection, openGallery: s.openGallery, filters: s.filters, setFilters: s.setFilters, loadFormats: s.loadFormats })))
 
   // Sync selected ratio with the stores
   useEffect(() => {

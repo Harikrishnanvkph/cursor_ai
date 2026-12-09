@@ -25,6 +25,7 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Palette, Save, Loader2, Tag } from "lucide-react"
 import { toast } from "sonner"
+import { useShallow } from "zustand/react/shallow"
 
 const CATEGORY_OPTIONS: { label: string; value: PresetCategory; color: string }[] = [
   { label: 'Minimal', value: 'minimal', color: 'bg-slate-100 text-slate-600 border-slate-300' },
@@ -62,7 +63,7 @@ export function UpdatePresetDialog({ open, onOpenChange, presetId, initialData, 
     activeGroupId,
     chartMode,
     getActiveChartConfig,
-  } = useChartStore()
+  } = useChartStore(useShallow((s) => ({ chartType: s.chartType, chartData: s.chartData, chartConfig: s.chartConfig, activeDatasetIndex: s.activeDatasetIndex, activeGroupId: s.activeGroupId, chartMode: s.chartMode, getActiveChartConfig: s.getActiveChartConfig })))
 
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')

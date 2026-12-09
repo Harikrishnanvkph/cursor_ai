@@ -160,7 +160,7 @@ function CardCanvasBackground({ bg }: { bg: any }) {
  * ChartCard renders saved charts/templates in Grid (VariantCard-inspired)
  * and List rows with Slate + Indigo tokens and full AI/Editor action parity.
  */
-export function ChartCard({
+export const ChartCard = React.memo(function ChartCard({
   conversation,
   viewMode,
   deferSnapshotFetch = false,
@@ -1671,4 +1671,4 @@ export function ChartCard({
       {sharedDialogs}
     </>
   )
-}
+})

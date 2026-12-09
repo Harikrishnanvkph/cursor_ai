@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils"
 
 export function DatasetsSlicesPanel() {
   const isModern = useIsModernPanel()
-  const { chartType } = useChartStore()
+  const chartType = useChartStore((s) => s.chartType)
   const isTimeline = chartType === 'timeline'
   const [activeTab, setActiveTab] = useState<string>("datasets")
 

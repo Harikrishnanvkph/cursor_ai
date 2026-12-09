@@ -1,6 +1,7 @@
 import { type ExtendedChartData, chartTypeMapping, useChartStore } from "../chart-store";
 import { buildExportConfig } from "../utils/font-scale-utils";
 import { applyTextTransform, buildCanvasFont } from "../utils/font-decoration";
+import { evaluateSandboxedFormatter } from "../utils/safe-callback-evaluator";
 
 // Helper to map custom chart types to base Chart.js types
 function getMappedType(type: string): string {
@@ -309,37 +310,16 @@ export function generateCustomLabelsFromConfig(chartConfig: any, chartData: any,
         return signPrefix + prefix + currencySymbol + formatted + suffix;
     };
 
-    const UNSAFE_CALLBACK_TOKENS = /\b(window|document|globalThis|self|top|parent|frames|fetch|XMLHttpRequest|WebSocket|Worker|EventSource|navigator|location|history|localStorage|sessionStorage|indexedDB|caches|cookie|eval|Function|constructor|__proto__|prototype|import|require|process|alert|prompt|confirm)\b/;
-
-    const isSafeUserCallback = (code: string): boolean => {
-        if (!code || code.length > 2000) return false;
-        return !UNSAFE_CALLBACK_TOKENS.test(code);
-    };
-
-    // Apply custom formatter function if provided
+    // Apply custom formatter function if provided (sandboxed interpreter; never uses new Function)
     const applyCustomFormatter = (text: string, value: any, config: any): string => {
         if (config.customFormatter && typeof config.customFormatter === 'string' && config.customFormatter.trim()) {
-            if (!isSafeUserCallback(config.customFormatter)) return text;
-            try {
-                const formatterFn = new Function('value', 'text', `
-          "use strict";
-          try {
-            ${config.customFormatter}
-            return text;
-          } catch(e) {
-            return text;
-          }
-        `);
-                const result = formatterFn(value, text);
-                if (typeof result === 'string') return result;
-            } catch (e) {
-                console.warn('Custom formatter error:', e);
-            }
+            const result = evaluateSandboxedFormatter(config.customFormatter, value, text);
+            if (typeof result === 'string') return result;
         }
         return text;
     };
 
-    // Apply conditional formatting if provided
+    // Apply conditional formatting if provided (sandboxed interpreter; never uses new Function)
     const applyConditionalFormatting = (text: string, value: any, config: any): {
         text: string;
         color?: string;
@@ -349,33 +329,20 @@ export function generateCustomLabelsFromConfig(chartConfig: any, chartData: any,
         borderColor?: string;
     } => {
         if (config.conditionalFormatting && typeof config.conditionalFormatting === 'string' && config.conditionalFormatting.trim()) {
-            if (!isSafeUserCallback(config.conditionalFormatting)) return { text };
-            try {
-                const condFn = new Function('value', 'text', `
-          "use strict";
-          try {
-            ${config.conditionalFormatting}
-            return { text: text };
-          } catch(e) {
-            return { text: text };
-          }
-        `);
-                const result = condFn(typeof value === 'number' ? value : (value?.y ?? 0), text);
-                if (result && typeof result === 'object') {
-                    return {
-                        text: result.text || text,
-                        color: result.color,
-                        fontSize: result.fontSize,
-                        fontWeight: result.fontWeight,
-                        backgroundColor: result.backgroundColor,
-                        borderColor: result.borderColor
-                    };
-                }
-                if (typeof result === 'string') {
-                    return { text: result };
-                }
-            } catch (e) {
-                console.warn('Conditional formatting error:', e);
+            const numVal = typeof value === 'number' ? value : (value?.y ?? 0);
+            const result = evaluateSandboxedFormatter(config.conditionalFormatting, numVal, text);
+            if (result && typeof result === 'object') {
+                return {
+                    text: result.text || text,
+                    color: result.color,
+                    fontSize: result.fontSize,
+                    fontWeight: result.fontWeight,
+                    backgroundColor: result.backgroundColor,
+                    borderColor: result.borderColor
+                };
+            }
+            if (typeof result === 'string') {
+                return { text: result };
             }
         }
         return { text };

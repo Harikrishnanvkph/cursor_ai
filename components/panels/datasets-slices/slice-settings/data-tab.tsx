@@ -125,6 +125,7 @@ export function DataTab({
                                 <img
                                     src={`https://flagcdn.com/w40/${countryCode}.png`}
                                     alt={countryCode}
+                                    crossOrigin="anonymous"
                                     className="w-3.5 h-2.5 object-cover rounded-[1px] border border-slate-200"
                                 />
                             )}

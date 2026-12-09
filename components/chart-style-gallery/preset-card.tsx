@@ -75,7 +75,7 @@ interface PresetCardProps {
   chartAspectRatio?: number
 }
 
-export function PresetCard({
+export const PresetCard = React.memo(function PresetCard({
   preset,
   isSelected,
   hasChartData,
@@ -208,4 +208,4 @@ export function PresetCard({
       </div>
     </div>
   )
-}
+})

@@ -7,6 +7,7 @@ import { LegendTab } from "./legend-tab"
 import { TitleTab } from "./title-tab"
 import { BackgroundTab } from "./background-tab"
 import { setNestedProperty } from "@/lib/utils"
+import { useShallow } from "zustand/react/shallow"
 
 type ConfigPathUpdate = {
     path: string;
@@ -14,7 +15,7 @@ type ConfigPathUpdate = {
 }
 
 export function DesignPanel() {
-    const { chartConfig, chartType, chartData } = useChartStore()
+    const { chartConfig, chartType, chartData } = useChartStore(useShallow((s) => ({ chartConfig: s.chartConfig, chartType: s.chartType, chartData: s.chartData })))
     const { updateChartConfig, updateDataset } = useChartActions()
 
     const applyConfigUpdates = (updates: ConfigPathUpdate[]) => {

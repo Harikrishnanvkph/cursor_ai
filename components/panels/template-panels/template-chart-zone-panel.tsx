@@ -4,6 +4,7 @@ import React, { useState } from "react"
 import { useTemplateStore } from "@/lib/template-store"
 import { useChartStore } from "@/lib/chart-store"
 import { useFormatGalleryStore } from "@/lib/stores/format-gallery-store"
+import { useShallow } from "zustand/react/shallow"
 
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
@@ -15,9 +16,9 @@ interface TemplateChartZonePanelProps {
 }
 
 export function TemplateChartZonePanel({ onTabChange }: TemplateChartZonePanelProps = {}) {
-  const { currentTemplate } = useTemplateStore()
-  const { selectedFormatId, formats, selectedFormatSnapshot } = useFormatGalleryStore()
-  const chartStore = useChartStore()
+  const currentTemplate = useTemplateStore((s) => s.currentTemplate)
+  const { selectedFormatId, formats, selectedFormatSnapshot } = useFormatGalleryStore(useShallow((s) => ({ selectedFormatId: s.selectedFormatId, formats: s.formats, selectedFormatSnapshot: s.selectedFormatSnapshot })))
+  const chartStore = useChartStore(useShallow((s) => ({ chartConfig: s.chartConfig, updateChartConfig: s.updateChartConfig })))
 
   // Track whether user wants linked (uniform) or unlinked (per-side) padding
   const [linked, setLinked] = useState(true)

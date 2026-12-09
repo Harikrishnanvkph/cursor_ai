@@ -21,6 +21,7 @@ import { buildBindingContext } from "../data-binding";
 import { darkenColor } from "../utils/color-utils";
 import { buildExportConfig } from "../utils/font-scale-utils";
 import { collectAllChartFonts, generateGoogleFontHeadTags, sanitizeScalesCustomPadding } from "./html-export-font-utils";
+import { escapeHtml, serializeForInlineScript, sanitizeCssText } from "../utils/sanitize";
 import {
     generateNumberFormatHelpersJS,
     generateScaleTicksFormattingJS,
@@ -708,7 +709,7 @@ export async function generateChartHTML(options: HTMLExportOptions = {}) {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>${title}</title>
+    <title>${escapeHtml(title)}</title>
 ${googleFontsHTML ? googleFontsHTML + '\n' : ''}    
     <!-- Chart.js CDN -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js@${chartJsVersion}/dist/chart.umd.js"></script>
@@ -817,12 +818,12 @@ ${googleFontsHTML ? googleFontsHTML + '\n' : ''}
         }
         
         ${decorationsCSS}
-        ${customCSS}
+        ${sanitizeCssText(customCSS)}
     </style>
 </head>
 <body>
     <div class="chart-container">
-        <h1 class="chart-title">${title}</h1>
+        <h1 class="chart-title">${escapeHtml(title)}</h1>
         
         <div class="chart-wrapper">
             ${fallbackBgLayerHTML}
@@ -1158,8 +1159,7 @@ ${googleFontsHTML ? googleFontsHTML + '\n' : ''}
                 window.__attachChartLayerOverlays(chart);
             }
             
-            // Add custom JavaScript if provided
-            ${customJS}
+            // Raw customJS execution disabled to protect exported standalone HTML documents
             
             // Add some interactive features
             chart.canvas.addEventListener('click', function(event) {

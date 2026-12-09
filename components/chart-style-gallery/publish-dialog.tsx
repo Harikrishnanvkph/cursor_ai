@@ -24,6 +24,7 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Palette, Upload, Loader2, AlertTriangle, Eye, Tag } from "lucide-react"
 import { toast } from "sonner"
+import { useShallow } from "zustand/react/shallow"
 
 const CATEGORY_OPTIONS: { label: string; value: PresetCategory; color: string }[] = [
   { label: 'Minimal', value: 'minimal', color: 'bg-slate-100 text-slate-600 border-slate-300' },
@@ -56,7 +57,7 @@ export function PublishStyleDialog({ open, onOpenChange }: PublishStyleDialogPro
     activeGroupId,
     chartMode,
     getActiveChartConfig,
-  } = useChartStore()
+  } = useChartStore(useShallow((s) => ({ chartType: s.chartType, chartData: s.chartData, chartConfig: s.chartConfig, hasJSON: s.hasJSON, activeDatasetIndex: s.activeDatasetIndex, activeGroupId: s.activeGroupId, chartMode: s.chartMode, getActiveChartConfig: s.getActiveChartConfig })))
   const hasChartData = hasJSON && chartData?.datasets?.length > 0
 
   const [name, setName] = useState('')

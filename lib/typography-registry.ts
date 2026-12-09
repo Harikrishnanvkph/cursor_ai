@@ -2790,6 +2790,22 @@ export const UNIFIED_FONT_FAMILIES: FontFamilyOption[] = [
 const loadedFontsCache = new Set<string>()
 const DYNAMIC_FONT_REGISTRY = new Map<string, FontFamilyOption>()
 
+// Pre-computed O(1) lookup indices for UNIFIED_FONT_FAMILIES
+const FONT_BY_VALUE_MAP = new Map<string, FontFamilyOption>()
+const FONT_BY_KEY_MAP = new Map<string, FontFamilyOption>()
+for (const font of UNIFIED_FONT_FAMILIES) {
+  FONT_BY_VALUE_MAP.set(font.value.toLowerCase(), font)
+  const addKey = (k?: string) => {
+    if (!k) return
+    const norm = k.toLowerCase()
+    if (!FONT_BY_KEY_MAP.has(norm)) FONT_BY_KEY_MAP.set(norm, font)
+  }
+  addKey(font.id)
+  addKey(font.label)
+  addKey(font.googleFontName)
+  font.aliases?.forEach(addKey)
+}
+
 /**
  * Registers a dynamic runtime font (e.g. from Google Fonts live search API).
  */
@@ -2814,32 +2830,26 @@ export function findFontByInput(input?: string): FontFamilyOption | undefined {
   if (!input) return undefined
   const raw = input.trim()
   if (!raw || raw === 'default' || raw === 'inherit') {
-    return UNIFIED_FONT_FAMILIES.find(f => f.id === 'default')
+    return FONT_BY_KEY_MAP.get('default')
   }
 
   // 1. Exact value match (e.g. "'Inter', sans-serif")
-  const directValueMatch = UNIFIED_FONT_FAMILIES.find(f => f.value.toLowerCase() === raw.toLowerCase())
+  const directValueMatch = FONT_BY_VALUE_MAP.get(raw.toLowerCase())
   if (directValueMatch) return directValueMatch
 
   // Clean primary family name (e.g., "'Space Grotesk', sans-serif" -> "space grotesk")
   const cleaned = raw.split(',')[0].replace(/['"]/g, '').trim().toLowerCase()
   if (!cleaned) return undefined
 
-  // 2. Exact match in standard registry
-  const match = UNIFIED_FONT_FAMILIES.find(f =>
-    f.id.toLowerCase() === cleaned ||
-    f.label.toLowerCase() === cleaned ||
-    f.googleFontName?.toLowerCase() === cleaned ||
-    f.aliases?.some(alias => alias.toLowerCase() === cleaned)
-  )
+  // 2. Exact O(1) match in pre-indexed standard registry
+  const match = FONT_BY_KEY_MAP.get(cleaned)
   if (match) return match
 
   // 3. Dynamic runtime registry match
-  if (DYNAMIC_FONT_REGISTRY.has(cleaned)) {
-    return DYNAMIC_FONT_REGISTRY.get(cleaned)
-  }
+  const dynamicCached = DYNAMIC_FONT_REGISTRY.get(cleaned)
+  if (dynamicCached) return dynamicCached
 
-  // 4. Substring matching in standard registry
+  // 4. Substring matching fallback in standard registry
   const subMatch = UNIFIED_FONT_FAMILIES.find(f =>
     cleaned.includes(f.label.toLowerCase()) ||
     f.aliases?.some(alias => cleaned.includes(alias.toLowerCase()))

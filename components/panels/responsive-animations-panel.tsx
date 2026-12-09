@@ -12,6 +12,7 @@ import { Eye, EyeOff, ArrowUpNarrowWide, ArrowDownWideNarrow, ArrowUpAZ, ArrowDo
 import { type DimensionUnit, convertFromPixels, convertToPixels } from "@/lib/utils/dimension-utils";
 import { useIsModernPanel, MODERN_PANEL_UI } from "@/components/editor/modern-panel-context";
 import { cn } from "@/lib/utils";
+import { useShallow } from "zustand/react/shallow"
 
 export function ResponsiveAnimationsPanel() {
   const isModern = useIsModernPanel();
@@ -22,7 +23,7 @@ export function ResponsiveAnimationsPanel() {
     activeDatasetIndex,
     chartMode,
     datasetBackups
-  } = useChartStore();
+  } = useChartStore(useShallow((s) => ({ chartData: s.chartData, chartConfig: s.chartConfig, legendFilter: s.legendFilter, activeDatasetIndex: s.activeDatasetIndex, chartMode: s.chartMode, datasetBackups: s.datasetBackups })));
 
   const {
     updateChartConfig,
@@ -38,7 +39,7 @@ export function ResponsiveAnimationsPanel() {
     scaleDataset,
     resetDatasetOperations
   } = useChartActions();
-  const { editorMode, setEditorMode } = useTemplateStore();
+  const { editorMode, setEditorMode } = useTemplateStore(useShallow((s) => ({ editorMode: s.editorMode, setEditorMode: s.setEditorMode })));
   const [responsiveDropdownOpen, setResponsiveDropdownOpen] = useState(true);
   const [sliceVisibilityOpen, setSliceVisibilityOpen] = useState(false);
   const [quickToolsOpen, setQuickToolsOpen] = useState(false);

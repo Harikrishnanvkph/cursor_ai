@@ -48,6 +48,7 @@ import { toast } from 'sonner'
 import { useDecorationStore } from '@/lib/stores/decoration-store'
 import { useFormatGalleryStore } from '@/lib/stores/format-gallery-store'
 import { decorationFileRegistry } from '@/lib/stores/decoration-file-registry'
+import { useShallow } from "zustand/react/shallow"
 
 const POPULAR_DIMENSION_PRESETS = [
   { label: 'Instagram Post',    aspect: '1:1',    width: 1080, height: 1080 },
@@ -93,7 +94,7 @@ export function FormatBuilderToolbar() {
     canRedo: canRedoShapes,
     undoShapeAction,
     redoShapeAction,
-  } = useDecorationStore()
+  } = useDecorationStore(useShallow((s) => ({ selectedShapeId: s.selectedShapeId, selectedShapeIds: s.selectedShapeIds, shapes: s.shapes, canUndo: s.canUndo, canRedo: s.canRedo, undoShapeAction: s.undoShapeAction, redoShapeAction: s.redoShapeAction })))
 
   const [confirmCancelOpen, setConfirmCancelOpen] = React.useState(false)
   const [confirmClearOpen, setConfirmClearOpen] = React.useState(false)
@@ -386,7 +387,7 @@ export function FormatBuilderToolbar() {
   const persistFormat = async (targetName: string, isCopy: boolean) => {
     const trimmed = targetName.trim()
     if (!trimmed) {
-      toast.error(isCopy ? 'Please enter a name for the copy' : 'Please enter a format name')
+      toast.error(isCopy ? 'Please enter a name for the copy' : 'Please enter a template name')
       return
     }
     setIsBusy(true)
@@ -404,7 +405,7 @@ export function FormatBuilderToolbar() {
         isCopy,
       })
       const finalSkeleton = await uploadLocalImagesInSkeleton(initialSkeleton)
-      setBusyMessage(isCopy ? 'Saving template copy...' : (isEditing ? 'Updating format blueprint...' : 'Creating format blueprint...'))
+      setBusyMessage(isCopy ? 'Saving template copy...' : (isEditing ? 'Updating template...' : 'Creating template...'))
 
       const payload = {
         name: finalSkeleton.name,
@@ -421,7 +422,7 @@ export function FormatBuilderToolbar() {
         ? await dataService.updateFormat(editFormat.id, payload)
         : await dataService.createFormat(payload)
       if (res.error) throw new Error(res.error)
-      if (isCopy && !res.data?.id) throw new Error('Copy saved without a format ID')
+      if (isCopy && !res.data?.id) throw new Error('Copy saved without a template ID')
 
       if (isCopy && res.data) {
         useFormatGalleryStore.setState((state) => ({
@@ -436,7 +437,7 @@ export function FormatBuilderToolbar() {
         setFileMenuOpen(false)
         markSaved()
         toast.success(`Saved copy "${trimmed}" — now editing copy`)
-        const editBasePath = adminMode ? '/admin/formats/create-format' : '/editor/custom-format'
+        const editBasePath = adminMode ? '/admin/templates/create-template' : '/editor/custom-format'
         router.replace(`${editBasePath}?id=${encodeURIComponent(res.data.id)}`)
         return
       }
@@ -452,8 +453,8 @@ export function FormatBuilderToolbar() {
       }
 
       markSaved()
-      toast.success(isEditing ? 'Format updated!' : 'Format created!')
-      router.push(adminMode ? '/admin/formats' : '/editor')
+      toast.success(isEditing ? 'Template updated!' : 'Template created!')
+      router.push(adminMode ? '/admin/templates' : '/editor')
     } catch (err: any) {
       toast.error(err.message || (isCopy ? 'Failed to save copy' : 'Failed to save'))
     } finally {
@@ -471,7 +472,7 @@ export function FormatBuilderToolbar() {
     setIsSavingCopyInMenu(true)
   }
 
-  const navigateAway = () => router.push(adminMode ? '/admin/formats' : '/editor')
+  const navigateAway = () => router.push(adminMode ? '/admin/templates' : '/editor')
   const handleCancel = () => {
     if (isDirty || (blobRegistry.current && blobRegistry.current.size > 0)) {
       setConfirmCancelOpen(true)
@@ -532,7 +533,7 @@ export function FormatBuilderToolbar() {
           <button
             onClick={handleCancel}
             className="p-1.5 rounded-lg hover:bg-gray-800 text-gray-400 hover:text-white transition-colors focus:outline-none focus:ring-0 focus-visible:ring-0 shrink-0"
-            title="Back to Formats"
+            title={adminMode ? 'Back to Templates' : 'Back to Editor'}
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
@@ -583,7 +584,7 @@ export function FormatBuilderToolbar() {
                           setIsRenamingInMenu(false)
                         }
                       }}
-                      placeholder="Format name"
+                      placeholder="Template name"
                       className="h-8 text-xs bg-gray-900 border-orange-500/60 text-white focus-visible:ring-0"
                     />
                     <button
@@ -599,7 +600,7 @@ export function FormatBuilderToolbar() {
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-semibold text-white truncate">
-                        {formatName.trim() || 'Untitled Format'}
+                        {formatName.trim() || 'Untitled Template'}
                       </p>
                       <p className="text-[10px] text-gray-500 font-mono mt-0.5">
                         {dims.width} × {dims.height} px · {dims.aspect}
@@ -609,7 +610,7 @@ export function FormatBuilderToolbar() {
                       type="button"
                       onClick={() => setIsRenamingInMenu(true)}
                       className="p-1.5 rounded-md text-gray-400 hover:text-white hover:bg-gray-800 transition-colors shrink-0"
-                      title="Rename format"
+                      title="Rename template"
                     >
                       <Pencil className="w-3.5 h-3.5" />
                     </button>
@@ -630,7 +631,7 @@ export function FormatBuilderToolbar() {
                     className="flex-1 flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-white bg-orange-600 hover:bg-orange-500 transition-colors disabled:opacity-50"
                   >
                     <Save className="w-3.5 h-3.5 shrink-0" />
-                    <span>{isEditing ? 'Update Format' : 'Create Format'}</span>
+                    <span>{isEditing ? 'Update Template' : 'Create Template'}</span>
                   </button>
 
                   <button
@@ -818,7 +819,7 @@ export function FormatBuilderToolbar() {
                   setIsRenamingHeader(false)
                 }
               }}
-              placeholder="Format name"
+              placeholder="Template name"
               disabled={isBusy}
               className="h-7 w-[220px] text-xs bg-gray-900 border-orange-500/60 text-white placeholder:text-gray-600 focus-visible:ring-0"
             />
@@ -827,9 +828,9 @@ export function FormatBuilderToolbar() {
               type="button"
               onClick={() => setIsRenamingHeader(true)}
               className="text-xs font-medium text-gray-300 hover:text-white hover:bg-gray-800/70 px-2 py-1 rounded-md truncate max-w-[240px] transition-colors text-left"
-              title="Click to rename format"
+              title="Click to rename template"
             >
-              {formatName.trim() || 'Untitled Format'}
+              {formatName.trim() || 'Untitled Template'}
             </button>
           )}
         </div>
@@ -1222,7 +1223,7 @@ export function FormatBuilderToolbar() {
       <ConfirmDialog
         open={confirmCancelOpen}
         title="Discard unsaved changes?"
-        description="You have unsaved changes in this custom format. Leaving now will discard them."
+        description="You have unsaved changes in this custom template. Leaving now will discard them."
         confirmText="Discard Changes"
         cancelText="Keep Editing"
         variant="destructive"
@@ -1239,8 +1240,8 @@ export function FormatBuilderToolbar() {
         title="Clear everything on canvas?"
         description={
           clearSummaryParts.length > 0
-            ? `This will remove all ${clearSummaryParts.join(' and ')} from the canvas and clear undo/redo history while keeping your format name and dimensions. This cannot be undone.`
-            : 'This will clear your undo/redo history while keeping your format name and dimensions. This cannot be undone.'
+            ? `This will remove all ${clearSummaryParts.join(' and ')} from the canvas and clear undo/redo history while keeping your template name and dimensions. This cannot be undone.`
+            : 'This will clear your undo/redo history while keeping your template name and dimensions. This cannot be undone.'
         }
         confirmText="Clear All"
         cancelText="Keep"

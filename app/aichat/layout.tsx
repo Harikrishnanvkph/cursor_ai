@@ -35,12 +35,7 @@ function AiChatLayoutInner({ children }: { children: React.ReactNode }) {
   const { leftSidebarOpen, setLeftSidebarOpen } = useSidebarContext()
   const editorInterface = useSettingsStore(s => s.editorInterface)
   const [mounted, setMounted] = useState(false)
-  const [isDesktop, setIsDesktop] = useState(() => {
-    if (typeof window !== 'undefined') {
-      return window.matchMedia("(min-width: 1024px)").matches
-    }
-    return false
-  })
+  const [isDesktop, setIsDesktop] = useState(false)
 
   useEffect(() => {
     setMounted(true)

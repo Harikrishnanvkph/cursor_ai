@@ -26,6 +26,7 @@ import { HistoryDropdown } from "@/components/history-dropdown"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
+import { useShallow } from "zustand/react/shallow"
 
 
 
@@ -38,7 +39,7 @@ export function ConfigSidebar({ variant = "default" }: { variant?: "default" | "
     chartType,
     chartData,
     chartConfig,
-  } = useChartStore()
+  } = useChartStore(useShallow((s) => ({ chartType: s.chartType, chartData: s.chartData, chartConfig: s.chartConfig })))
 
   const {
     updateChartConfig,
@@ -61,9 +62,9 @@ export function ConfigSidebar({ variant = "default" }: { variant?: "default" | "
     applyTemplate,
     originalCloudTemplateContent,
     generateMode,
-  } = useTemplateStore()
+  } = useTemplateStore(useShallow((s) => ({ currentTemplate: s.currentTemplate, editorMode: s.editorMode, setEditorMode: s.setEditorMode, applyTemplate: s.applyTemplate, originalCloudTemplateContent: s.originalCloudTemplateContent, generateMode: s.generateMode })))
 
-  const { activeSidebarTab, setActiveSidebarTab } = useUIStore()
+  const { activeSidebarTab, setActiveSidebarTab } = useUIStore(useShallow((s) => ({ activeSidebarTab: s.activeSidebarTab, setActiveSidebarTab: s.setActiveSidebarTab })))
   const [visitedTabs, setVisitedTabs] = useState<Set<string>>(() => new Set([activeSidebarTab]))
 
   useEffect(() => {

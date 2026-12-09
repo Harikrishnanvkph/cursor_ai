@@ -29,8 +29,11 @@ export function ClearChartDialog({
     onOpenChange,
     onSuccess,
 }: ClearChartDialogProps) {
-    const { setHasJSON, resetChart } = useChartStore()
-    const { clearMessages, startNewConversation, setBackendConversationId } = useChatStore()
+    const setHasJSON = useChartStore((s) => s.setHasJSON)
+    const resetChart = useChartStore((s) => s.resetChart)
+    const clearMessages = useChatStore((s) => s.clearMessages)
+    const startNewConversation = useChatStore((s) => s.startNewConversation)
+    const setBackendConversationId = useChatStore((s) => s.setBackendConversationId)
 
     const handleConfirmClear = () => {
         if (onSuccess) onSuccess()

@@ -42,6 +42,7 @@ import {
 import { AddImageModal, type AddImageResult } from "@/components/shared/add-image-modal"
 import { toast } from "sonner"
 import { compressImage } from "@/lib/image-utils"
+import { useShallow } from "zustand/react/shallow"
 
 export type { StockProvider, PixabayImageType, UnifiedPhoto }
 
@@ -79,7 +80,7 @@ interface PexelsImageTabProps {
 }
 
 export function PexelsImageTab({ renderElementList, imagesListRef }: PexelsImageTabProps) {
-  const { shapes, addShape, setSelectedShapeId, setDrawingMode } = useDecorationStore()
+  const { shapes, addShape, setSelectedShapeId, setDrawingMode } = useDecorationStore(useShallow((s) => ({ shapes: s.shapes, addShape: s.addShape, setSelectedShapeId: s.setSelectedShapeId, setDrawingMode: s.setDrawingMode })))
 
   // Shared Stock Image Store (synced & cached across Decorations -> Images and Add Image modals)
   const {
@@ -99,7 +100,7 @@ export function PexelsImageTab({ renderElementList, imagesListRef }: PexelsImage
     setPixabayType,
     clearSearch,
     searchStock,
-  } = useStockImageStore()
+  } = useStockImageStore(useShallow((s) => ({ provider: s.provider, pixabayType: s.pixabayType, query: s.query, committedQuery: s.committedQuery, hasSearched: s.hasSearched, photos: s.photos, page: s.page, totalResults: s.totalResults, isLoading: s.isLoading, isLoadingMore: s.isLoadingMore, error: s.error, setQuery: s.setQuery, setProvider: s.setProvider, setPixabayType: s.setPixabayType, clearSearch: s.clearSearch, searchStock: s.searchStock })))
 
   const [addingId, setAddingId] = useState<string | number | null>(null)
   const searchDebounceRef = useRef<NodeJS.Timeout | null>(null)

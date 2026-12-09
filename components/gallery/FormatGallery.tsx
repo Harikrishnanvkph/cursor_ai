@@ -18,6 +18,7 @@ import { FormatRichEditorDialog } from "@/components/format/FormatRichEditorDial
 import { trackUnsplashDownload } from "@/lib/utils/unsplash-utils"
 import { cn } from "@/lib/utils"
 import { getImageShapeGeometry } from "@/lib/format-image-shapes"
+import { useShallow } from "zustand/react/shallow"
 
 const FORMAT_PAGE_SIZE = 9
 
@@ -69,7 +70,7 @@ export function FormatGallery({ leftSidebarOpen, setLeftSidebarOpen }: FormatGal
     setFormatZoneNote,
     clearFormatZoneNote,
     loadFormats,
-  } = useFormatGalleryStore()
+  } = useFormatGalleryStore(useShallow((s) => ({ formats: s.formats, userFormats: s.userFormats, isLoadingFormats: s.isLoadingFormats, isLoadingUserFormats: s.isLoadingUserFormats, filters: s.filters, setFilters: s.setFilters, clearFilters: s.clearFilters, selectedFormatId: s.selectedFormatId, setSelectedFormat: s.setSelectedFormat, closeGallery: s.closeGallery, contextualImageUrl: s.contextualImageUrl, setContextualImageUrl: s.setContextualImageUrl, formatZoneNotes: s.formatZoneNotes, setFormatZoneNote: s.setFormatZoneNote, clearFormatZoneNote: s.clearFormatZoneNote, loadFormats: s.loadFormats })))
 
   const [showFilters, setShowFilters] = useState(false)
   const [activeTab, setActiveTab] = useState<'official' | 'mine'>('official')
@@ -162,11 +163,11 @@ export function FormatGallery({ leftSidebarOpen, setLeftSidebarOpen }: FormatGal
   }, [leftSidebarOpen])
 
   // Access chart store for current chart data
-  const { chartType, chartData, chartConfig, hasJSON } = useChartStore()
+  const { chartType, chartData, chartConfig, hasJSON } = useChartStore(useShallow((s) => ({ chartType: s.chartType, chartData: s.chartData, chartConfig: s.chartConfig, hasJSON: s.hasJSON })))
   const hasChartData = hasJSON && chartData?.datasets?.length > 0
 
   // Format gallery store
-  const { setContentPackage, contentPackage: storeContentPackage } = useFormatGalleryStore()
+  const { setContentPackage, contentPackage: storeContentPackage } = useFormatGalleryStore(useShallow((s) => ({ setContentPackage: s.setContentPackage, contentPackage: s.contentPackage })))
 
   // Build content package from existing chart data
   const localContentPackage: LLMContentPackage | null = useMemo(() => {

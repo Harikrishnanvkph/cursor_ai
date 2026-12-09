@@ -19,6 +19,7 @@ import {
 import { useChartStore } from "@/lib/chart-store"
 import { useChatStore } from "@/lib/chat-store"
 import { useTemplateStore } from "@/lib/template-store"
+import { useShallow } from "zustand/react/shallow"
 import { useChartStyleStore } from "@/lib/stores/chart-style-store"
 import { useFormatGalleryStore } from "@/lib/stores/format-gallery-store"
 import { useSubscriptionQuota } from "@/lib/hooks/use-subscription-quota"
@@ -40,7 +41,7 @@ export function AiChatSidebar({ leftSidebarOpen, setLeftSidebarOpen }: AiChatSid
   const { user, isPro, aiCreditsLimit, aiCreditsRemaining, freeAiCreditsRemaining, purchasedAiCredits } = useSubscriptionQuota()
   const [isUpgradeOpen, setIsUpgradeOpen] = useState(false)
 
-  const { hasJSON } = useChartStore()
+  const hasJSON = useChartStore(s => s.hasJSON)
   const {
     messages,
     currentChartState,
@@ -52,9 +53,23 @@ export function AiChatSidebar({ leftSidebarOpen, setLeftSidebarOpen }: AiChatSid
     setSelectedModel,
     includeImages,
     setIncludeImages,
-  } = useChatStore()
+  } = useChatStore(useShallow(s => ({
+    messages: s.messages,
+    currentChartState: s.currentChartState,
+    isProcessing: s.isProcessing,
+    continueConversation: s.continueConversation,
+    startNewConversation: s.startNewConversation,
+    setMessages: s.setMessages,
+    selectedModel: s.selectedModel,
+    setSelectedModel: s.setSelectedModel,
+    includeImages: s.includeImages,
+    setIncludeImages: s.setIncludeImages,
+  })))
 
-  const { generateMode, currentTemplate } = useTemplateStore()
+  const { generateMode, currentTemplate } = useTemplateStore(useShallow(s => ({
+    generateMode: s.generateMode,
+    currentTemplate: s.currentTemplate,
+  })))
 
   // Use shared context for input so external components (e.g. PromptTemplate) can write to it
   const { textareaRef } = useSidebarContext()
@@ -205,7 +220,7 @@ export function AiChatSidebar({ leftSidebarOpen, setLeftSidebarOpen }: AiChatSid
                   className="flex items-center gap-2 px-2 py-1.5 -ml-1 rounded-xl hover:bg-slate-200/50 dark:hover:bg-slate-800/50 transition-colors text-slate-800 dark:text-slate-100 cursor-pointer focus:outline-none select-none group"
                   title="Switch View"
                 >
-                  <img src="/logo.png" alt="Logo" className="w-5 h-5 object-contain" />
+                  <img src="/svg/aichartor-icon-top-rounded.svg" alt="Logo" className="w-5 h-5 object-contain dark:invert" />
                   <span className="text-sm font-semibold tracking-tight text-slate-800 dark:text-slate-100">
                     AI Chart
                   </span>

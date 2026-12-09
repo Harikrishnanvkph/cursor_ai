@@ -16,6 +16,7 @@ import {
     calculateTimelineBounds
 } from "./export-utils";
 import { sanitizeScalesCustomPadding } from "./html-export-font-utils";
+import { serializeForInlineScript } from "../utils/sanitize";
 import {
     generateNumberFormatHelpersJS,
     generateScaleTicksFormattingJS,
@@ -460,13 +461,13 @@ export async function generateChartHTMLForTemplate(options: HTMLExportOptions = 
     // Generate the chart script
     const chartScript = `
     // Chart.js Configuration
-    const chartConfig = ${JSON.stringify(enhancedChartConfig, null, 8)};
-    const chartData = ${JSON.stringify(processedChartData, null, 8)};
-    const chartType = "${mappedChartType}";
+    const chartConfig = ${serializeForInlineScript(enhancedChartConfig, 8)};
+    const chartData = ${serializeForInlineScript(processedChartData, 8)};
+    const chartType = ${serializeForInlineScript(mappedChartType)};
     
     // Extract legendType for generateLabels function
-    const legendType = ${JSON.stringify(legendForExport.legendType || 'slice')};
-    const legendLabelsConfig = ${JSON.stringify(legendForExport.labels || {})};
+    const legendType = ${serializeForInlineScript(legendForExport.legendType || 'slice')};
+    const legendLabelsConfig = ${serializeForInlineScript(legendForExport.labels || {})};
     
     // Enhanced configuration for standalone HTML
     const enhancedConfig = {
@@ -493,7 +494,7 @@ export async function generateChartHTMLForTemplate(options: HTMLExportOptions = 
                 padding: 12
             } : { enabled: false },
             legend: {
-                ...${JSON.stringify(legendForExport, null, 8)},
+                ...${serializeForInlineScript(legendForExport, 8)},
                 onClick: function(e, legendItem, legend) {
                     const currentLegendType = legend.options?.plugins?.legendType || (chartConfig.plugins && chartConfig.plugins.legendType);
                     if (currentLegendType === 'waterfall') {

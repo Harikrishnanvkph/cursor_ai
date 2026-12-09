@@ -28,38 +28,50 @@ function isDirectSupabaseFormatAsset(parsedUrl: URL): boolean {
     );
 }
 
+function isLocalOrSameOriginUrl(url: string, parsedUrl: URL): boolean {
+    if (url.includes('/api/proxy/image')) {
+        return true;
+    }
+    const apiUrl = process.env.NEXT_PUBLIC_SERVER_URL || 'http://localhost:5000';
+    const host = parsedUrl.hostname.toLowerCase();
+    if (url.startsWith(apiUrl) || host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]') {
+        return true;
+    }
+    if (typeof window !== 'undefined' && window.location.host === parsedUrl.host) {
+        return true;
+    }
+    return false;
+}
+
 /**
  * Checks if a URL requires proxying to bypass CORS or hotlinking protection
  * Proxies external URLs except Unsplash CDN hosts (required by Unsplash API guidelines)
  * and our own CORS-enabled Supabase format-assets storage bucket.
  */
-export function requiresProxy(url: string): boolean {
+export function requiresProxy(url: string, options?: { forceProxy?: boolean }): boolean {
     if (!url) return false;
 
     try {
         const parsedUrl = new URL(url);
-        // Don't proxy if it's already using our proxy or if it's the backend API URL
-        if (url.includes('/api/proxy/image')) {
-            return false;
-        }
-        const apiUrl = process.env.NEXT_PUBLIC_SERVER_URL || 'http://localhost:5000';
-        if (url.startsWith(apiUrl) || parsedUrl.hostname === 'localhost' || parsedUrl.hostname === '127.0.0.1') {
+        if (isLocalOrSameOriginUrl(url, parsedUrl)) {
             return false;
         }
 
-        // Unsplash API guidelines require hotlinking directly from photo.urls (images.unsplash.com)
-        if (isUnsplashHotlinkHost(parsedUrl.hostname)) {
-            return false;
-        }
+        if (!options?.forceProxy) {
+            // Unsplash API guidelines require hotlinking directly from photo.urls (images.unsplash.com)
+            if (isUnsplashHotlinkHost(parsedUrl.hostname)) {
+                return false;
+            }
 
-        // Direct CORS-enabled lightweight asset CDNs (e.g., flagcdn.com) bypass the proxy
-        if (isDirectCorsAssetHost(parsedUrl.hostname)) {
-            return false;
-        }
+            // Direct CORS-enabled lightweight asset CDNs (e.g., flagcdn.com) bypass the proxy
+            if (isDirectCorsAssetHost(parsedUrl.hostname)) {
+                return false;
+            }
 
-        // Our own Supabase format-assets bucket already serves Access-Control-Allow-Origin: *
-        if (isDirectSupabaseFormatAsset(parsedUrl)) {
-            return false;
+            // Our own Supabase format-assets bucket already serves Access-Control-Allow-Origin: *
+            if (isDirectSupabaseFormatAsset(parsedUrl)) {
+                return false;
+            }
         }
 
         // Only proxy HTTP/HTTPS
@@ -90,44 +102,51 @@ export function quantizeImageWidth(px: number): number {
  */
 export function getProxiedImageUrl(
     originalUrl: string, 
-    options?: { width?: number; quality?: number; format?: string }
+    options?: { width?: number; quality?: number; format?: string; forceProxy?: boolean }
 ): string {
     if (!originalUrl) {
         return originalUrl;
     }
 
-    const quantizedWidth = options?.width ? quantizeImageWidth(options.width) : undefined;
-
-    try {
-        const parsed = new URL(originalUrl);
-        if (
-            (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
-            (isUnsplashHotlinkHost(parsed.hostname) || isDirectCorsAssetHost(parsed.hostname))
-        ) {
-            return originalUrl;
-        }
-
-        // For our own Supabase format-assets, serve directly for WebP >= 1200 or full-size renders
-        if (
-            (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
-            isDirectSupabaseFormatAsset(parsed)
-        ) {
-            const isWebp = parsed.pathname.toLowerCase().endsWith('.webp');
-            if (!quantizedWidth || (isWebp && quantizedWidth >= 1200)) {
-                return originalUrl;
-            }
-            const apiUrl = process.env.NEXT_PUBLIC_SERVER_URL || 'http://localhost:5000';
-            let resizedUrl = `${apiUrl}/api/proxy/image?url=${encodeURIComponent(originalUrl)}&width=${quantizedWidth}`;
-            if (options?.quality) resizedUrl += `&quality=${options.quality}`;
-            if (options?.format) resizedUrl += `&format=${options.format}`;
-            return resizedUrl;
-        }
-    } catch {
-        // Fall through for relative paths or data URIs
+    const targetUrl = options?.forceProxy ? unwrapProxiedImageUrl(originalUrl).trim() : originalUrl;
+    if (!targetUrl) {
+        return originalUrl;
     }
 
-    if (!requiresProxy(originalUrl)) {
-        return originalUrl;
+    const quantizedWidth = options?.width ? quantizeImageWidth(options.width) : undefined;
+
+    if (!options?.forceProxy) {
+        try {
+            const parsed = new URL(targetUrl);
+            if (
+                (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+                (isUnsplashHotlinkHost(parsed.hostname) || isDirectCorsAssetHost(parsed.hostname))
+            ) {
+                return targetUrl;
+            }
+
+            // For our own Supabase format-assets, serve directly for WebP >= 1200 or full-size renders
+            if (
+                (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+                isDirectSupabaseFormatAsset(parsed)
+            ) {
+                const isWebp = parsed.pathname.toLowerCase().endsWith('.webp');
+                if (!quantizedWidth || (isWebp && quantizedWidth >= 1200)) {
+                    return targetUrl;
+                }
+                const apiUrl = process.env.NEXT_PUBLIC_SERVER_URL || 'http://localhost:5000';
+                let resizedUrl = `${apiUrl}/api/proxy/image?url=${encodeURIComponent(targetUrl)}&width=${quantizedWidth}`;
+                if (options?.quality) resizedUrl += `&quality=${options.quality}`;
+                if (options?.format) resizedUrl += `&format=${options.format}`;
+                return resizedUrl;
+            }
+        } catch {
+            // Fall through for relative paths or data URIs
+        }
+    }
+
+    if (!requiresProxy(targetUrl, { forceProxy: options?.forceProxy })) {
+        return targetUrl;
     }
 
     // Base URL resolution handling relative to the frontend origin vs backend API
@@ -135,7 +154,7 @@ export function getProxiedImageUrl(
     const apiUrl = process.env.NEXT_PUBLIC_SERVER_URL || 'http://localhost:5000';
 
     // Build the proxy URL with query params
-    let url = `${apiUrl}/api/proxy/image?url=${encodeURIComponent(originalUrl)}`;
+    let url = `${apiUrl}/api/proxy/image?url=${encodeURIComponent(targetUrl)}`;
     
     if (options) {
         if (quantizedWidth) url += `&width=${quantizedWidth}`;

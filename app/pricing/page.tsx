@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react"
 import Link from "next/link"
 import { GeistSans } from "geist/font/sans"
 import { useAuth } from "@/components/auth/AuthProvider"
+import { toast } from "sonner"
 import { HomeNewNavbar } from "@/components/home-new/home-new-navbar"
 import { ThemeToggle } from "@/components/ui/theme-toggle"
 import {
@@ -88,13 +89,13 @@ export default function PricingPage() {
         onError: (err) => {
           console.error("Payment error:", err)
           setPurchasingPackId(null)
-          alert(err.message || "Failed to initiate payment")
+          toast.error(err.message || "Failed to initiate payment")
         },
       })
     } catch (err: any) {
       console.error("Checkout initiation error:", err)
       setPurchasingPackId(null)
-      alert(err.message || "Failed to initiate checkout")
+      toast.error(err.message || "Failed to initiate checkout")
     }
   }
 

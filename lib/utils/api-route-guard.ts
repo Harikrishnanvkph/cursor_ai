@@ -57,8 +57,8 @@ export function guardApiRoute(
 ): NextResponse | null {
   const limit = options.limit ?? 60;
   const cookieHeader = request.headers.get('cookie') || '';
-  const hasAuthCookie =
-    /(?:^|;\s*)(?:is_authenticated=true|access_token=[^;]+)/i.test(cookieHeader);
+  const hasRealSessionCookie =
+    /(?:^|;\s*)(?:access_token|sb-[a-z0-9-]+-auth-token)\s*=[^;\s]+/i.test(cookieHeader);
 
   const requestHost = (
     request.headers.get('x-forwarded-host') ||
@@ -70,6 +70,13 @@ export function guardApiRoute(
     .toLowerCase();
 
   const secFetchSite = (request.headers.get('sec-fetch-site') || '').toLowerCase();
+  if (secFetchSite === 'cross-site' && !hasRealSessionCookie) {
+    return NextResponse.json(
+      { error: 'Cross-site request rejected' },
+      { status: 403 }
+    );
+  }
+
   const originHeader = request.headers.get('origin');
   const refererHeader = request.headers.get('referer');
 
@@ -78,7 +85,7 @@ export function guardApiRoute(
     isSameOriginHeader(originHeader, requestHost) ||
     isSameOriginHeader(refererHeader, requestHost);
 
-  if (!hasAuthCookie && !isSameOrigin) {
+  if (!hasRealSessionCookie && !isSameOrigin) {
     return NextResponse.json(
       { error: 'Unauthorized request origin' },
       { status: 403 }

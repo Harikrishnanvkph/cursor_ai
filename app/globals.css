@@ -2,7 +2,6 @@
 @tailwind components;
 @tailwind utilities;
 
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 @import '../styles/custom-fonts.css';
 
 html,
@@ -604,17 +603,6 @@ kbd {
   scrollbar-color: rgba(156, 163, 175, 0.25) transparent;
 }
 
-/* Invisible scrollbar utility to avoid layout width shifts in WYSIWYG editors */
-.no-scrollbar::-webkit-scrollbar {
-  display: none !important;
-  width: 0 !important;
-  height: 0 !important;
-}
-.no-scrollbar {
-  -ms-overflow-style: none !important;
-  scrollbar-width: none !important;
-}
-
 /* Ensure tiptap in format editor matches format-text-zone typography identically */
 .tiptap.format-text-zone {
   word-break: break-word !important;
@@ -907,6 +895,63 @@ kbd {
 }
 .fb-graphics-dark ::-webkit-scrollbar-thumb:hover {
   background: rgba(107, 114, 128, 0.8);
+}
+
+/* ==========================================================================
+   DOM Screenshot Export Mode — hides UI-only rings/controls during capture
+   ========================================================================== */
+.dom-export-mode .template-text-area {
+  border: none !important;
+  outline: none !important;
+}
+.dom-export-mode .ring-2,
+.dom-export-mode .ring-1,
+.dom-export-mode .ring-blue-500 {
+  --tw-ring-shadow: 0 0 #0000 !important;
+  box-shadow: none !important;
+}
+.dom-export-mode [data-export-ignore="true"] {
+  display: none !important;
+}
+.dom-export-mode .hover\:ring-1:hover,
+.dom-export-mode .hover\:ring-gray-300:hover {
+  --tw-ring-shadow: 0 0 #0000 !important;
+  box-shadow: none !important;
+}
+
+/* Shared Decoration Shape styles (avoids injecting per-instance <style> tags) */
+.deco-textbox-content p,
+.deco-textbox-content div,
+.deco-edit-zone p,
+.deco-edit-zone div {
+  margin: 0;
+  padding: 0;
+}
+.deco-textbox-content ul,
+.deco-edit-zone ul {
+  list-style-type: disc;
+  padding-left: 16px;
+  margin: 2px 0;
+}
+.deco-textbox-content ol,
+.deco-edit-zone ol {
+  list-style-type: decimal;
+  padding-left: 16px;
+  margin: 2px 0;
+}
+.deco-textbox-content li,
+.deco-edit-zone li {
+  margin-bottom: 1px;
+}
+.deco-svg-container svg {
+  width: 100% !important;
+  height: 100% !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+  overflow: visible !important;
+}
+.deco-svg-container.deco-svg-colored svg {
+  color: var(--deco-svg-color) !important;
 }
 
 

@@ -340,7 +340,7 @@ export function FormatBuilderProvider({
   // ─── Metadata & UI state ────────────────────
 
   const [formatName, setFormatNameState] = useState(
-    initialDraft?.formatName ?? editFormat?.name ?? 'New Format'
+    initialDraft?.formatName ?? editFormat?.name ?? 'New Template'
   )
   const [formatDesc, setFormatDescState] = useState(
     initialDraft?.formatDesc ?? editFormat?.description ?? ''

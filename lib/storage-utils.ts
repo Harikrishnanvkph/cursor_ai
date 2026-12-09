@@ -694,8 +694,9 @@ export function cleanupOldStorage(isLogout: boolean = false): {
     return { checkedCount: 0, clearedCount: 0, clearedKeys: [], keptKeys: [], reason: 'SSR' };
   }
 
-  const allKeys = Object.keys(localStorage);
+  const localKeys = Object.keys(localStorage);
   const timestamps = getStorageTimestamps();
+  const allKeys = Array.from(new Set([...localKeys, ...Object.keys(timestamps)]));
   const clearedKeys: string[] = [];
   const keptKeys: string[] = [];
   let checkedCount = 0;
@@ -739,6 +740,7 @@ export function cleanupOldStorage(isLogout: boolean = false): {
     if (isDataOld) {
       try {
         localStorage.removeItem(key);
+        idbStorage.removeItem(key).catch(() => {});
         delete timestamps[key];
         clearedKeys.push(key);
         const ageHours = Math.round(age / 1000 / 60 / 60 * 10) / 10;
@@ -911,6 +913,7 @@ export const idbStorage = {
         localStorage.setItem(key, value);
       } catch (e) {
         console.error(`QuotaExceededError (IDB fallback): Failed to save to localStorage:`, e);
+        throw e;
       }
     }
   },
@@ -959,7 +962,7 @@ function shallowEqualPersistedState(a: any, b: any): boolean {
 function isFormatBuilderPath(): boolean {
   return (
     typeof window !== 'undefined' &&
-    (window.location.pathname.includes('/admin/format') ||
+    (window.location.pathname.includes('/admin/templates') ||
       window.location.pathname.includes('/editor/custom-format'))
   );
 }

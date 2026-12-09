@@ -33,6 +33,7 @@ interface ApiResponse<T> {
 class DataService {
   private baseUrl = process.env.NEXT_PUBLIC_SERVER_URL || 'http://localhost:5000';
   private cache = new Map<string, { data: any; timestamp: number; ttl: number }>();
+  private inFlightGets = new Map<string, Promise<ApiResponse<any>>>();
   private readonly CACHE_TTL = 5 * 60 * 1000; // 5 minutes
   private readonly MAX_CACHE_SIZE = 50; // Prevent unbounded memory growth
 
@@ -52,39 +53,58 @@ class DataService {
     timeoutMs = 10000
   ): Promise<ApiResponse<T>> {
     const url = `${this.baseUrl}${endpoint}`;
-    const cacheKey = this.getCacheKey(options.method || 'GET', url);
+    const method = (options.method || 'GET').toUpperCase();
+    const isGet = method === 'GET';
+    const cacheKey = this.getCacheKey(method, url);
 
     // Check cache first (method is undefined for implicit GET requests)
-    if (useCache && (!options.method || options.method === 'GET')) {
+    if (useCache && isGet) {
       const cached = this.cache.get(cacheKey);
       if (cached && Date.now() - cached.timestamp < cached.ttl) {
         return { data: cached.data };
       }
+      const existingInFlight = this.inFlightGets.get(cacheKey);
+      if (existingInFlight && !options.signal) {
+        return existingInFlight as Promise<ApiResponse<T>>;
+      }
     }
 
-    // If an expired 1-hour JWT cookie is currently being rotated by AuthProvider's initial /auth/me,
-    // wait for the Set-Cookie rotation to complete before dispatching any protected API request.
-    if (!isPublicDataEndpoint(endpoint)) {
-      await waitForActiveSessionRefresh();
-    }
+    const execute = async (): Promise<ApiResponse<T>> => {
+      // If an expired 1-hour JWT cookie is currently being rotated by AuthProvider's initial /auth/me,
+      // wait for the Set-Cookie rotation to complete before dispatching any protected API request.
+      if (!isPublicDataEndpoint(endpoint)) {
+        await waitForActiveSessionRefresh();
+      }
 
-    try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), timeoutMs); // configurable timeout to avoid infinite hangs
+      let timedOut = false;
+      const timeoutId = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, timeoutMs);
 
-      const response = await fetch(url, {
-        ...options,
-        credentials: 'include',
-        headers: {
-          // Only send a JSON content type when there is a body: on bodiless GETs it forces a CORS
-          // preflight (an extra round-trip) for no benefit.
-          ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-          ...options.headers,
-        },
-        signal: controller.signal,
-      });
+      const callerSignal = options.signal;
+      const onCallerAbort = () => controller.abort();
+      if (callerSignal) {
+        if (callerSignal.aborted) {
+          controller.abort();
+        } else {
+          callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+        }
+      }
 
-      clearTimeout(timeoutId);
+      try {
+        const response = await fetch(url, {
+          ...options,
+          credentials: 'include',
+          headers: {
+            // Only send a JSON content type when there is a body: on bodiless GETs it forces a CORS
+            // preflight (an extra round-trip) for no benefit.
+            ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+            ...options.headers,
+          },
+          signal: controller.signal,
+        });
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
@@ -116,7 +136,7 @@ class DataService {
       const data = await response.json();
 
       // Cache successful GET requests (method is undefined for implicit GET)
-      if (useCache && (!options.method || options.method === 'GET')) {
+      if (useCache && isGet) {
         // Evict oldest entry if cache is full
         if (this.cache.size >= this.MAX_CACHE_SIZE) {
           const oldestKey = this.cache.keys().next().value;
@@ -133,9 +153,11 @@ class DataService {
     } catch (error: any) {
       if (error?.name === 'AbortError') {
         return {
-          error: 'Request timed out. The server might be slow or offline.',
+          error: timedOut
+            ? 'Request timed out. The server might be slow or offline.'
+            : 'Request was cancelled.',
           message: 'Request failed',
-          status: 408
+          status: timedOut ? 408 : 499
         };
       }
 
@@ -158,7 +180,23 @@ class DataService {
         code: error?.code,
         errorData: error?.errorData
       };
+    } finally {
+      clearTimeout(timeoutId);
+      if (callerSignal) {
+        callerSignal.removeEventListener('abort', onCallerAbort);
+      }
     }
+    };
+
+    if (useCache && isGet && !options.signal) {
+      const promise = execute().finally(() => {
+        this.inFlightGets.delete(cacheKey);
+      });
+      this.inFlightGets.set(cacheKey, promise);
+      return promise;
+    }
+
+    return execute();
   }
 
   // =============================================
@@ -426,20 +464,30 @@ class DataService {
     return this.request(`/api/data/templates/${id}`);
   }
 
+  private async mutateWithCacheClear<T>(
+    endpoint: string,
+    options: RequestInit
+  ): Promise<ApiResponse<T>> {
+    const res = await this.request<T>(endpoint, options, false);
+    if (!res.error) {
+      this.clearCache();
+    }
+    return res;
+  }
+
   async createTemplate(
     name: string,
     description: string | null,
     templateStructure: any
   ): Promise<ApiResponse<any>> {
-    this.clearCache();
-    return this.request('/api/data/templates', {
+    return this.mutateWithCacheClear('/api/data/templates', {
       method: 'POST',
       body: JSON.stringify({
         name,
         description,
         templateStructure
       }),
-    }, false);
+    });
   }
 
   async updateTemplate(
@@ -450,19 +498,17 @@ class DataService {
       templateStructure?: any;
     }
   ): Promise<ApiResponse<any>> {
-    this.clearCache();
-    return this.request(`/api/data/templates/${id}`, {
+    return this.mutateWithCacheClear(`/api/data/templates/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(updates),
-    }, false);
+    });
   }
 
   async deleteTemplate(id: string): Promise<ApiResponse<void>> {
     try {
-      this.clearCache();
-      return await this.request(`/api/data/templates/${id}`, {
+      return await this.mutateWithCacheClear(`/api/data/templates/${id}`, {
         method: 'DELETE',
-      }, false);
+      });
     } catch (error: any) {
       console.error('Error in deleteTemplate:', error);
       return {
@@ -473,18 +519,10 @@ class DataService {
   }
 
   async setTemplateVisibility(id: string, isPublic: boolean): Promise<ApiResponse<any>> {
-    return this.request(`/api/data/templates/${id}/visibility`, {
+    return this.mutateWithCacheClear(`/api/data/templates/${id}/visibility`, {
       method: 'PATCH',
       body: JSON.stringify({ isPublic }),
-    }, false);
-  }
-
-  async setTemplateOfficial(id: string, isOfficial: boolean): Promise<ApiResponse<any>> {
-    this.clearCache();
-    return this.request(`/api/data/templates/${id}/official`, {
-      method: 'PATCH',
-      body: JSON.stringify({ isOfficial }),
-    }, false);
+    });
   }
 
   // =============================================
@@ -525,27 +563,24 @@ class DataService {
   }
 
   async createFormat(formatData: any): Promise<ApiResponse<any>> {
-    this.clearCache();
-    return this.request('/api/data/formats', {
+    return this.mutateWithCacheClear('/api/data/formats', {
       method: 'POST',
       body: JSON.stringify(formatData),
-    }, false);
+    });
   }
 
   async updateFormat(id: string, updates: any): Promise<ApiResponse<any>> {
-    this.clearCache();
-    return this.request(`/api/data/formats/${id}`, {
+    return this.mutateWithCacheClear(`/api/data/formats/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(updates),
-    }, false);
+    });
   }
 
   async deleteFormat(id: string): Promise<ApiResponse<void>> {
     try {
-      this.clearCache();
-      return await this.request(`/api/data/formats/${id}`, {
+      return await this.mutateWithCacheClear(`/api/data/formats/${id}`, {
         method: 'DELETE',
-      }, false);
+      });
     } catch (error: any) {
       console.error('Error in deleteFormat:', error);
       return {
@@ -556,19 +591,17 @@ class DataService {
   }
 
   async setFormatOfficial(id: string, isOfficial: boolean): Promise<ApiResponse<any>> {
-    this.clearCache();
-    return this.request(`/api/data/formats/${id}/official`, {
+    return this.mutateWithCacheClear(`/api/data/formats/${id}/official`, {
       method: 'PATCH',
       body: JSON.stringify({ isOfficial }),
-    }, false);
+    });
   }
 
   async bulkCreateFormats(formats: any[]): Promise<ApiResponse<any>> {
-    this.clearCache();
-    return this.request('/api/data/formats/bulk', {
+    return this.mutateWithCacheClear('/api/data/formats/bulk', {
       method: 'POST',
       body: JSON.stringify({ formats }),
-    }, false);
+    });
   }
   // =============================================
   // CHART STYLE PRESET OPERATIONS
@@ -591,27 +624,24 @@ class DataService {
   }
 
   async createChartStylePreset(presetData: any): Promise<ApiResponse<any>> {
-    this.clearCache();
-    return this.request('/api/data/chart-style-presets', {
+    return this.mutateWithCacheClear('/api/data/chart-style-presets', {
       method: 'POST',
       body: JSON.stringify(presetData),
-    }, false);
+    });
   }
 
   async updateChartStylePreset(id: string, updates: any): Promise<ApiResponse<any>> {
-    this.clearCache();
-    return this.request(`/api/data/chart-style-presets/${id}`, {
+    return this.mutateWithCacheClear(`/api/data/chart-style-presets/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(updates),
-    }, false);
+    });
   }
 
   async deleteChartStylePreset(id: string): Promise<ApiResponse<void>> {
     try {
-      this.clearCache();
-      return await this.request(`/api/data/chart-style-presets/${id}`, {
+      return await this.mutateWithCacheClear(`/api/data/chart-style-presets/${id}`, {
         method: 'DELETE',
-      }, false);
+      });
     } catch (error: any) {
       console.error('Error in deleteChartStylePreset:', error);
       return {
@@ -622,11 +652,10 @@ class DataService {
   }
 
   async setChartStylePresetOfficial(id: string, isOfficial: boolean): Promise<ApiResponse<any>> {
-    this.clearCache();
-    return this.request(`/api/data/chart-style-presets/${id}/official`, {
+    return this.mutateWithCacheClear(`/api/data/chart-style-presets/${id}/official`, {
       method: 'PATCH',
       body: JSON.stringify({ isOfficial }),
-    }, false);
+    });
   }
 
   // =============================================

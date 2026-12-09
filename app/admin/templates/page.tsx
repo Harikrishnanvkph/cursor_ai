@@ -4,23 +4,67 @@ import React, { useEffect, useState } from "react"
 import { useAuth } from "@/components/auth/AuthProvider"
 import { useRouter } from "next/navigation"
 import { dataService } from "@/lib/data-service"
-import { TemplateLayout, useTemplateStore } from "@/lib/template-store"
+import { defaultFormats } from "@/lib/format-defaults"
 import { Button } from "@/components/ui/button"
-import { LayoutTemplate, Plus, Cloud, Globe, Edit, Trash2, ArrowLeft } from "lucide-react"
-import { toast } from "sonner"
 import { Card, CardContent } from "@/components/ui/card"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
+import {
+  Layers, Plus, Globe, Trash2, ArrowLeft, Upload, Edit,
+  Maximize2, BarChart3, Type, Hash, Image, Shapes
+} from "lucide-react"
+import { toast } from "sonner"
+import { getStandardAspectRatio } from "@/lib/utils/dimension-utils"
+
+// Zone type → color mapping for skeleton preview
+const ZONE_COLORS: Record<string, { bg: string; border: string; label: string }> = {
+  chart:      { bg: 'rgba(59, 130, 246, 0.25)', border: '#3b82f6', label: 'Chart' },
+  text:       { bg: 'rgba(16, 185, 129, 0.2)',  border: '#10b981', label: 'Text' },
+  stat:       { bg: 'rgba(245, 158, 11, 0.25)', border: '#f59e0b', label: 'Stat' },
+  background: { bg: 'rgba(139, 92, 246, 0.15)', border: '#8b5cf6', label: 'BG' },
+  decoration: { bg: 'rgba(236, 72, 153, 0.15)', border: '#ec4899', label: 'Deco' },
+}
+
+// Zone type → icon mapping
+const ZONE_ICONS: Record<string, React.ReactNode> = {
+  chart: <BarChart3 className="w-3 h-3" />,
+  text: <Type className="w-3 h-3" />,
+  stat: <Hash className="w-3 h-3" />,
+  background: <Image className="w-3 h-3" />,
+  decoration: <Shapes className="w-3 h-3" />,
+}
+
+// Category badge colors
+const CATEGORY_COLORS: Record<string, string> = {
+  infographic:  'bg-purple-500/20 text-purple-400 border-purple-500/30',
+  social:       'bg-pink-500/20 text-pink-400 border-pink-500/30',
+  report:       'bg-blue-500/20 text-blue-400 border-blue-500/30',
+  presentation: 'bg-amber-500/20 text-amber-400 border-amber-500/30',
+  template:     'bg-cyan-500/20 text-cyan-400 border-cyan-500/30',
+}
+
+interface TemplateRow {
+  id: string
+  name: string
+  description: string | null
+  category: string
+  skeleton: any
+  dimensions: { width: number; height: number; aspect: string; label: string }
+  tags: string[]
+  is_official: boolean
+  is_public: boolean
+  sort_order: number
+  created_at: string
+}
 
 export default function AdminTemplatesPage() {
   const { user, sessionVerified } = useAuth()
   const router = useRouter()
-  const [templates, setTemplates] = useState<TemplateLayout[]>([])
+  const [templates, setTemplates] = useState<TemplateRow[]>([])
   const [isLoading, setIsLoading] = useState(true)
-  const { setDraftTemplate } = useTemplateStore()
-
-  // For deletion
+  const [isSeeding, setIsSeeding] = useState(false)
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const [templateToDelete, setTemplateToDelete] = useState<string | null>(null)
+  const [filter, setFilter] = useState<string>('all')
 
   useEffect(() => {
     if (!sessionVerified) return
@@ -36,21 +80,9 @@ export default function AdminTemplatesPage() {
   const fetchTemplates = async () => {
     try {
       setIsLoading(true)
-      const res = await dataService.getTemplates(true)
+      const res = await dataService.getFormats()
       if (res.error) throw new Error(res.error)
-
-      // Parse database rows into flat TemplateLayout structure
-      const parsedTemplates = (res.data || []).map((t: any) => ({
-        ...t.template_structure,
-        id: t.id,
-        name: t.name,
-        description: t.description,
-        is_official: t.is_official,
-        isCloudTemplate: true,
-        isCustom: true
-      }))
-
-      setTemplates(parsedTemplates)
+      setTemplates(res.data || [])
     } catch (err) {
       console.error("Failed to fetch templates:", err)
       toast.error("Failed to load templates")
@@ -59,23 +91,42 @@ export default function AdminTemplatesPage() {
     }
   }
 
+  const handleSeedDefaults = async () => {
+    try {
+      setIsSeeding(true)
+      const templatesToSeed = defaultFormats.map(f => ({
+        name: f.name,
+        description: f.description,
+        category: f.category,
+        skeleton: f,  // Store the entire FormatSkeleton as the skeleton JSONB
+        dimensions: f.dimensions,
+        tags: f.tags,
+        isOfficial: true,
+        isPublic: true,
+        sortOrder: f.sortOrder || 0
+      }))
+      const res = await dataService.bulkCreateFormats(templatesToSeed)
+      if (res.error) throw new Error(res.error)
+      toast.success(`${res.data?.count || templatesToSeed.length} templates seeded successfully!`)
+      fetchTemplates()
+    } catch (err: any) {
+      console.error("Failed to seed templates:", err)
+      toast.error(err.message || "Failed to seed templates")
+    } finally {
+      setIsSeeding(false)
+    }
+  }
+
   const handlePushOfficial = async (id: string, isOfficial: boolean) => {
     try {
-      const res = await dataService.setTemplateOfficial(id, isOfficial)
+      const res = await dataService.setFormatOfficial(id, isOfficial)
       if (res.error) throw new Error(res.error)
-
       toast.success(isOfficial ? "Template pushed globally!" : "Template removed from global scope")
-      fetchTemplates() // Reload list
+      fetchTemplates()
     } catch (err) {
       console.error("Failed to update template status:", err)
       toast.error("Failed to update official status")
     }
-  }
-
-  const handleEdit = (template: TemplateLayout) => {
-    // template is already parsed correctly in fetchTemplates
-    setDraftTemplate({ ...template, isCustom: true })
-    router.push('/admin/templates/custom-template')
   }
 
   const handleDeleteClick = (id: string) => {
@@ -86,9 +137,8 @@ export default function AdminTemplatesPage() {
   const confirmDelete = async () => {
     if (!templateToDelete) return
     try {
-      const res = await dataService.deleteTemplate(templateToDelete)
+      const res = await dataService.deleteFormat(templateToDelete)
       if (res.error) throw new Error(res.error)
-
       toast.success("Template deleted")
       fetchTemplates()
     } catch (err: any) {
@@ -100,11 +150,9 @@ export default function AdminTemplatesPage() {
     }
   }
 
-  const createNewTemplate = () => {
-    // Clear draft and let the builder initialize a new one
-    useTemplateStore.getState().clearDraft()
-    router.push('/admin/templates/custom-template')
-  }
+  // Filter templates by category
+  const filteredTemplates = filter === 'all' ? templates : templates.filter(t => t.category === filter)
+  const categories = ['all', ...new Set(templates.map(t => t.category))]
 
   if (!sessionVerified) {
     return (
@@ -124,7 +172,8 @@ export default function AdminTemplatesPage() {
   return (
     <div className="min-h-screen bg-black text-gray-100 p-4 pt-6">
       <div className="px-2 mx-auto">
-        <div className="flex justify-between items-center mb-4">
+        {/* Header */}
+        <div className="flex justify-between items-start mb-6">
           <div className="flex items-center gap-3">
             <button
               onClick={() => router.push('/admin')}
@@ -134,148 +183,92 @@ export default function AdminTemplatesPage() {
               <ArrowLeft className="w-5 h-5" />
             </button>
             <div>
-              <h1 className="text-2xl font-bold bg-gradient-to-r from-purple-400 to-blue-400 bg-clip-text text-transparent">
-                Global Template Manager
+              <h1 className="text-2xl font-bold bg-gradient-to-r from-orange-400 to-pink-400 bg-clip-text text-transparent">
+                Template Manager
               </h1>
-              <p className="text-gray-400 text-sm mt-0.5">Manage default and official templates for all users</p>
+              <p className="text-gray-400 text-sm mt-0.5">
+                Manage official templates for the chart template gallery
+              </p>
             </div>
           </div>
 
-          <Button onClick={createNewTemplate} className="bg-purple-600 hover:bg-purple-700">
-            <Plus className="w-4 h-4 mr-2" />
-            Create Template
-          </Button>
+          <div className="flex items-center gap-2">
+            {templates.length === 0 && (
+              <Button
+                onClick={handleSeedDefaults}
+                disabled={isSeeding}
+                className="bg-orange-600 hover:bg-orange-700"
+              >
+                <Upload className="w-4 h-4 mr-2" />
+                {isSeeding ? 'Seeding...' : `Seed ${defaultFormats.length} Defaults`}
+              </Button>
+            )}
+            <Button
+              onClick={() => router.push('/admin/templates/create-template')}
+              className="bg-orange-600 hover:bg-orange-700"
+            >
+              <Plus className="w-4 h-4 mr-2" />
+              Create Template
+            </Button>
+          </div>
         </div>
 
+        {/* Category Filter Tabs */}
+        {templates.length > 0 && (
+          <div className="flex gap-2 mb-5 flex-wrap">
+            {categories.map(cat => (
+              <button
+                key={cat}
+                onClick={() => setFilter(cat)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all capitalize ${
+                  filter === cat
+                    ? 'bg-orange-500/20 text-orange-400 border border-orange-500/40'
+                    : 'bg-gray-900 text-gray-400 border border-gray-800 hover:border-gray-700'
+                }`}
+              >
+                {cat} {cat !== 'all' && `(${templates.filter(t => t.category === cat).length})`}
+                {cat === 'all' && ` (${templates.length})`}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Template Grid */}
         {isLoading ? (
           <div className="flex justify-center py-20">
-            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-purple-500" />
+            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" />
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {templates.map(template => (
-              <Card key={template.id} className="bg-gray-900 border-gray-800 flex flex-col hover:border-purple-500/30 transition-colors">
-                <CardContent className="p-3 flex-1 flex flex-col">
-                  <div className="flex justify-between items-start mb-3">
-                    <div className="flex flex-col gap-1.5">
-                      <div className="flex items-center gap-2 text-purple-400">
-                        <LayoutTemplate className="w-5 h-5" />
-                        <h3 className="font-semibold text-lg text-white line-clamp-1">{template.name}</h3>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-gray-800 text-gray-400 border border-gray-700">
-                          {template.width} × {template.height}
-                        </span>
-                      </div>
-                    </div>
-                    {template.is_official && (
-                      <span className="flex items-center text-xs px-2 py-1 rounded-full bg-blue-500/20 text-blue-400 border border-blue-500/30">
-                        <Globe className="w-3 h-3 mr-1" /> Global
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Template Skeleton Preview */}
-                  {(() => {
-                    const containerW = 280;
-                    const containerH = 140;
-                    const scale = Math.min(containerW / template.width, containerH / template.height, 1);
-                    // Calculate a border width that results in roughly 2px visually after scaling
-                    const scaledBorder = Math.max(1, 2 / scale);
-                    
-                    return (
-                      <div className="relative w-full h-40 mb-3 bg-gray-950/50 rounded-md border border-gray-800 overflow-hidden shrink-0 flex items-center justify-center">
-                        <div 
-                          className="relative shadow-sm rounded-sm"
-                          style={{
-                            width: template.width * scale,
-                            height: template.height * scale,
-                            backgroundColor: 'rgba(255,255,255,0.05)',
-                            border: '1px solid rgba(255,255,255,0.1)',
-                          }}
-                        >
-                          {/* Chart Area */}
-                          {template.chartArea && (
-                            <div 
-                              className="absolute bg-blue-500/20"
-                              style={{
-                                left: template.chartArea.x * scale,
-                                top: template.chartArea.y * scale,
-                                width: template.chartArea.width * scale,
-                                height: template.chartArea.height * scale,
-                                border: `2px solid rgba(96, 165, 250, 0.5)`
-                              }}
-                            />
-                          )}
-                          {/* Text Areas */}
-                          {template.textAreas?.map((ta) => (
-                            <div 
-                              key={ta.id}
-                              className="absolute"
-                              style={{
-                                left: ta.position.x * scale,
-                                top: ta.position.y * scale,
-                                width: ta.position.width * scale,
-                                height: ta.position.height * scale,
-                                backgroundColor: ta.type === 'title' ? 'rgba(14,165,233,0.2)' : 
-                                               ta.type === 'heading' ? 'rgba(22,163,74,0.2)' :
-                                               ta.type === 'main' ? 'rgba(234,88,12,0.2)' : 'rgba(124,58,237,0.2)',
-                                border: `2px solid ${
-                                  ta.type === 'title' ? '#0ea5e9' : 
-                                  ta.type === 'heading' ? '#16a34a' :
-                                  ta.type === 'main' ? '#ea580c' : '#7c3aed'
-                                }`,
-                                opacity: ta.visible ? 1 : 0.4
-                              }}
-                            />
-                          ))}
-                        </div>
-                      </div>
-                    );
-                  })()}
-
-                  <p className="text-sm text-gray-400 flex-1 mb-4 line-clamp-2">
-                    {template.description || "No description provided."}
-                  </p>
-
-                  <div className="flex flex-wrap gap-2 mt-auto pt-4 border-t border-gray-800">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="flex-1 bg-gray-800 hover:bg-gray-700 border-gray-700 text-white"
-                      onClick={() => handleEdit(template)}
-                    >
-                      <Edit className="w-4 h-4 mr-2 md:mr-0 lg:mr-2" />
-                      <span className="hidden lg:inline">Edit</span>
-                    </Button>
-
-                    <Button
-                      variant={template.is_official ? "outline" : "default"}
-                      size="sm"
-                      className={`flex-1 ${template.is_official ? "bg-gray-800 hover:bg-gray-700 border-gray-700 text-white" : "bg-blue-600 hover:bg-blue-700 text-white"}`}
-                      onClick={() => handlePushOfficial(template.id, !template.is_official)}
-                    >
-                      <Globe className="w-4 h-4 mr-2 md:mr-0 lg:mr-2" />
-                      <span className="hidden lg:inline">{template.is_official ? "Unpush" : "Push"}</span>
-                    </Button>
-
-                    <Button
-                      variant="destructive"
-                      size="sm"
-                      className="w-10 p-0 flex-shrink-0"
-                      onClick={() => handleDeleteClick(template.id)}
-                    >
-                      <Trash2 className="w-4 h-4 text-white" />
-                    </Button>
-                  </div>
-                </CardContent>
-              </Card>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+            {filteredTemplates.map(template => (
+              <TemplateCard
+                key={template.id}
+                template={template}
+                onPushOfficial={handlePushOfficial}
+                onDelete={handleDeleteClick}
+                onEdit={(id) => router.push(`/admin/templates/create-template?id=${id}`)}
+              />
             ))}
 
-            {templates.length === 0 && (
-              <div className="col-span-full py-12 text-center text-gray-400 bg-gray-900/50 rounded-xl border border-dashed border-gray-800">
-                <LayoutTemplate className="w-12 h-12 mx-auto mb-4 text-gray-600" />
-                <p>No templates found. Create one to get started.</p>
+            {filteredTemplates.length === 0 && (
+              <div className="col-span-full py-16 text-center text-gray-400 bg-gray-900/50 rounded-xl border border-dashed border-gray-800">
+                <Layers className="w-12 h-12 mx-auto mb-4 text-gray-600" />
+                <p className="mb-2">
+                  {templates.length === 0
+                    ? 'No templates found. Seed the defaults to get started.'
+                    : `No templates in "${filter}" category.`}
+                </p>
+                {templates.length === 0 && (
+                  <Button
+                    onClick={handleSeedDefaults}
+                    disabled={isSeeding}
+                    variant="outline"
+                    className="mt-3 border-orange-500/30 text-orange-400 hover:bg-orange-500/10"
+                  >
+                    <Upload className="w-4 h-4 mr-2" />
+                    Seed {defaultFormats.length} Default Templates
+                  </Button>
+                )}
               </div>
             )}
           </div>
@@ -286,12 +279,179 @@ export default function AdminTemplatesPage() {
           onCancel={() => setDeleteConfirmOpen(false)}
           onConfirm={confirmDelete}
           title="Delete Template"
-          description="Are you sure you want to delete this template? This template will be removed from all users if it is official."
+          description="Are you sure? This template will be removed from the gallery for all users if it is official."
           confirmText="Delete"
           cancelText="Cancel"
           variant="destructive"
         />
       </div>
     </div>
+  )
+}
+
+// ============================
+// Template Card Component
+// ============================
+
+function TemplateCard({
+  template,
+  onPushOfficial,
+  onDelete,
+  onEdit,
+}: {
+  template: TemplateRow
+  onPushOfficial: (id: string, isOfficial: boolean) => void
+  onDelete: (id: string) => void
+  onEdit: (id: string) => void
+}) {
+  const skeleton = template.skeleton
+  const zones = skeleton?.zones || []
+  const dims = template.dimensions
+  const palette = skeleton?.colorPalette
+
+  // Calculate scale for skeleton preview
+  const containerW = 260
+  const containerH = 180
+  const scale = Math.min(containerW / dims.width, containerH / dims.height, 1)
+
+  // Count zones by type
+  const zoneCounts: Record<string, number> = {}
+  zones.forEach((z: any) => {
+    zoneCounts[z.type] = (zoneCounts[z.type] || 0) + 1
+  })
+
+  return (
+    <Card className="bg-gray-900 border-gray-800 flex flex-col hover:border-orange-500/30 transition-colors group">
+      <CardContent className="p-3 flex-1 flex flex-col">
+        {/* Header Row */}
+        <div className="flex justify-between items-start mb-2">
+          <div className="flex flex-col gap-1.5 flex-1 min-w-0">
+            <div className="flex items-center gap-2">
+              <Layers className="w-4 h-4 text-orange-400 shrink-0" />
+              <h3 className="font-semibold text-sm text-white truncate">{template.name}</h3>
+            </div>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className={`text-[10px] px-2 py-0.5 rounded-full border capitalize ${CATEGORY_COLORS[template.category] || 'bg-gray-800 text-gray-400 border-gray-700'}`}>
+                {template.category}
+              </span>
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-gray-800 text-gray-400 border border-gray-700 flex items-center gap-1">
+                <Maximize2 className="w-2.5 h-2.5" />
+                {dims.width}×{dims.height}
+              </span>
+              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-gray-800 text-gray-500 border border-gray-700">
+                {getStandardAspectRatio(dims?.width, dims?.height, dims?.aspect)}
+              </span>
+            </div>
+          </div>
+          {template.is_official && (
+            <span className="flex items-center text-[10px] px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-400 border border-blue-500/30 shrink-0 ml-2">
+              <Globe className="w-2.5 h-2.5 mr-1" /> Official
+            </span>
+          )}
+        </div>
+
+        {/* Skeleton Preview */}
+        <div className="relative w-full h-44 mb-2 bg-gray-950/50 rounded-md border border-gray-800 overflow-hidden shrink-0 flex items-center justify-center">
+          <div
+            className="relative rounded-sm overflow-hidden"
+            style={{
+              width: dims.width * scale,
+              height: dims.height * scale,
+              backgroundColor: palette?.background || 'rgba(255,255,255,0.05)',
+              border: '1px solid rgba(255,255,255,0.1)',
+            }}
+          >
+            {/* Render each zone as a colored placeholder */}
+            {zones
+              .filter((z: any) => z.position)
+              .map((zone: any) => {
+                const colors = ZONE_COLORS[zone.type] || ZONE_COLORS.decoration
+                return (
+                  <div
+                    key={zone.id}
+                    className="absolute flex items-center justify-center text-[8px] font-medium"
+                    style={{
+                      left: zone.position.x * scale,
+                      top: zone.position.y * scale,
+                      width: zone.position.width * scale,
+                      height: zone.position.height * scale,
+                      backgroundColor: colors.bg,
+                      borderColor: colors.border,
+                      borderWidth: 1,
+                      borderStyle: 'solid',
+                      color: colors.border,
+                      overflow: 'hidden',
+                    }}
+                    title={`${zone.type}: ${zone.role || zone.subtype || zone.id}`}
+                  >
+                    {zone.position.width * scale > 30 && zone.position.height * scale > 15 && (
+                      <span className="truncate px-0.5 opacity-80">
+                        {zone.role || zone.subtype || zone.type}
+                      </span>
+                    )}
+                  </div>
+                )
+              })}
+          </div>
+        </div>
+
+        {/* Zone Summary */}
+        <div className="flex gap-1.5 flex-wrap mb-2">
+          {Object.entries(zoneCounts).map(([type, count]) => {
+            const colors = ZONE_COLORS[type] || ZONE_COLORS.decoration
+            return (
+              <span
+                key={type}
+                className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded border"
+                style={{
+                  backgroundColor: colors.bg,
+                  borderColor: colors.border + '40',
+                  color: colors.border
+                }}
+              >
+                {ZONE_ICONS[type]}
+                {count}
+              </span>
+            )
+          })}
+        </div>
+
+        {/* Actions */}
+        <div className="flex gap-2 mt-auto pt-3 border-t border-gray-800">
+          <Button
+            variant="outline"
+            size="sm"
+            className="flex-1 text-xs bg-gray-800 hover:bg-gray-700 border-gray-700 text-white"
+            onClick={() => onEdit(template.id)}
+          >
+            <Edit className="w-3.5 h-3.5 mr-1.5" />
+            Edit
+          </Button>
+
+          <Button
+            variant={template.is_official ? "outline" : "default"}
+            size="sm"
+            className={`flex-1 text-xs ${
+              template.is_official
+                ? "bg-gray-800 hover:bg-gray-700 border-gray-700 text-white"
+                : "bg-blue-600 hover:bg-blue-700 text-white"
+            }`}
+            onClick={() => onPushOfficial(template.id, !template.is_official)}
+          >
+            <Globe className="w-3.5 h-3.5 mr-1.5" />
+            {template.is_official ? "Unpush" : "Push Global"}
+          </Button>
+
+          <Button
+            variant="destructive"
+            size="sm"
+            className="w-9 p-0 flex-shrink-0"
+            onClick={() => onDelete(template.id)}
+          >
+            <Trash2 className="w-3.5 h-3.5 text-white" />
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
   )
 }

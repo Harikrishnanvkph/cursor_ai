@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { checkContentSafety } from '@/lib/safety/content-filter';
+import { checkContentSafety, isDisallowedContent } from '@/lib/safety/content-filter';
 import { guardApiRoute, clampInt, fetchWithTimeout } from '@/lib/utils/api-route-guard';
 
 const PEXELS_API_KEY = process.env.PEXELS_API_KEY || '';
@@ -67,7 +67,12 @@ export async function GET(request: Request) {
     }
 
     const data = await res.json();
-    return NextResponse.json(data, {
+    const rawPhotos: any[] = Array.isArray(data?.photos) ? data.photos : [];
+    const safePhotos = rawPhotos.filter((photo: any) => {
+      const text = `${photo?.alt || ''} ${photo?.photographer || ''} ${photo?.url || ''}`;
+      return !isDisallowedContent(text);
+    });
+    return NextResponse.json({ ...data, photos: safePhotos }, {
       headers: { 'Cache-Control': 'private, max-age=300' },
     });
   } catch (error: any) {

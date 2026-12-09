@@ -343,12 +343,15 @@ const syncShapesToActiveStore = (shapes: DecorationShape[]) => {
           
           const temporal = useChartStore.temporal?.getState();
           if (temporal) temporal.pause();
-          useChartStore.setState({
-            chartConfig: newConfig,
-            chartData: newChartData,
-            singleModeData: newChartData
-          });
-          if (temporal) temporal.resume();
+          try {
+            useChartStore.setState({
+              chartConfig: newConfig,
+              chartData: newChartData,
+              singleModeData: newChartData
+            });
+          } finally {
+            if (temporal) temporal.resume();
+          }
         }
       } else if (chartMode === 'grouped') {
         const activeGroup = groups.find((g: any) => g.id === activeGroupId);
@@ -373,13 +376,16 @@ const syncShapesToActiveStore = (shapes: DecorationShape[]) => {
           
           const temporal = useChartStore.temporal?.getState();
           if (temporal) temporal.pause();
-          useChartStore.setState({
-            chartConfig: newConfig,
-            groups: newGroups,
-            chartData: newChartData,
-            groupedModeData: newChartData
-          });
-          if (temporal) temporal.resume();
+          try {
+            useChartStore.setState({
+              chartConfig: newConfig,
+              groups: newGroups,
+              chartData: newChartData,
+              groupedModeData: newChartData
+            });
+          } finally {
+            if (temporal) temporal.resume();
+          }
         }
       }
     } catch (e) {

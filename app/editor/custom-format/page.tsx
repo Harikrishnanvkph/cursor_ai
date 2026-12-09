@@ -40,15 +40,15 @@ function UserCustomFormatContent() {
       try {
         const res = await dataService.getFormat(editId)
         if (res.error) throw new Error(res.error)
-        if (!res.data) throw new Error('Format not found or you do not have access to it.')
+        if (!res.data) throw new Error('Template not found or you do not have access to it.')
         if (!cancelled) {
           setEditFormat(res.data)
         }
       } catch (err: any) {
-        console.error('Failed to load format for editing:', err)
+        console.error('Failed to load template for editing:', err)
         if (!cancelled) {
           setEditFormat(null)
-          setLoadError(err?.message || 'Failed to load custom format.')
+          setLoadError(err?.message || 'Failed to load custom template.')
         }
       } finally {
         if (!cancelled) {
@@ -70,7 +70,7 @@ function UserCustomFormatContent() {
       <div className="min-h-screen bg-gray-950 flex items-center justify-center">
         <div className="flex items-center gap-3">
           <div className="h-5 w-5 rounded-full border-2 border-orange-500 border-t-transparent animate-spin" />
-          <span className="text-sm text-gray-400">Loading format...</span>
+          <span className="text-sm text-gray-400">Loading template...</span>
         </div>
       </div>
     )
@@ -80,7 +80,7 @@ function UserCustomFormatContent() {
     return (
       <div className="min-h-screen bg-gray-950 flex items-center justify-center p-4">
         <div className="max-w-md w-full rounded-xl border border-gray-800 bg-gray-900 p-6 text-center space-y-4 shadow-2xl">
-          <h2 className="text-base font-semibold text-white">Unable to Load Format</h2>
+          <h2 className="text-base font-semibold text-white">Unable to Load Template</h2>
           <p className="text-xs text-red-400 break-words">{loadError}</p>
           <div className="flex items-center justify-center gap-2 pt-1">
             <button
@@ -117,7 +117,7 @@ export default function UserCustomFormatPage() {
         <div className="min-h-screen bg-gray-950 flex items-center justify-center">
           <div className="flex items-center gap-3">
             <div className="h-5 w-5 rounded-full border-2 border-orange-500 border-t-transparent animate-spin" />
-            <span className="text-sm text-gray-400">Loading format builder...</span>
+            <span className="text-sm text-gray-400">Loading template builder...</span>
           </div>
         </div>
       }

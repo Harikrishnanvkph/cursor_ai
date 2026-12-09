@@ -134,7 +134,7 @@ export function collectAllChartFonts(chartConfig: any, chartData?: any, shapes?:
  * Generates Google Fonts <link> tags for any external web fonts found.
  */
 export function generateGoogleFontHeadTags(fontNames: string[]): string {
-  const googleFonts = new Set<string>();
+  const googleFonts = new Map<string, number[] | undefined>();
 
   fontNames.forEach(rawName => {
     const cleaned = cleanFontFamilyName(rawName);
@@ -148,16 +148,21 @@ export function generateGoogleFontHeadTags(fontNames: string[]): string {
       return; // System font confirmed
     }
 
-    // Google font name
+    // Google font name + exact registered weights (prevents 400 errors on single-weight fonts)
     const gName = registered?.googleFontName || cleaned;
-    googleFonts.add(gName);
+    if (!googleFonts.has(gName)) {
+      googleFonts.set(gName, registered?.weights);
+    }
   });
 
   if (googleFonts.size === 0) return '';
 
-  const links = Array.from(googleFonts).map(name => {
+  const links = Array.from(googleFonts.entries()).map(([name, weights]) => {
     const encoded = encodeURIComponent(name).replace(/%20/g, '+');
-    return `    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=${encoded}:wght@300;400;500;600;700;800;900&display=swap">`;
+    const weightSpec = Array.isArray(weights) && weights.length > 0
+      ? `:wght@${[...new Set(weights)].sort((a, b) => a - b).join(';')}`
+      : '';
+    return `    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=${encoded}${weightSpec}&display=swap">`;
   });
 
   return `    <!-- Google Fonts Preconnect & Stylesheets -->\n    <link rel="preconnect" href="https://fonts.googleapis.com">\n    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>\n${links.join('\n')}`;

@@ -1,6 +1,7 @@
 import type { Chart } from "chart.js"
 import type { SupportedChartType, PointImageConfig } from "../chart-store"
 import { getProxiedImageUrl } from "../utils/image-proxy-utils"
+import { fetchCorsSafeDataUri, isInlineOrBlobUrl } from "../utils/cors-image-loader"
 
 // Global state for drag handling
 const dragState = {
@@ -104,8 +105,6 @@ function calculateCalloutPosition(chart: any, datasetIndex: number, pointIndex: 
 interface ImageCacheEntry {
     img: HTMLImageElement;
     status: 'loading' | 'loaded' | 'error';
-    retriedWithoutCors: boolean;
-    retriedRaw: boolean;
 }
 
 const globalImageCache = new Map<string, ImageCacheEntry>();
@@ -161,13 +160,13 @@ function getOrLoadImage(imageUrl: string): HTMLImageElement | null {
 
     const proxiedUrl = getProxiedImageUrl(imageUrl);
     const img = new Image();
-    img.crossOrigin = "anonymous";
+    if (!isInlineOrBlobUrl(proxiedUrl)) {
+        img.crossOrigin = "anonymous";
+    }
 
     const newEntry: ImageCacheEntry = {
         img,
         status: 'loading',
-        retriedWithoutCors: false,
-        retriedRaw: false,
     };
     globalImageCache.set(imageUrl, newEntry);
 
@@ -176,59 +175,44 @@ function getOrLoadImage(imageUrl: string): HTMLImageElement | null {
         scheduleGlobalRedraw();
     };
 
+    let retriedCorsFallback = false;
     const onImageError = () => {
-        // Step 1: Retry without crossOrigin (in case external host / proxy lacks CORS headers)
-        if (!newEntry.retriedWithoutCors) {
-            newEntry.retriedWithoutCors = true;
-            const noCorsImg = new Image();
-            newEntry.img = noCorsImg;
+        // Retry strictly through CORS-safe fetch (bypassing poisoned HTTP cache and falling
+        // back to the backend proxy -> inline data URI). Never draw a non-CORS cross-origin
+        // image onto the chart canvas, as that permanently taints it and breaks image export.
+        if (retriedCorsFallback || isInlineOrBlobUrl(imageUrl)) {
+            newEntry.status = 'error';
+            scheduleGlobalRedraw();
+            return;
+        }
+        retriedCorsFallback = true;
 
-            noCorsImg.onload = () => {
+        void fetchCorsSafeDataUri(imageUrl).then((dataUri) => {
+            if (!dataUri) {
+                console.warn(`[UniversalImagePlugin] Failed CORS-safe image load for URL: ${imageUrl}`);
+                newEntry.status = 'error';
+                scheduleGlobalRedraw();
+                return;
+            }
+
+            const safeImg = new Image();
+            newEntry.img = safeImg;
+            safeImg.onload = () => {
                 newEntry.status = 'loaded';
                 scheduleGlobalRedraw();
             };
-
-            noCorsImg.onerror = () => {
-                // Step 2: Retry with raw original URL if proxiedUrl was different
-                if (!newEntry.retriedRaw && proxiedUrl !== imageUrl) {
-                    newEntry.retriedRaw = true;
-                    const rawImg = new Image();
-                    newEntry.img = rawImg;
-
-                    rawImg.onload = () => {
-                        newEntry.status = 'loaded';
-                        scheduleGlobalRedraw();
-                    };
-
-                    rawImg.onerror = () => {
-                        console.warn(`[UniversalImagePlugin] All attempts failed to load image at URL: ${imageUrl}`);
-                        newEntry.status = 'error';
-                        scheduleGlobalRedraw();
-                    };
-
-                    rawImg.src = imageUrl;
-
-                    if (rawImg.complete && rawImg.naturalWidth > 0) {
-                        newEntry.status = 'loaded';
-                        scheduleGlobalRedraw();
-                    }
-                } else {
-                    console.warn(`[UniversalImagePlugin] Failed to load image at URL: ${imageUrl}`);
-                    newEntry.status = 'error';
-                    scheduleGlobalRedraw();
-                }
+            safeImg.onerror = () => {
+                console.warn(`[UniversalImagePlugin] Failed decoding data URI for URL: ${imageUrl}`);
+                newEntry.status = 'error';
+                scheduleGlobalRedraw();
             };
+            safeImg.src = dataUri;
 
-            noCorsImg.src = proxiedUrl;
-
-            if (noCorsImg.complete && noCorsImg.naturalWidth > 0) {
+            if (safeImg.complete && safeImg.naturalWidth > 0) {
                 newEntry.status = 'loaded';
                 scheduleGlobalRedraw();
             }
-        } else {
-            newEntry.status = 'error';
-            scheduleGlobalRedraw();
-        }
+        });
     };
 
     img.onload = onImageLoaded;
@@ -349,8 +333,8 @@ export const universalImagePlugin = {
 
         const handleMouseDown = (event: MouseEvent) => {
             const rect = canvas.getBoundingClientRect()
-            const scaleX = canvas.width / rect.width
-            const scaleY = canvas.height / rect.height
+            const scaleX = (chart.width || rect.width) / rect.width
+            const scaleY = (chart.height || rect.height) / rect.height
             const x = (event.clientX - rect.left) * scaleX
             const y = (event.clientY - rect.top) * scaleY
 
@@ -417,8 +401,8 @@ export const universalImagePlugin = {
             }
 
             const rect = canvas.getBoundingClientRect()
-            const scaleX = canvas.width / rect.width
-            const scaleY = canvas.height / rect.height
+            const scaleX = (chart.width || rect.width) / rect.width
+            const scaleY = (chart.height || rect.height) / rect.height
             const x = (event.clientX - rect.left) * scaleX
             const y = (event.clientY - rect.top) * scaleY
 
@@ -505,8 +489,8 @@ export const universalImagePlugin = {
             if (!hasCallouts) return
             const touch = event.touches[0]
             const rect = canvas.getBoundingClientRect()
-            const scaleX = canvas.width / rect.width
-            const scaleY = canvas.height / rect.height
+            const scaleX = rect.width ? (chart.width || rect.width) / rect.width : 1
+            const scaleY = rect.height ? (chart.height || rect.height) / rect.height : 1
             const x = (touch.clientX - rect.left) * scaleX
             const y = (touch.clientY - rect.top) * scaleY
 
@@ -548,8 +532,8 @@ export const universalImagePlugin = {
             if (!dragState.isDragging || event.touches.length !== 1) return
             const touch = event.touches[0]
             const rect = canvas.getBoundingClientRect()
-            const scaleX = canvas.width / rect.width
-            const scaleY = canvas.height / rect.height
+            const scaleX = rect.width ? (chart.width || rect.width) / rect.width : 1
+            const scaleY = rect.height ? (chart.height || rect.height) / rect.height : 1
             const x = (touch.clientX - rect.left) * scaleX
             const y = (touch.clientY - rect.top) * scaleY
 

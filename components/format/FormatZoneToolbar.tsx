@@ -16,6 +16,7 @@ import { DataBindingPopover } from "@/components/data-binding"
 import { expressionToConfig, hasBindingTokens, resolveTemplateString, useLiveChartBindingContext } from "@/lib/data-binding"
 import { useCanvasOverlay } from "@/components/shared/canvas-overlay-context"
 import { toast } from "sonner"
+import { useShallow } from "zustand/react/shallow"
 
 function appendBindingToken(current: string, expression: string): string {
   const trimmed = current.trim()
@@ -64,7 +65,7 @@ export function FormatZoneToolbar({
     openRichEditor,
     editingZoneId,
     setEditingZoneId
-  } = useFormatGalleryStore()
+  } = useFormatGalleryStore(useShallow((s) => ({ formats: s.formats, userFormats: s.userFormats, selectedFormatSnapshot: s.selectedFormatSnapshot, selectedFormatId: s.selectedFormatId, contentPackage: s.contentPackage, setContentPackage: s.setContentPackage, updateZoneStyle: s.updateZoneStyle, updateZoneContent: s.updateZoneContent, updateZoneProps: s.updateZoneProps, openRichEditor: s.openRichEditor, editingZoneId: s.editingZoneId, setEditingZoneId: s.setEditingZoneId })))
 
   const liveBindingContext = useLiveChartBindingContext()
   const overlay = useCanvasOverlay()

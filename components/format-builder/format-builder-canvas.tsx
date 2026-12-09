@@ -7,7 +7,6 @@ import { AlignHorizontalJustifyStart, Copy, CopyPlus, Database, EyeOff, ImageIco
 import { toast } from 'sonner'
 import { useFormatBuilder } from './format-builder-context'
 import { ZONE_COLORS, getSelectionGroupMeta, getZoneLabel, getZoneZIndex, computeFormulaLayout, normalizeMarqueeDrag, collectMarqueeMatches, type ZoneLayerAction } from './format-builder-utils'
-import { ZoneFloatingToolbar } from './zone-floating-toolbar'
 import type { FormatZone, BaseZone } from '@/lib/format-types'
 import { useDecorationStore, applyShapeLayerOrder, type DecorationShape, type EditorMode } from '@/lib/stores/decoration-store'
 import { DecorationShapeRenderer } from '@/components/decorations/DecorationShapeRenderer'
@@ -169,7 +168,6 @@ export function FormatBuilderCanvas() {
     ensureZoneFontsLoaded(skeleton.zones)
   }, [skeleton.zones])
   const skipNextZoneClearRef = suppressNextZoneClearRef
-  const [isZoneInteracting, setIsZoneInteracting] = React.useState(false)
   const [zoneContextMenu, setZoneContextMenu] = React.useState<{
     zoneId: string
     x: number
@@ -1198,12 +1196,10 @@ export function FormatBuilderCanvas() {
                     clearContextMenus()
                   }}
                   onInteractionStart={() => {
-                    setIsZoneInteracting(true)
                     commitZoneHistory()
                     zoneSnapIndexRef.current = buildUnifiedSnapIndex(new Set([zone.id]))
                   }}
                   onInteractionEnd={() => {
-                    setIsZoneInteracting(false)
                     endSmartGuideGesture()
                   }}
                   snapRect={(rawRect, mode, modifiers) => {
@@ -1524,29 +1520,6 @@ export function FormatBuilderCanvas() {
               onShapeContextMenu={openShapeContextMenu}
             />
           </CanvasOverlayProvider>
-
-          {selectedZone &&
-            selectedZone.type !== 'background' &&
-            selectedZone.visible !== false &&
-            selectedZoneIds.length <= 1 &&
-            selectedShapeIds.length === 0 &&
-            !activeGroupId &&
-            !panMode &&
-            !marqueeMode && (
-              <ZoneFloatingToolbar
-                zone={selectedZone}
-                zoom={scale}
-                canvasWidth={dims.width}
-                overlayContainer={overlayEl}
-                isInteracting={isZoneInteracting}
-                onToggleLock={toggleZoneLock}
-                onToggleVisibility={toggleZoneVisibility}
-                onDuplicate={duplicateZone}
-                onDuplicateIncrementRank={duplicateZoneIncrementRank}
-                onReorderLayer={reorderZoneLayer}
-                onDelete={deleteZone}
-              />
-            )}
 
           </div>
           {/* Isolated smart alignment & distance guide overlay (never clipped by canvas overflow-hidden) */}

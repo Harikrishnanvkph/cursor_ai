@@ -137,6 +137,7 @@ export default function PublicChartPage() {
   const handleDownloadPNG = async () => {
     if (!conversation?.snapshot) return
 
+    let chart: ChartJS | null = null
     try {
       const canvas = document.createElement("canvas")
       canvas.width = 1920
@@ -149,7 +150,7 @@ export default function PublicChartPage() {
       }
 
       const resolvedType = chartTypeMapping[conversation.snapshot.chart_type as SupportedChartType] || conversation.snapshot.chart_type;
-      const chart = new ChartJS(ctx, {
+      chart = new ChartJS(ctx, {
         type: resolvedType as any,
         data: {
           ...conversation.snapshot.chart_data,
@@ -167,27 +168,27 @@ export default function PublicChartPage() {
 
       await new Promise(resolve => setTimeout(resolve, 500))
 
-      canvas.toBlob((blob) => {
-        if (!blob) {
-          toast.error("Failed to generate image")
-          return
-        }
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve))
+      if (!blob) {
+        toast.error("Failed to generate image")
+        return
+      }
 
-        const url = URL.createObjectURL(blob)
-        const a = document.createElement("a")
-        a.href = url
-        a.download = `${conversation.title.replace(/[^a-z0-9]/gi, '_')}.png`
-        document.body.appendChild(a)
-        a.click()
-        document.body.removeChild(a)
-        URL.revokeObjectURL(url)
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement("a")
+      a.href = url
+      a.download = `${conversation.title.replace(/[^a-z0-9]/gi, '_')}.png`
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+      URL.revokeObjectURL(url)
 
-        chart.destroy()
-        toast.success("PNG downloaded successfully!")
-      })
+      toast.success("PNG downloaded successfully!")
     } catch (error) {
       console.error("Download error:", error)
       toast.error("Failed to download PNG")
+    } finally {
+      chart?.destroy()
     }
   }
 
@@ -197,11 +198,30 @@ export default function PublicChartPage() {
     try {
       toast.loading("Preparing HTML export...", { id: "html-export" })
 
+      const inferredMode = conversation.snapshot.chart_data?.datasets?.some(
+        (ds: any) => ds?.mode === 'grouped' || Boolean(ds?.groupId)
+      )
+        ? 'grouped'
+        : 'single'
+      const decorationShapes = Array.isArray(conversation.snapshot.chart_config?.decorationShapes)
+        ? conversation.snapshot.chart_config.decorationShapes
+        : []
+
       const { downloadChartAsHTML } = await import("@/lib/html-exporter")
-      await downloadChartAsHTML({
+      const exportResult = await downloadChartAsHTML({
         title: conversation.title,
-        fileName: `${conversation.title.replace(/[^a-z0-9]/gi, '_')}.html`
+        fileName: `${conversation.title.replace(/[^a-z0-9]/gi, '_')}.html`,
+        chartDataOverride: conversation.snapshot.chart_data,
+        chartConfigOverride: conversation.snapshot.chart_config,
+        chartTypeOverride: conversation.snapshot.chart_type as SupportedChartType,
+        chartModeOverride: inferredMode,
+        decorationShapesOverride: decorationShapes,
       })
+
+      if (exportResult && !exportResult.success) {
+        toast.error("Failed to generate HTML", { id: "html-export" })
+        return
+      }
 
       toast.success("HTML downloaded successfully!", { id: "html-export" })
     } catch (error) {
@@ -301,7 +321,7 @@ export default function PublicChartPage() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
           {/* Brand */}
           <Link href="/" className="flex items-center gap-2.5 group shrink-0">
-            <Image src="/logo.png" alt="Logo" width={28} height={28} className="rounded-lg" />
+            <Image src="/svg/aichartor-icon-top-rounded.svg" alt="Logo" width={28} height={28} className="rounded-lg invert" />
             <span className="text-sm font-semibold text-slate-200 group-hover:text-white transition-colors">
               ChartAI
             </span>

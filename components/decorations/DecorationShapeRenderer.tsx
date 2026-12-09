@@ -512,8 +512,6 @@ const ShapeSVG = React.memo(function ShapeSVGComponent({
       else if (res.missingRecord && shape.missingBehavior === 'hide') isColorHiddenByMissing = true
     }
   }
-  if (isColorHiddenByMissing && readOnly) return null
-
   const fill = isLineLike(type) ? 'none' : fillColor
   const opacity = fillOpacity / 100
   const dash = getStrokeDasharray(strokeStyle, shape.strokeDashPattern)
@@ -530,7 +528,7 @@ const ShapeSVG = React.memo(function ShapeSVGComponent({
           const newH = el.offsetHeight + 8
           const currentShape = useDecorationStore.getState().shapes.find(s => s.id === shape.id)
           if (currentShape && (Math.abs(currentShape.width - newW) > 1 || Math.abs(currentShape.height - newH) > 1)) {
-            useDecorationStore.getState().updateShape(shape.id, { width: newW, height: newH })
+            useDecorationStore.getState().updateShape(shape.id, { width: newW, height: newH }, true)
           }
         }
       })
@@ -538,6 +536,8 @@ const ShapeSVG = React.memo(function ShapeSVGComponent({
       return () => observer.disconnect()
     }
   }, [shape.id, type, shape.autoSize])
+
+  if (isColorHiddenByMissing && readOnly) return null
 
   const commonProps = {
     stroke: strokeColor,
@@ -837,12 +837,6 @@ const ShapeSVG = React.memo(function ShapeSVGComponent({
               height={isAutoSized ? Math.max(2000, h) : Math.max(0, h - 8)}
               style={{ overflow: isAutoSized ? 'visible' : 'hidden', pointerEvents: 'none' }}
             >
-              <style>{`
-                .deco-textbox-content p, .deco-textbox-content div { margin: 0; padding: 0; }
-                .deco-textbox-content ul { list-style-type: disc; padding-left: 16px; margin: 2px 0; }
-                .deco-textbox-content ol { list-style-type: decimal; padding-left: 16px; margin: 2px 0; }
-                .deco-textbox-content li { margin-bottom: 1px; }
-              `}</style>
               <div
                 ref={contentRef}
                 className="deco-textbox-content"
@@ -1044,23 +1038,13 @@ const ShapeSVG = React.memo(function ShapeSVGComponent({
           <rect x={x} y={y} width={w} height={h} fill="transparent" stroke="none" />
           {resolvedSvg && (
             <foreignObject x={x} y={y} width={w} height={h}>
-              <style>{`
-                .deco-svg-container-${shape.id} svg {
-                  width: 100% !important;
-                  height: 100% !important;
-                  max-width: 100% !important;
-                  max-height: 100% !important;
-                  overflow: visible !important;
-                  ${activeColor ? `color: ${activeColor} !important;` : ''}
-                }
-              `}</style>
               <div
-                className={`deco-svg-container-${shape.id}`}
+                className={activeColor ? 'deco-svg-container deco-svg-colored' : 'deco-svg-container'}
                 style={{
                   width: '100%', height: '100%',
                   pointerEvents: 'none' as const,
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  ...(activeColor ? { color: activeColor } : {}),
+                  ...(activeColor ? { ['--deco-svg-color' as any]: activeColor, color: activeColor } : {}),
                 }}
                 dangerouslySetInnerHTML={{ __html: sanitizeSVG(resolvedSvg) }}
               />
@@ -2407,7 +2391,7 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
     if (!html.trim() && !html.includes('<img')) {
       useDecorationStore.getState().removeShape(editingShapeId)
     } else {
-      updateShape(editingShapeId, { text: html })
+      updateShape(editingShapeId, { text: sanitizeHTML(html) })
     }
     setEditingShapeId(null)
   }, [editingShapeId, updateShape])
@@ -2717,6 +2701,7 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
           const effectiveZoom = zoom < 1.0 ? Math.max(0.01, Math.sqrt(zoom)) : zoom
           return (
             <rect
+              data-export-ignore="true"
               x={hb.x - 3 / effectiveZoom} y={hb.y - 3 / effectiveZoom}
               width={hb.width + 6 / effectiveZoom} height={hb.height + 6 / effectiveZoom}
               fill="none" stroke="#f59e0b" strokeWidth={2 / effectiveZoom} strokeDasharray={`${4 / effectiveZoom},${3 / effectiveZoom}`}
@@ -2878,8 +2863,8 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
         return (
           <g style={{ pointerEvents: 'auto' }} data-export-ignore="true">
             {/* ── Elements outside rotation ────────────────── */}
-            {/* Toolbar — stays horizontal, correctly positioned outside bounds, invisible during drag/rotate. */}
-            {!dragState && (
+            {/* Toolbar — in blueprintMode (Custom Format), only shown while inline-editing text; Chart Editor keeps full bar. */}
+            {!dragState && (!blueprintMode || editingShapeId === selectedShape.id) && (
               <DecorationToolbar
                 shapeId={selectedShape.id}
                 x={toolbarXPosition}
@@ -3039,7 +3024,7 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
         const mw = Math.abs(marqueeState.currentX - marqueeState.startX)
         const mh = Math.abs(marqueeState.currentY - marqueeState.startY)
         return (
-          <g pointerEvents="none">
+          <g pointerEvents="none" data-export-ignore="true">
             {/* Fill */}
             <rect
               x={mx} y={my} width={mw} height={mh}
@@ -3060,20 +3045,20 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
 
       {/* Snap Guides */}
       {!readOnly && snapGuides.x !== null && (
-        <line x1={snapGuides.x} y1={0} x2={snapGuides.x} y2={containerHeight} stroke="#ec4899" strokeWidth={1} strokeDasharray="4,4" pointerEvents="none" opacity={0.6} />
+        <line data-export-ignore="true" x1={snapGuides.x} y1={0} x2={snapGuides.x} y2={containerHeight} stroke="#ec4899" strokeWidth={1} strokeDasharray="4,4" pointerEvents="none" opacity={0.6} />
       )}
       {!readOnly && snapGuides.y !== null && (
-        <line x1={0} y1={snapGuides.y} x2={containerWidth} y2={snapGuides.y} stroke="#ec4899" strokeWidth={1} strokeDasharray="4,4" pointerEvents="none" opacity={0.6} />
+        <line data-export-ignore="true" x1={0} y1={snapGuides.y} x2={containerWidth} y2={snapGuides.y} stroke="#ec4899" strokeWidth={1} strokeDasharray="4,4" pointerEvents="none" opacity={0.6} />
       )}
 
       {/* Node Snap Guide Indicator */}
       {!readOnly && nodeSnapGuide && (
-        <circle cx={nodeSnapGuide.x} cy={nodeSnapGuide.y} r={5} fill="#ec4899" opacity={0.6} pointerEvents="none" stroke="#fff" strokeWidth={1.5} />
+        <circle data-export-ignore="true" cx={nodeSnapGuide.x} cy={nodeSnapGuide.y} r={5} fill="#ec4899" opacity={0.6} pointerEvents="none" stroke="#fff" strokeWidth={1.5} />
       )}
 
       {/* "A" cursor preview for textbox-auto tool */}
       {!readOnly && drawingMode === 'textbox-auto' && !drawingInProgress && cursorPos && (
-        <g style={{ pointerEvents: 'none' }}>
+        <g style={{ pointerEvents: 'none' }} data-export-ignore="true">
           {/* Cursor line */}
           <line
             x1={cursorPos.x} y1={cursorPos.y - 18}
@@ -3120,12 +3105,6 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
             height={isAutoSized ? 2000 : Math.max(0, editShape.height + 4)}
             style={{ overflow: 'visible', zIndex: 50 }}
           >
-            <style>{`
-              .deco-edit-zone p, .deco-edit-zone div { margin: 0; padding: 0; }
-              .deco-edit-zone ul { list-style-type: disc; padding-left: 16px; margin: 2px 0; }
-              .deco-edit-zone ol { list-style-type: decimal; padding-left: 16px; margin: 2px 0; }
-              .deco-edit-zone li { margin-bottom: 1px; }
-            `}</style>
             <div
               ref={editRef}
               className="deco-edit-zone"

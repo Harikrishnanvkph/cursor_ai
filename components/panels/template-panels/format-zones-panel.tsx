@@ -11,7 +11,6 @@ import { LayoutGrid, Type, Hash, BarChart3, Image, SquareDashed, Sparkles, Exter
 import { AddImageButton, type AddImageResult } from "@/components/shared/add-image-modal"
 import { DataBindingPopover } from "@/components/data-binding"
 import { hasBindingTokens, configToExpression, expressionToConfig, resolveTemplateString, useLiveChartBindingContext } from "@/lib/data-binding"
-import { useChartStore } from "@/lib/chart-store"
 import { ChartConfigService } from "@/lib/services/chart-config-service"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -21,6 +20,7 @@ import { compressImage, validateImageFile } from "@/lib/image-utils"
 import { toast } from "sonner"
 import { useIsModernPanel, MODERN_PANEL_UI } from "@/components/editor/modern-panel-context"
 import { cn } from "@/lib/utils"
+import { useShallow } from "zustand/react/shallow"
 
 async function validateAndCompressZoneFile(file: File): Promise<string | null> {
   if (!validateImageFile(file, 10)) {
@@ -77,8 +77,7 @@ export function FormatZonesPanel() {
     addZone,
     updateZoneContent,
     updateZoneProps,
-  } = useFormatGalleryStore()
-  const chartStore = useChartStore()
+  } = useFormatGalleryStore(useShallow((s) => ({ selectedFormatId: s.selectedFormatId, contentPackage: s.contentPackage, setContentPackage: s.setContentPackage, formats: s.formats, userFormats: s.userFormats, selectedFormatSnapshot: s.selectedFormatSnapshot, selectedZoneId: s.selectedZoneId, setSelectedZoneId: s.setSelectedZoneId, loadFormats: s.loadFormats, isLoadingFormats: s.isLoadingFormats, updateZoneStyle: s.updateZoneStyle, openRichEditor: s.openRichEditor, isResizeMode: s.isResizeMode, setResizeMode: s.setResizeMode, resetFormatPositions: s.resetFormatPositions, toggleZoneVisibility: s.toggleZoneVisibility, deleteZone: s.deleteZone, addZone: s.addZone, updateZoneContent: s.updateZoneContent, updateZoneProps: s.updateZoneProps })))
   const liveBindingContext = useLiveChartBindingContext()
 
   // Ensure formats (including user created custom formats) are loaded

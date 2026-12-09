@@ -1,6 +1,7 @@
 "use client"
 
 import React, { useEffect, useState, useRef } from "react"
+import dynamic from "next/dynamic"
 import { GeistSans } from "geist/font/sans"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogClose } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
@@ -10,7 +11,11 @@ import { useChartStore } from "@/lib/chart-store"
 import { useTemplateStore } from "@/lib/template-store"
 import { useFormatGalleryStore } from "@/lib/stores/format-gallery-store"
 import { dataService } from "@/lib/data-service"
-import { TemplateChartPreview } from "@/components/template-chart-preview"
+
+const TemplateChartPreview = dynamic(
+  () => import("@/components/template-chart-preview").then((m) => m.TemplateChartPreview),
+  { ssr: false }
+)
 import { Chart as ChartJS } from "chart.js"
 import "@/lib/chart-registration"
 import { parseDimension, getBackgroundConfig } from "@/lib/utils/dimension-utils"
@@ -109,12 +114,12 @@ export function ChartPreviewModal({
     return () => observer.disconnect()
   }, [])
 
-  const { setFullChart } = useChartStore()
-  const { conversations, restoreConversation } = useHistoryStore()
-  const { setCurrentTemplate, clearAllTemplateState } = useTemplateStore()
-
+  const setFullChart = useChartStore((s) => s.setFullChart)
+  const restoreConversation = useHistoryStore((s) => s.restoreConversation)
   const liveConversation =
-    conversations.find((c) => c.id === conversation.id) || conversation
+    useHistoryStore((s) => s.conversations.find((c) => c.id === conversation.id)) || conversation
+  const setCurrentTemplate = useTemplateStore((s) => s.setCurrentTemplate)
+  const clearAllTemplateState = useTemplateStore((s) => s.clearAllTemplateState)
 
   const isTemplateMode =
     liveConversation.snapshot?.is_template_mode &&

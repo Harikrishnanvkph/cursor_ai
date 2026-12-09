@@ -11,6 +11,7 @@ import { Sparkles } from "lucide-react"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useIsModernPanel, MODERN_PANEL_UI } from "@/components/editor/modern-panel-context"
 import { cn } from "@/lib/utils"
+import { useShallow } from "zustand/react/shallow"
 
 export function TypesTogglesPanel() {
   const isModern = useIsModernPanel()
@@ -20,7 +21,7 @@ export function TypesTogglesPanel() {
     chartConfig,
     hasJSON,
     getActiveChartConfig,
-  } = useChartStore()
+  } = useChartStore(useShallow((s) => ({ chartType: s.chartType, chartData: s.chartData, chartConfig: s.chartConfig, hasJSON: s.hasJSON, getActiveChartConfig: s.getActiveChartConfig })))
 
   // Read from the RESOLVED active config (per-dataset in single mode, per-group in grouped mode)
   // This ensures toggles always reflect what the chart actually renders, even after undo/redo.
@@ -40,7 +41,7 @@ export function TypesTogglesPanel() {
     updateDataset,
     updateChartConfig,
   } = useChartActions()
-  const { editorMode, setEditorMode } = useTemplateStore()
+  const { editorMode, setEditorMode } = useTemplateStore(useShallow((s) => ({ editorMode: s.editorMode, setEditorMode: s.setEditorMode })))
 
   const handleChartTypeChange = (type: string) => {
     // Use centralized chart type change handler from hook

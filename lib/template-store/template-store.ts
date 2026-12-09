@@ -17,10 +17,6 @@ interface TemplateStore {
   // Current template state
   currentTemplate: TemplateLayout | null
   selectedTextAreaId: string | null
-  // Draft template state (used for creating/editing without affecting current)
-  draftTemplate: TemplateLayout | null
-  setDraftTemplate: (template: TemplateLayout | null) => void
-  clearDraft: () => void
 
   // Generate mode (chart or template)
   generateMode: 'chart' | 'template' | 'format'
@@ -56,11 +52,6 @@ interface TemplateStore {
   updateTextArea: (id: string, updates: Partial<TemplateTextArea>) => void
   deleteTextArea: (id: string) => void
   setSelectedTextAreaId: (id: string | null) => void
-
-  // Draft text area management
-  addDraftTextArea: (textArea: Omit<TemplateTextArea, 'id'>) => void
-  updateDraftTextArea: (id: string, updates: Partial<TemplateTextArea>) => void
-  deleteDraftTextArea: (id: string) => void
 
   // Template operations
   applyTemplate: (templateId: string) => void
@@ -118,7 +109,6 @@ export const useTemplateStore = create<TemplateStore>()(
     (set, get) => ({
       currentTemplate: null,
       selectedTextAreaId: null,
-      draftTemplate: null,
       generateMode: 'chart',
       templates: defaultTemplates,
       editorMode: 'chart',
@@ -191,8 +181,6 @@ export const useTemplateStore = create<TemplateStore>()(
         return false
       },
 
-      setDraftTemplate: (template) => set({ draftTemplate: template }),
-      clearDraft: () => set({ draftTemplate: null }),
       setGenerateMode: (mode) => set({ generateMode: mode }),
       setTemplateSavedToCloud: (value) => set({ templateSavedToCloud: value }),
 
@@ -336,50 +324,6 @@ export const useTemplateStore = create<TemplateStore>()(
       }),
 
       setSelectedTextAreaId: (id) => set({ selectedTextAreaId: id }),
-
-      // Draft text area operations
-      addDraftTextArea: (textArea) => set((state) => {
-        const newTextArea = { ...textArea, id: `text-${Date.now()}-${Math.random().toString(36).substr(2, 9)}` }
-        // Enforce uniqueness of singletons
-        if (["title", "heading", "main"].includes(textArea.type)) {
-          if (state.draftTemplate?.textAreas.some(t => t.type === textArea.type)) {
-            return state
-          }
-        }
-        if (state.draftTemplate) {
-          return {
-            draftTemplate: {
-              ...state.draftTemplate,
-              textAreas: [...state.draftTemplate.textAreas, newTextArea]
-            }
-          }
-        }
-        return state
-      }),
-      updateDraftTextArea: (id, updates) => set((state) => {
-        if (state.draftTemplate) {
-          return {
-            draftTemplate: {
-              ...state.draftTemplate,
-              textAreas: state.draftTemplate.textAreas.map(ta =>
-                ta.id === id ? { ...ta, ...updates } : ta
-              )
-            }
-          }
-        }
-        return state
-      }),
-      deleteDraftTextArea: (id) => set((state) => {
-        if (state.draftTemplate) {
-          return {
-            draftTemplate: {
-              ...state.draftTemplate,
-              textAreas: state.draftTemplate.textAreas.filter(ta => ta.id !== id)
-            }
-          }
-        }
-        return state
-      }),
 
       applyTemplate: (templateId) => {
         console.log('Store: applyTemplate called for:', templateId)
@@ -555,104 +499,112 @@ export const useTemplateStore = create<TemplateStore>()(
         state.performEditorModeChange(mode)
       },
 
-      performEditorModeChange: (mode) => set((state) => {
-        if (mode === state.editorMode) {
-          return state
-        }
+      performEditorModeChange: (mode) => {
+        let pendingChartConfigUpdate: any = null
 
-        const chartStore = useChartStore.getState()
-        const chartConfig = chartStore.chartConfig as any
-
-        const captureDimensions = (): ChartDimensionState => ({
-          manualDimensions: chartConfig.manualDimensions,
-          responsive: chartConfig.responsive,
-          dynamicDimension: chartConfig.dynamicDimension,
-          width: chartConfig.width,
-          height: chartConfig.height,
-          maintainAspectRatio: chartConfig.maintainAspectRatio
-        })
-
-        if (mode === 'template') {
-          const activeTemplate =
-            state.currentTemplate ||
-            state.templateInBackground ||
-            null
-
-          if (!activeTemplate) {
-            return { editorMode: mode }
+        set((state) => {
+          if (mode === state.editorMode) {
+            return state
           }
 
-          const dimensionBackup = state.chartDimensionBackup || captureDimensions()
+          const chartStore = useChartStore.getState()
+          const chartConfig = chartStore.chartConfig as any
 
-          // NO LONGER mutates chart store's chartConfig.
-          // Instead, set dimensionOverride — the rendering layer reads this.
-          return {
-            editorMode: mode,
-            currentTemplate: activeTemplate,
-            templateInBackground: activeTemplate,
-            chartDimensionBackup: dimensionBackup,
-            dimensionOverride: {
-              width: activeTemplate.chartArea.width,
-              height: activeTemplate.chartArea.height
+          const captureDimensions = (): ChartDimensionState => ({
+            manualDimensions: chartConfig.manualDimensions,
+            responsive: chartConfig.responsive,
+            dynamicDimension: chartConfig.dynamicDimension,
+            width: chartConfig.width,
+            height: chartConfig.height,
+            maintainAspectRatio: chartConfig.maintainAspectRatio
+          })
+
+          if (mode === 'template') {
+            const activeTemplate =
+              state.currentTemplate ||
+              state.templateInBackground ||
+              null
+
+            if (!activeTemplate) {
+              return { editorMode: mode }
             }
-          }
-        }
 
-        if (mode === 'chart') {
-          // When switching back to chart mode from template mode,
-          // the chart inherits the exact width and height of the chart zone
-          // inside the active template or format layout.
-          let targetW: number | null = null
-          let targetH: number | null = null
+            const dimensionBackup = state.chartDimensionBackup || captureDimensions()
 
-          // 1. Check format layout store
-          const formatStore = useFormatGalleryStore.getState()
-          const selectedFormatId = formatStore.selectedFormatId
-          if (selectedFormatId) {
-            const formatSnapshot = formatStore.selectedFormatSnapshot
-            const format = formatSnapshot || [...formatStore.formats, ...(formatStore.userFormats || [])].find(f => f.id === selectedFormatId)
-            if (format) {
-              const zones = format.skeleton?.zones || (format as any).zones || []
-              const chartZone = zones.find((z: any) => z.type === 'chart' || z.role === 'chart' || (z.id && String(z.id).startsWith('chart')))
-              if (chartZone?.position?.width && chartZone?.position?.height) {
-                targetW = chartZone.position.width
-                targetH = chartZone.position.height
+            // NO LONGER mutates chart store's chartConfig.
+            // Instead, set dimensionOverride — the rendering layer reads this.
+            return {
+              editorMode: mode,
+              currentTemplate: activeTemplate,
+              templateInBackground: activeTemplate,
+              chartDimensionBackup: dimensionBackup,
+              dimensionOverride: {
+                width: activeTemplate.chartArea.width,
+                height: activeTemplate.chartArea.height
               }
             }
           }
 
-          // 2. Check template layout store
-          const activeTemplate = state.currentTemplate || state.templateInBackground
-          if (!targetW && activeTemplate?.chartArea) {
-            targetW = activeTemplate.chartArea.width
-            targetH = activeTemplate.chartArea.height
-          }
+          if (mode === 'chart') {
+            // When switching back to chart mode from template mode,
+            // the chart inherits the exact width and height of the chart zone
+            // inside the active template or format layout.
+            let targetW: number | null = null
+            let targetH: number | null = null
 
-          if (targetW && targetH) {
-            const updatedConfig = {
-              ...chartConfig,
-              templateDimensions: true,
-              originalDimensions: false,
-              manualDimensions: true,
-              responsive: false,
-              dynamicDimension: false,
-              width: `${targetW}px`,
-              height: `${targetH}px`
+            // 1. Check format layout store
+            const formatStore = useFormatGalleryStore.getState()
+            const selectedFormatId = formatStore.selectedFormatId
+            if (selectedFormatId) {
+              const formatSnapshot = formatStore.selectedFormatSnapshot
+              const format = formatSnapshot || [...formatStore.formats, ...(formatStore.userFormats || [])].find(f => f.id === selectedFormatId)
+              if (format) {
+                const zones = format.skeleton?.zones || (format as any).zones || []
+                const chartZone = zones.find((z: any) => z.type === 'chart' || z.role === 'chart' || (z.id && String(z.id).startsWith('chart')))
+                if (chartZone?.position?.width && chartZone?.position?.height) {
+                  targetW = chartZone.position.width
+                  targetH = chartZone.position.height
+                }
+              }
             }
-            useChartStore.getState().updateChartConfig(updatedConfig)
+
+            // 2. Check template layout store
+            const activeTemplate = state.currentTemplate || state.templateInBackground
+            if (!targetW && activeTemplate?.chartArea) {
+              targetW = activeTemplate.chartArea.width
+              targetH = activeTemplate.chartArea.height
+            }
+
+            if (targetW && targetH) {
+              pendingChartConfigUpdate = {
+                ...chartConfig,
+                templateDimensions: true,
+                originalDimensions: false,
+                manualDimensions: true,
+                responsive: false,
+                dynamicDimension: false,
+                width: `${targetW}px`,
+                height: `${targetH}px`
+              }
+            }
+
+            return {
+              editorMode: mode,
+              templateInBackground: state.currentTemplate,
+              currentTemplate: state.currentTemplate,
+              chartDimensionBackup: state.chartDimensionBackup,
+              dimensionOverride: null // Clear the override
+            }
           }
 
-          return {
-            editorMode: mode,
-            templateInBackground: state.currentTemplate,
-            currentTemplate: state.currentTemplate,
-            chartDimensionBackup: state.chartDimensionBackup,
-            dimensionOverride: null // Clear the override
-          }
+          return { editorMode: mode }
+        })
+
+        // Apply side-effect to sibling store outside set() updater
+        if (pendingChartConfigUpdate) {
+          useChartStore.getState().updateChartConfig(pendingChartConfigUpdate)
         }
-
-        return { editorMode: mode }
-      }),
+      },
 
       shouldShowTemplate: () => {
         const state = get()
@@ -865,7 +817,6 @@ export const useTemplateStore = create<TemplateStore>()(
       // Runtime state (editorMode, currentTemplate, etc.) should be set by conversation data
       partialize: (state) => ({
         templates: state.templates,
-        draftTemplate: state.draftTemplate,
         templateSavedToCloud: state.templateSavedToCloud,
         templateInBackground: state.templateInBackground,
         editorMode: state.editorMode,

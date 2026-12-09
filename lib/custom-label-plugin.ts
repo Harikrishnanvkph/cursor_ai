@@ -774,8 +774,8 @@ export const customLabelPlugin: Plugin = {
     function onMouseDown(e: MouseEvent) {
       if (!hasDraggableLabels()) return;
       const rect = canvas.getBoundingClientRect();
-      const scaleX = canvas.width / rect.width;
-      const scaleY = canvas.height / rect.height;
+      const scaleX = (chart.width || rect.width) / rect.width;
+      const scaleY = (chart.height || rect.height) / rect.height;
       const x = (e.clientX - rect.left) * scaleX;
       const y = (e.clientY - rect.top) * scaleY;
       const hit = getLabelAt(x, y);
@@ -791,8 +791,8 @@ export const customLabelPlugin: Plugin = {
     function onMouseMove(e: MouseEvent) {
       if (!dragging && !hasDraggableLabels()) return;
       const rect = canvas.getBoundingClientRect();
-      const scaleX = canvas.width / rect.width;
-      const scaleY = canvas.height / rect.height;
+      const scaleX = (chart.width || rect.width) / rect.width;
+      const scaleY = (chart.height || rect.height) / rect.height;
       const x = (e.clientX - rect.left) * scaleX;
       const y = (e.clientY - rect.top) * scaleY;
       if (dragging && dragKey) {
@@ -823,8 +823,8 @@ export const customLabelPlugin: Plugin = {
       if (e.touches.length !== 1 || !hasDraggableLabels()) return;
       const touch = e.touches[0];
       const rect = canvas.getBoundingClientRect();
-      const scaleX = canvas.width / rect.width;
-      const scaleY = canvas.height / rect.height;
+      const scaleX = (chart.width || rect.width) / rect.width;
+      const scaleY = (chart.height || rect.height) / rect.height;
       const x = (touch.clientX - rect.left) * scaleX;
       const y = (touch.clientY - rect.top) * scaleY;
       const hit = getLabelAt(x, y);
@@ -842,8 +842,8 @@ export const customLabelPlugin: Plugin = {
       if (!dragging || !dragKey || e.touches.length !== 1) return;
       const touch = e.touches[0];
       const rect = canvas.getBoundingClientRect();
-      const scaleX = canvas.width / rect.width;
-      const scaleY = canvas.height / rect.height;
+      const scaleX = (chart.width || rect.width) / rect.width;
+      const scaleY = (chart.height || rect.height) / rect.height;
       const x = (touch.clientX - rect.left) * scaleX;
       const y = (touch.clientY - rect.top) * scaleY;
       dragState[dragKey] = { x: x - offsetX, y: y - offsetY };

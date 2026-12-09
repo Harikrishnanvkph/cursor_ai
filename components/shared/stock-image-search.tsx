@@ -27,6 +27,7 @@ import {
   WikimediaLogo,
   renderProviderLogo,
 } from "./stock-provider-logos"
+import { useShallow } from "zustand/react/shallow"
 
 interface StockImageSearchProps {
   onSelectPhoto: (photo: UnifiedPhoto) => void
@@ -54,7 +55,7 @@ export function StockImageSearch({ onSelectPhoto }: StockImageSearchProps) {
     setPixabayType,
     clearSearch,
     searchStock,
-  } = useStockImageStore()
+  } = useStockImageStore(useShallow((s) => ({ provider: s.provider, pixabayType: s.pixabayType, query: s.query, committedQuery: s.committedQuery, hasSearched: s.hasSearched, photos: s.photos, page: s.page, totalResults: s.totalResults, isLoading: s.isLoading, isLoadingMore: s.isLoadingMore, error: s.error, setQuery: s.setQuery, setProvider: s.setProvider, setPixabayType: s.setPixabayType, clearSearch: s.clearSearch, searchStock: s.searchStock })))
 
   const abortRef = useRef<AbortController | null>(null)
 

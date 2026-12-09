@@ -1,5 +1,6 @@
 import { Chart, ChartConfiguration } from 'chart.js';
 import { getProxiedImageUrl } from './utils/image-proxy-utils';
+import { fetchCorsSafeBlob, fetchCorsSafeDataUri, isInlineOrBlobUrl } from './utils/cors-image-loader';
 import { clampExportScale } from './template-export/export-scale';
 
 export interface BackgroundImageConfig {
@@ -265,9 +266,14 @@ const exportPlugin = {
 
             // Load and draw the background image
             console.log('Loading background image from URL:', background.imageUrl);
+            const proxiedBgUrl = getProxiedImageUrl(background.imageUrl!);
+            let fallbackObjectUrl: string | null = null;
+            try {
             await new Promise<void>((resolve, reject) => {
               const img = new Image();
-              img.crossOrigin = 'anonymous';
+              if (!isInlineOrBlobUrl(proxiedBgUrl)) {
+                img.crossOrigin = 'anonymous';
+              }
 
               img.onload = () => {
                 console.log('Background image loaded successfully');
@@ -320,13 +326,36 @@ const exportPlugin = {
                 resolve();
               };
 
+              let retriedFallback = false;
               img.onerror = (error) => {
+                if (!retriedFallback && !isInlineOrBlobUrl(background.imageUrl!)) {
+                  retriedFallback = true;
+                  void fetchCorsSafeBlob(background.imageUrl!).then((blob) => {
+                    if (!blob) {
+                      console.error('Error loading background image:', error);
+                      reject(error);
+                      return;
+                    }
+                    fallbackObjectUrl = URL.createObjectURL(blob);
+                    img.removeAttribute('crossorigin');
+                    img.src = fallbackObjectUrl;
+                  }).catch((fetchErr) => {
+                    console.error('Error loading background image:', fetchErr);
+                    reject(fetchErr);
+                  });
+                  return;
+                }
                 console.error('Error loading background image:', error);
                 reject(error);
               };
 
-              img.src = getProxiedImageUrl(background.imageUrl!);
+              img.src = proxiedBgUrl;
             });
+            } finally {
+              if (fallbackObjectUrl) {
+                URL.revokeObjectURL(fallbackObjectUrl);
+              }
+            }
           } catch (error) {
             console.error('Error processing background image:', error);
             // Fallback to solid color if image fails to load
@@ -381,28 +410,7 @@ const exportPlugin = {
             }
           });
 
-          // Convert external <image> hrefs to base64 data URIs to prevent canvas tainting.
-          const imageElements = svgClone.querySelectorAll('image');
-          await Promise.all(Array.from(imageElements).map(async (imgEl) => {
-            const href = imgEl.getAttribute('href') || imgEl.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
-            if (href && !href.startsWith('data:')) {
-              try {
-                const proxiedUrl = getProxiedImageUrl(href);
-                const response = await fetch(proxiedUrl, { mode: 'cors' });
-                const blob = await response.blob();
-                const dataUri = await new Promise<string>((resolve) => {
-                  const reader = new FileReader();
-                  reader.onloadend = () => resolve(reader.result as string);
-                  reader.readAsDataURL(blob);
-                });
-                imgEl.setAttribute('href', dataUri);
-                imgEl.removeAttributeNS('http://www.w3.org/1999/xlink', 'href');
-              } catch (imgError) {
-                console.warn('Failed to inline image for export, removing element:', imgError);
-                imgEl.remove();
-              }
-            }
-          }));
+
 
           interface TextDecoInfo {
             text: string;
@@ -495,6 +503,23 @@ const exportPlugin = {
           svgClone.querySelectorAll('foreignObject').forEach(fo => fo.remove());
           svgReplacements.forEach(el => svgClone.appendChild(el));
 
+          // Convert all external/blob <image> & <feImage> hrefs to inline data URIs AFTER
+          // appending foreignObject SVG replacements so nested SVGs cannot taint tempCanvas.
+          const imageElements = svgClone.querySelectorAll('image, feImage');
+          await Promise.all(Array.from(imageElements).map(async (imgEl) => {
+            const href = imgEl.getAttribute('href') || imgEl.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
+            if (href && !href.startsWith('data:') && !href.startsWith('#')) {
+              const dataUri = await fetchCorsSafeDataUri(href);
+              if (dataUri) {
+                imgEl.setAttribute('href', dataUri);
+                imgEl.removeAttributeNS('http://www.w3.org/1999/xlink', 'href');
+              } else {
+                console.warn('Failed to inline image for export, removing element:', href);
+                imgEl.remove();
+              }
+            }
+          }));
+
           const svgData = new XMLSerializer().serializeToString(svgClone);
           const svgBlob = new Blob([svgData], { type: 'image/svg+xml;charset=utf-8' });
           const svgUrl = URL.createObjectURL(svgBlob);
@@ -535,38 +560,57 @@ const exportPlugin = {
 
               for (const para of paragraphs) {
                 if (!para) { result.push(''); continue; }
+                if (ctx.measureText(para).width <= maxWidth) {
+                  result.push(para);
+                  continue;
+                }
 
-                let remaining = para;
-                while (remaining.length > 0) {
-                  if (ctx.measureText(remaining).width <= maxWidth) {
-                    result.push(remaining);
-                    break;
+                const words = para.split(' ');
+                let currentLine = '';
+
+                for (let w = 0; w < words.length; w++) {
+                  const word = words[w];
+                  const candidate = currentLine ? `${currentLine} ${word}` : word;
+                  if (ctx.measureText(candidate).width <= maxWidth) {
+                    currentLine = candidate;
+                    continue;
                   }
 
-                  let breakAt = -1;
-                  let lastSpace = -1;
+                  if (currentLine) {
+                    result.push(currentLine);
+                    currentLine = '';
+                  }
 
-                  for (let i = 0; i < remaining.length; i++) {
-                    if (remaining[i] === ' ') lastSpace = i;
-                    const sub = remaining.substring(0, i + 1);
-                    if (ctx.measureText(sub).width > maxWidth) {
-                      if (lastSpace > 0) {
-                        breakAt = lastSpace;
-                      } else {
-                        breakAt = Math.max(1, i);
-                      }
+                  // Single word fits on a fresh line
+                  if (ctx.measureText(word).width <= maxWidth) {
+                    currentLine = word;
+                    continue;
+                  }
+
+                  // Word itself exceeds maxWidth: split word slice with binary search
+                  let remainingWord = word;
+                  while (remainingWord.length > 0) {
+                    if (ctx.measureText(remainingWord).width <= maxWidth) {
+                      currentLine = remainingWord;
                       break;
                     }
+                    let lo = 1;
+                    let hi = remainingWord.length;
+                    while (lo < hi) {
+                      const mid = (lo + hi + 1) >> 1;
+                      if (ctx.measureText(remainingWord.slice(0, mid)).width <= maxWidth) {
+                        lo = mid;
+                      } else {
+                        hi = mid - 1;
+                      }
+                    }
+                    result.push(remainingWord.slice(0, lo));
+                    remainingWord = remainingWord.slice(lo);
                   }
+                }
 
-                  if (breakAt <= 0) {
-                    result.push(remaining);
-                    break;
-                  }
-
-                  result.push(remaining.substring(0, breakAt));
-                  remaining = remaining.substring(breakAt);
-                  if (remaining.startsWith(' ')) remaining = remaining.substring(1);
+                if (currentLine) {
+                  result.push(currentLine);
                 }
               }
 

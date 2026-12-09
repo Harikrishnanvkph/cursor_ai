@@ -189,11 +189,17 @@ const ControlsSection = memo(({ zoomPan, exports, isMobile, chartContainerRef, c
     // For >= 1152px (and < 1024px): show zoom & pan outside.
     const showZoomPanOutside = !isCompactDesktop || effectiveLeftSidebarCollapsed;
 
-    const { isLoupeActive, toggleLoupe } = useLoupeStore();
-    const { isGalleryOpen, toggleGallery, editPresetId, isBuiltInPreset, presetMetadata } = useChartStyleStore();
-    const { undo: temporalUndo, redo: temporalRedo, pastStates, futureStates } = useStore(useChartStore.temporal);
-    const canUndo = pastStates.length > 0;
-    const canRedo = futureStates.length > 0;
+    const isLoupeActive = useLoupeStore(s => s.isLoupeActive);
+    const toggleLoupe = useLoupeStore(s => s.toggleLoupe);
+    const isGalleryOpen = useChartStyleStore(s => s.isGalleryOpen);
+    const toggleGallery = useChartStyleStore(s => s.toggleGallery);
+    const editPresetId = useChartStyleStore(s => s.editPresetId);
+    const isBuiltInPreset = useChartStyleStore(s => s.isBuiltInPreset);
+    const presetMetadata = useChartStyleStore(s => s.presetMetadata);
+    const temporalUndo = useStore(useChartStore.temporal, s => s.undo);
+    const temporalRedo = useStore(useChartStore.temporal, s => s.redo);
+    const canUndo = useStore(useChartStore.temporal, s => s.pastStates.length > 0);
+    const canRedo = useStore(useChartStore.temporal, s => s.futureStates.length > 0);
 
     const { user } = useAuth();
     const hasJSON = useChartStore(s => s.hasJSON);

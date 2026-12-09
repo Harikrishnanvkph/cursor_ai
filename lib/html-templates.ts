@@ -9,6 +9,7 @@ import {
   generateScaleTicksFormattingJS,
   generateTooltipFormattingJS,
 } from "./html-exporter/number-format-runtime";
+import { escapeHtml, serializeForInlineScript, sanitizeCssText } from "./utils/sanitize";
 
 /**
  * Generate legend config with generateLabels function for HTML export
@@ -18,7 +19,7 @@ function generateLegendConfigWithGenerateLabels(legendConfig: any, chartType?: s
   const legendLabelsConfig = legendConfig.labels || {};
 
   return `{
-    ...${JSON.stringify(legendConfig, null, 20)},
+    ...${serializeForInlineScript(legendConfig, 20)},
     onClick: function(e, legendItem, legend) {
       const currentLegendType = legend.options?.plugins?.legendType || (chartConfig.plugins && chartConfig.plugins.legendType);
       if (currentLegendType === 'waterfall') {
@@ -30,11 +31,11 @@ function generateLegendConfigWithGenerateLabels(legendConfig: any, chartType?: s
       }
     },
     labels: {
-      ...${JSON.stringify(legendLabelsConfig, null, 20)},
+      ...${serializeForInlineScript(legendLabelsConfig, 20)},
       generateLabels: function(chart) {
-        const usePointStyle = ${JSON.stringify(legendLabelsConfig.usePointStyle || false)};
-        const pointStyle = ${JSON.stringify(legendLabelsConfig.pointStyle || 'rect')};
-        const fontColor = ${JSON.stringify(legendLabelsConfig.font?.color || legendLabelsConfig.color || '#000000')};
+        const usePointStyle = ${serializeForInlineScript(legendLabelsConfig.usePointStyle || false)};
+        const pointStyle = ${serializeForInlineScript(legendLabelsConfig.pointStyle || 'rect')};
+        const fontColor = ${serializeForInlineScript(legendLabelsConfig.font?.color || legendLabelsConfig.color || '#000000')};
         
         const createItem = (props, isHidden) => {
           const baseItem = {
@@ -56,7 +57,7 @@ function generateLegendConfigWithGenerateLabels(legendConfig: any, chartType?: s
         const labels = chart.data.labels || [];
         const datasets = chart.data.datasets || [];
         
-        if (${JSON.stringify(legendType)} === 'slice' || ${JSON.stringify(legendType)} === 'both') {
+        if (${serializeForInlineScript(legendType)} === 'slice' || ${serializeForInlineScript(legendType)} === 'both') {
           for (let i = 0; i < labels.length; ++i) {
             const dataset = datasets[0];
             if (dataset) {
@@ -82,7 +83,7 @@ function generateLegendConfigWithGenerateLabels(legendConfig: any, chartType?: s
             }
           }
         }
-        if (${JSON.stringify(legendType)} === 'dataset' || ${JSON.stringify(legendType)} === 'both') {
+        if (${serializeForInlineScript(legendType)} === 'dataset' || ${serializeForInlineScript(legendType)} === 'both') {
           for (let i = 0; i < datasets.length; ++i) {
             // Check if this dataset is hidden
             const isHidden = typeof chart.isDatasetVisible === 'function' 
@@ -106,7 +107,7 @@ function generateLegendConfigWithGenerateLabels(legendConfig: any, chartType?: s
             }, isHidden));
           }
         }
-        if (${JSON.stringify(legendType)} === 'waterfall' && ${JSON.stringify(chartType)} === 'waterfall') {
+        if (${serializeForInlineScript(legendType)} === 'waterfall' && ${serializeForInlineScript(chartType)} === 'waterfall') {
           const wfConfig = (chartConfig.plugins && chartConfig.plugins.waterfall) || {};
           const positiveColor = wfConfig.positiveColor || '#10b981';
           const negativeColor = wfConfig.negativeColor || '#ef4444';
@@ -182,9 +183,9 @@ function generateChartScript(chartData: any, chartConfig: any, chartType: string
 
   return `
         // Chart Configuration
-        const chartConfig = ${JSON.stringify(chartConfig, null, 8)};
-        const chartData = ${JSON.stringify(chartData, null, 8)};
-        const chartType = "${chartType}";
+        const chartConfig = ${serializeForInlineScript(chartConfig, 8)};
+        const chartData = ${serializeForInlineScript(chartData, 8)};
+        const chartType = ${serializeForInlineScript(chartType)};
         
         const enhancedConfig = {
             ...chartConfig,
@@ -477,7 +478,7 @@ export const plainTemplate: HTMLTemplate = {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>${title}</title>
+    <title>${escapeHtml(title)}</title>
 ${googleFontsHTML ? googleFontsHTML + '\n' : ''}    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation@3.1.0/dist/chartjs-plugin-annotation.min.js"></script>

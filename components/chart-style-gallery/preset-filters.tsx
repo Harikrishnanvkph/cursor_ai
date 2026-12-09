@@ -5,6 +5,7 @@ import { useChartStyleStore } from "@/lib/stores/chart-style-store"
 import { Search, X } from "lucide-react"
 import type { PresetCategory } from "@/lib/chart-style-types"
 import type { SupportedChartType } from "@/lib/chart-defaults"
+import { useShallow } from "zustand/react/shallow"
 
 const CHART_TYPE_OPTIONS: { label: string; value: SupportedChartType | 'all' }[] = [
   { label: 'All Types', value: 'all' },
@@ -33,7 +34,7 @@ const CATEGORY_OPTIONS: { label: string; value: PresetCategory | 'all'; color: s
 ]
 
 export function PresetFilters() {
-  const { filters, setFilters, resetFilters } = useChartStyleStore()
+  const { filters, setFilters, resetFilters } = useChartStyleStore(useShallow((s) => ({ filters: s.filters, setFilters: s.setFilters, resetFilters: s.resetFilters })))
   const [showSearch, setShowSearch] = useState(false)
   const hasActiveFilters = filters.chartType !== 'all' || filters.category !== 'all' || filters.searchQuery !== ''
 

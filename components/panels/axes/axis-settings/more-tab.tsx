@@ -16,7 +16,7 @@ interface MoreTabProps {
 }
 
 export function MoreTab({ axis, config, onUpdate, updateConfig, chartType }: MoreTabProps) {
-    const { chartData } = useChartStore()
+    const chartData = useChartStore((s) => s.chartData)
     const [axisLineDropdownOpen, setAxisLineDropdownOpen] = useState(false)
     const [scaleConfigDropdownOpen, setScaleConfigDropdownOpen] = useState(false)
 

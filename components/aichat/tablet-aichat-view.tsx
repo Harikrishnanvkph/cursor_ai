@@ -18,6 +18,7 @@ import { SaveChartDialog } from "@/components/ui/save-chart-dialog"
 import { ModeChangeConfirmDialog } from "@/components/dialogs/mode-change-confirm-dialog"
 import { useChatStore } from "@/lib/chat-store"
 import { useTemplateStore } from "@/lib/template-store"
+import { useShallow } from "zustand/react/shallow"
 import { dataService } from "@/lib/data-service"
 import { toast } from "sonner"
 import { AnimatedBackground, ChartAreaSkeleton, GenerationProgressView } from "./aichat-helpers"
@@ -122,7 +123,11 @@ export function TabletAiChatView({
   const [tabletRightSidebarContent, setTabletRightSidebarContent] = useState<'messages' | 'tools' | 'history' | null>(null)
   const [isSharingLink, setIsSharingLink] = useState(false)
 
-  const { editorMode, currentTemplate, templateInBackground } = useTemplateStore()
+  const { editorMode, currentTemplate, templateInBackground } = useTemplateStore(useShallow(s => ({
+    editorMode: s.editorMode,
+    currentTemplate: s.currentTemplate,
+    templateInBackground: s.templateInBackground,
+  })))
   const hasVisualContent = Boolean(
     (chartData?.datasets?.length > 0 && hasJSON) ||
     (editorMode === 'template' && (currentTemplate || templateInBackground))

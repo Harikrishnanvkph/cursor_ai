@@ -27,6 +27,7 @@ export function generateCustomLabelPluginCode(customLabelsConfig: CustomLabelPlu
     }
 
     return `
+(() => {
 // Global drag state for HTML export
 window.labelDragState = ${JSON.stringify(customLabelsConfig.labels?.map((dataset, datasetIdx) =>
         dataset?.map((label, pointIdx) => {
@@ -112,6 +113,7 @@ const customLabelPlugin = {
               const outerRadius = element.outerRadius ?? Math.min(cArea.width, cArea.height) / 2;
               const r = outerRadius + offset;
               x = centerX + Math.cos(midAngle) * r;
+              y = transformY(centerY + Math.sin(midAngle) * r);
             } else {
               const topLimit = (chart.chartArea?.top || 0) + 30;
               const elemY = element.y ?? 0;
@@ -633,8 +635,10 @@ customLabelPlugin.afterInit = function(chart) {
 
   function onMouseDown(e) {
     const rect = canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    const scaleX = rect.width ? (chart.width || rect.width) / rect.width : 1;
+    const scaleY = rect.height ? (chart.height || rect.height) / rect.height : 1;
+    const x = (e.clientX - rect.left) * scaleX;
+    const y = (e.clientY - rect.top) * scaleY;
     const hit = getLabelAt(x, y);
     if (hit) {
       dragging = true;
@@ -648,8 +652,10 @@ customLabelPlugin.afterInit = function(chart) {
 
   function onMouseMove(e) {
     const rect = canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    const scaleX = rect.width ? (chart.width || rect.width) / rect.width : 1;
+    const scaleY = rect.height ? (chart.height || rect.height) / rect.height : 1;
+    const x = (e.clientX - rect.left) * scaleX;
+    const y = (e.clientY - rect.top) * scaleY;
     if (dragging && dragKey) {
       window.labelDragState[dragKey] = { x: x - offsetX, y: y - offsetY };
       if (chart && !chart.isDestroyed && chart.ctx) { try { chart.update('none'); } catch(e){} }
@@ -678,8 +684,10 @@ customLabelPlugin.afterInit = function(chart) {
     if (e.touches.length !== 1) return;
     const touch = e.touches[0];
     const rect = canvas.getBoundingClientRect();
-    const x = touch.clientX - rect.left;
-    const y = touch.clientY - rect.top;
+    const scaleX = rect.width ? (chart.width || rect.width) / rect.width : 1;
+    const scaleY = rect.height ? (chart.height || rect.height) / rect.height : 1;
+    const x = (touch.clientX - rect.left) * scaleX;
+    const y = (touch.clientY - rect.top) * scaleY;
     const hit = getLabelAt(x, y);
     if (hit) {
       dragging = true;
@@ -695,8 +703,10 @@ customLabelPlugin.afterInit = function(chart) {
     if (e.touches.length !== 1) return;
     const touch = e.touches[0];
     const rect = canvas.getBoundingClientRect();
-    const x = touch.clientX - rect.left;
-    const y = touch.clientY - rect.top;
+    const scaleX = rect.width ? (chart.width || rect.width) / rect.width : 1;
+    const scaleY = rect.height ? (chart.height || rect.height) / rect.height : 1;
+    const x = (touch.clientX - rect.left) * scaleX;
+    const y = (touch.clientY - rect.top) * scaleY;
     if (dragging && dragKey) {
       window.labelDragState[dragKey] = { x: x - offsetX, y: y - offsetY };
       if (chart && !chart.isDestroyed && chart.ctx) { try { chart.update('none'); } catch(e){} }
@@ -723,6 +733,24 @@ customLabelPlugin.afterInit = function(chart) {
   canvas.addEventListener('touchstart', onTouchStart, { passive: false });
   canvas.addEventListener('touchmove', onTouchMove, { passive: false });
   canvas.addEventListener('touchend', onTouchEnd, { passive: false });
+
+  chart.$customLabelCleanup = () => {
+    canvas.removeEventListener('mousedown', onMouseDown);
+    canvas.removeEventListener('mousemove', onMouseMove);
+    canvas.removeEventListener('mouseup', onMouseUp);
+    canvas.removeEventListener('mouseleave', onMouseUp);
+    canvas.removeEventListener('touchstart', onTouchStart);
+    canvas.removeEventListener('touchmove', onTouchMove);
+    canvas.removeEventListener('touchend', onTouchEnd);
+  };
 };
+
+customLabelPlugin.beforeDestroy = function(chart) {
+  if (typeof chart.$customLabelCleanup === 'function') {
+    chart.$customLabelCleanup();
+    delete chart.$customLabelCleanup;
+  }
+};
+})();
 `;
 }

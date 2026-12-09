@@ -14,6 +14,7 @@ import {
 } from "@/lib/elements/elements-registry"
 import { toast } from "sonner"
 import { sanitizeSVG } from "@/lib/utils/sanitize"
+import { useShallow } from "zustand/react/shallow"
 
 // Quick trending tags for vector icons
 const ICON_TAGS = ["arrow", "brush", "crown", "star", "heart", "fire", "sparkle", "check", "badge", "circle", "smile", "hand"]
@@ -96,7 +97,7 @@ export function IconifySearchTab({
   allowedModes = ["elements", "emojis"],
   initialMode
 }: VectorSearchTabProps) {
-  const { shapes, addShape, setSelectedShapeId, setDrawingMode, globalShapeSettings } = useDecorationStore()
+  const { shapes, addShape, setSelectedShapeId, setDrawingMode, globalShapeSettings } = useDecorationStore(useShallow((s) => ({ shapes: s.shapes, addShape: s.addShape, setSelectedShapeId: s.setSelectedShapeId, setDrawingMode: s.setDrawingMode, globalShapeSettings: s.globalShapeSettings })))
 
   // Mode: "elements" (Canva Design Elements) vs "icons" (200k+ Iconify) vs "emojis" (50k+ Vector Emojis)
   const defaultMode = initialMode && allowedModes.includes(initialMode)

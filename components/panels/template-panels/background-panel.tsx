@@ -148,7 +148,7 @@ export function BackgroundPanel() {
 // ────────────────────────────────────────────────
 
 function FormatBackgroundEditor({ format }: { format: FormatBlueprintRow }) {
-  const { updateZoneStyle } = useFormatGalleryStore()
+  const updateZoneStyle = useFormatGalleryStore((s) => s.updateZoneStyle)
 
   const skeleton = format.skeleton as any
   const zones = skeleton?.zones || []
@@ -390,7 +390,7 @@ function FormatBackgroundEditor({ format }: { format: FormatBlueprintRow }) {
 // ────────────────────────────────────────────────
 
 function FormatZoneBackgroundEditor({ format, zone }: { format: FormatBlueprintRow; zone: any }) {
-  const { updateZoneStyle } = useFormatGalleryStore()
+  const updateZoneStyle = useFormatGalleryStore((s) => s.updateZoneStyle)
 
   // Get zone's current background style (stored as bgColor, bgGradient etc. on zone.style or zone itself)
   const zoneStyle = zone.style || {}
