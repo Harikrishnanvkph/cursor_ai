@@ -71,6 +71,7 @@ import {
 
 import { DecorationShapeRenderer } from "@/components/decorations/DecorationShapeRenderer"
 import { getShapeLayer } from "@/lib/stores/decoration-store"
+import { useFormatGalleryStore, stripUnsavedFormatPrefix, findFormatInCatalog } from "@/lib/stores/format-gallery-store"
 import { renderFormat } from "@/lib/variant-engine"
 import { FormatRenderer } from "@/components/gallery/FormatRenderer"
 import { ChartGenerator } from "@/lib/chart_generator"
@@ -230,16 +231,29 @@ export const ChartCard = React.memo(function ChartCard({
           immediateFormatData?.formatId &&
           (!templateStructure || templateStructure.isFormatReference || !templateStructure.zones)
         ) {
-          setIsLoading(true)
-          try {
-            const formatRes = await dataService.getFormat(immediateFormatData.formatId)
-            if (!cancelled && formatRes.data && formatRes.data.skeleton) {
-              templateStructure = formatRes.data.skeleton
+          const fmtStore = useFormatGalleryStore.getState()
+          const catalogMatch = findFormatInCatalog(
+            immediateFormatData.formatId,
+            fmtStore.formats,
+            fmtStore.userFormats,
+            fmtStore.unsavedTemplates
+          )
+          if (catalogMatch?.skeleton) {
+            templateStructure = catalogMatch.skeleton
+          } else {
+            setIsLoading(true)
+            try {
+              const formatRes = await dataService.getFormat(
+                stripUnsavedFormatPrefix(immediateFormatData.formatId) || immediateFormatData.formatId
+              )
+              if (!cancelled && formatRes.data && formatRes.data.skeleton) {
+                templateStructure = formatRes.data.skeleton
+              }
+            } catch (e) {
+              console.error("Failed to fetch format skeleton on immediate load", e)
+            } finally {
+              if (!cancelled) setIsLoading(false)
             }
-          } catch (e) {
-            console.error("Failed to fetch format skeleton on immediate load", e)
-          } finally {
-            if (!cancelled) setIsLoading(false)
           }
         }
         if (!cancelled) {
@@ -285,13 +299,26 @@ export const ChartCard = React.memo(function ChartCard({
             loadedFormatData?.formatId &&
             (!templateStructure || templateStructure.isFormatReference || !templateStructure.zones)
           ) {
-            try {
-              const formatRes = await dataService.getFormat(loadedFormatData.formatId)
-              if (formatRes.data && formatRes.data.skeleton) {
-                templateStructure = formatRes.data.skeleton
+            const fmtStore = useFormatGalleryStore.getState()
+            const catalogMatch = findFormatInCatalog(
+              loadedFormatData.formatId,
+              fmtStore.formats,
+              fmtStore.userFormats,
+              fmtStore.unsavedTemplates
+            )
+            if (catalogMatch?.skeleton) {
+              templateStructure = catalogMatch.skeleton
+            } else {
+              try {
+                const formatRes = await dataService.getFormat(
+                  stripUnsavedFormatPrefix(loadedFormatData.formatId) || loadedFormatData.formatId
+                )
+                if (formatRes.data && formatRes.data.skeleton) {
+                  templateStructure = formatRes.data.skeleton
+                }
+              } catch (e) {
+                console.error("Failed to fetch format skeleton in card", e)
               }
-            } catch (e) {
-              console.error("Failed to fetch format skeleton in card", e)
             }
           }
 
@@ -463,8 +490,21 @@ export const ChartCard = React.memo(function ChartCard({
             fmtData?.formatId &&
             (!templateStructure || templateStructure.isFormatReference || !templateStructure.zones)
           ) {
-            const fmtRes = await dataService.getFormat(fmtData.formatId)
-            if (fmtRes.data?.skeleton) templateStructure = fmtRes.data.skeleton
+            const fmtStore = useFormatGalleryStore.getState()
+            const catalogMatch = findFormatInCatalog(
+              fmtData.formatId,
+              fmtStore.formats,
+              fmtStore.userFormats,
+              fmtStore.unsavedTemplates
+            )
+            if (catalogMatch?.skeleton) {
+              templateStructure = catalogMatch.skeleton
+            } else {
+              const fmtRes = await dataService.getFormat(
+                stripUnsavedFormatPrefix(fmtData.formatId) || fmtData.formatId
+              )
+              if (fmtRes.data?.skeleton) templateStructure = fmtRes.data.skeleton
+            }
           }
           activeSnapshot = {
             chartType: response.data.chart_type,

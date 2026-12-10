@@ -9,7 +9,7 @@ import { Badge } from "@/components/ui/badge"
 import { type Conversation, useHistoryStore } from "@/lib/history-store"
 import { useChartStore } from "@/lib/chart-store"
 import { useTemplateStore } from "@/lib/template-store"
-import { useFormatGalleryStore } from "@/lib/stores/format-gallery-store"
+import { useFormatGalleryStore, stripUnsavedFormatPrefix, findFormatInCatalog } from "@/lib/stores/format-gallery-store"
 import { dataService } from "@/lib/data-service"
 
 const TemplateChartPreview = dynamic(
@@ -195,12 +195,19 @@ export function ChartPreviewModal({
         const targetDecoMode = isTemplateOrFormat ? "template" : "chart"
 
         if (chartConfig?.formatData) {
-          const { formatId, contentPackage, contextualImageUrl, formatSnapshot } =
+          const { formatId: rawFormatId, contentPackage, contextualImageUrl, formatSnapshot } =
             chartConfig.formatData
+          const normalizedFormatId = stripUnsavedFormatPrefix(rawFormatId) || rawFormatId
           const formatStore = useFormatGalleryStore.getState()
+          const catalogFallback = findFormatInCatalog(
+            rawFormatId,
+            formatStore.formats,
+            formatStore.userFormats,
+            formatStore.unsavedTemplates
+          )
 
           let templateStructure =
-            formatSnapshot?.skeleton || updatedConv.snapshot.template_structure
+            formatSnapshot?.skeleton || catalogFallback?.skeleton || updatedConv.snapshot.template_structure
           if (
             (!templateStructure ||
               templateStructure.isFormatReference ||
@@ -209,7 +216,7 @@ export function ChartPreviewModal({
           ) {
             setIsLoading(true)
             try {
-              const formatRes = await dataService.getFormat(formatId)
+              const formatRes = await dataService.getFormat(normalizedFormatId)
               if (formatRes.data && formatRes.data.skeleton) {
                 templateStructure = formatRes.data.skeleton
               }
@@ -222,8 +229,9 @@ export function ChartPreviewModal({
 
           const baseSnapshot =
             formatSnapshot ||
+            catalogFallback ||
             ({
-              id: formatId,
+              id: normalizedFormatId,
               name: "Persisted Format",
               skeleton: templateStructure,
               dimensions: templateStructure?.dimensions || {
@@ -234,18 +242,32 @@ export function ChartPreviewModal({
               },
             } as any)
           const restoredSnapshot = JSON.parse(JSON.stringify(baseSnapshot))
+          restoredSnapshot.id = normalizedFormatId
           if (restoredSnapshot?.skeleton && Array.isArray(decorationsToLoad)) {
             restoredSnapshot.skeleton.decorations = JSON.parse(JSON.stringify(decorationsToLoad))
           }
 
+          // Each saved chart owns its content: never inherit the previously open chart's
+          // content package / overrides / image (prevents text leaking between templates).
           useFormatGalleryStore.setState({
-            selectedFormatId: formatId,
+            selectedFormatId: normalizedFormatId,
             selectedChartType: updatedConv.snapshot.chartType,
-            contentPackage: contentPackage || formatStore.contentPackage,
-            contextualImageUrl:
-              contextualImageUrl || formatStore.contextualImageUrl,
+            contentPackage: null,
+            originalContentPackage: null,
+            contentEdited: false,
+            zoneContentOverrides: contentPackage?.zoneOverrides
+              ? { ...contentPackage.zoneOverrides }
+              : {},
+            contextualImageUrl: contextualImageUrl || null,
+            contextualImageMeta: null,
+            selectedZoneId: null,
+            editingZoneId: null,
+            hoveredZoneId: null,
             selectedFormatSnapshot: restoredSnapshot,
           })
+          if (contentPackage) {
+            formatStore.setContentPackage(JSON.parse(JSON.stringify(contentPackage)))
+          }
 
           const templateStore = useTemplateStore.getState()
           templateStore.clearAllTemplateState()

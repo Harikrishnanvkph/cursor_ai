@@ -6,7 +6,7 @@ import { useChatStore, ChatMessage, ChartSnapshot } from "@/lib/chat-store";
 import { useChartStore, DEFAULT_GROUP, getDefaultConfigForType, type SupportedChartType, type ExtendedChartData } from "@/lib/chart-store";
 import { GroupService } from "@/lib/services/group-service";
 import { useTemplateStore } from "@/lib/template-store";
-import { useFormatGalleryStore } from "@/lib/stores/format-gallery-store";
+import { useFormatGalleryStore, stripUnsavedFormatPrefix, findFormatInCatalog } from "@/lib/stores/format-gallery-store";
 import { useChartStyleStore } from "@/lib/stores/chart-style-store";
 import { dataService } from "@/lib/data-service";
 import { createExpiringStorage } from "@/lib/storage-utils";
@@ -392,26 +392,94 @@ export const useHistoryStore = create<HistoryStore>()(
             // Helper for template & format restoration
             const restoreTemplateOrFormat = () => {
               const chartConfig = resolvedConv.snapshot?.chartConfig as any;
-              const savedDecorations = chartConfig?.decorationShapes || resolvedConv.snapshot?.template_structure?.decorations || [];
-              if (chartConfig?.formatData) {
-                const { formatId, contentPackage, contextualImageUrl, formatSnapshot } = chartConfig.formatData;
+              const templateStructure = resolvedConv.snapshot?.template_structure as any;
+              const savedDecorations = chartConfig?.decorationShapes || templateStructure?.decorations || [];
+
+              // A format (blueprint) skeleton saved in template_structure without chartConfig.formatData
+              // must still be restored as a format — never as a legacy template (it has no textAreas/chartArea).
+              const isFormatSkeleton = !!templateStructure && (
+                templateStructure.isFormatReference === true ||
+                (Array.isArray(templateStructure.zones) && !Array.isArray(templateStructure.textAreas))
+              );
+              const formatData = chartConfig?.formatData || (isFormatSkeleton && templateStructure?.formatId
+                ? { formatId: templateStructure.formatId }
+                : null);
+
+              if (formatData?.formatId) {
+                const { formatId: rawFormatId, contentPackage, contextualImageUrl, formatSnapshot } = formatData;
+                const normalizedFormatId = stripUnsavedFormatPrefix(rawFormatId) || rawFormatId;
                 const store = useFormatGalleryStore.getState();
 
-                // Use saved formatSnapshot if present; otherwise fall back to lookup from loaded formats
-                const baseSnapshot = formatSnapshot || [...store.formats, ...store.userFormats].find(f => f.id === formatId) || null;
+                // Resolve the layout: saved snapshot → loaded catalog → saved skeleton in template_structure
+                let baseSnapshot: any = (formatSnapshot?.skeleton ? formatSnapshot : null)
+                  || findFormatInCatalog(rawFormatId, store.formats, store.userFormats, store.unsavedTemplates)
+                  || null;
+                if (!baseSnapshot && Array.isArray(templateStructure?.zones)) {
+                  const { formatId: _fid, isFormatReference: _ref, ...skeleton } = templateStructure;
+                  baseSnapshot = {
+                    id: normalizedFormatId,
+                    name: resolvedConv.title || 'Saved Template',
+                    description: null,
+                    skeleton,
+                    dimensions: skeleton.dimensions || { width: 800, height: 600, aspect: '4:3', label: 'Default' },
+                    tags: [],
+                    thumbnail_url: null,
+                    user_id: null,
+                    is_official: false,
+                    is_public: false,
+                  };
+                }
                 const restoredSnapshot = baseSnapshot ? JSON.parse(JSON.stringify(baseSnapshot)) : null;
-                if (restoredSnapshot?.skeleton) {
-                  restoredSnapshot.skeleton.decorations = JSON.parse(JSON.stringify(savedDecorations));
+                if (restoredSnapshot) {
+                  restoredSnapshot.id = normalizedFormatId;
+                  if (restoredSnapshot.skeleton) {
+                    restoredSnapshot.skeleton.decorations = JSON.parse(JSON.stringify(savedDecorations));
+                  }
                 }
 
+                // Each saved chart owns its content. Never inherit the previously open chart's
+                // content package, zone overrides or contextual image — that leaks text/images
+                // from one template into another. A missing package is re-derived from this
+                // chart's own data by the template preview.
                 useFormatGalleryStore.setState({
-                  selectedFormatId: formatId,
+                  selectedFormatId: normalizedFormatId,
                   selectedChartType: resolvedConv.snapshot!.chartType,
                   selectedFormatSnapshot: restoredSnapshot,
-                  contentPackage: contentPackage || store.contentPackage,
-                  contextualImageUrl: contextualImageUrl || store.contextualImageUrl,
+                  contentPackage: null,
+                  originalContentPackage: null,
+                  contentEdited: false,
+                  zoneContentOverrides: contentPackage?.zoneOverrides ? { ...contentPackage.zoneOverrides } : {},
+                  contextualImageUrl: contextualImageUrl || null,
+                  contextualImageMeta: null,
+                  selectedZoneId: null,
+                  editingZoneId: null,
+                  hoveredZoneId: null,
+                  isResizeMode: false,
                   isGalleryOpen: false,
                 });
+                if (contentPackage) {
+                  useFormatGalleryStore.getState().setContentPackage(JSON.parse(JSON.stringify(contentPackage)));
+                }
+
+                // Layout not available locally (e.g. catalog not loaded yet / template no longer listed):
+                // fetch it directly so the saved chart still renders instead of "No Template Selected".
+                if (!restoredSnapshot) {
+                  dataService.getFormat(normalizedFormatId).then((res) => {
+                    if (restoreSeq !== activeRestoreSeq) return;
+                    const latest = useFormatGalleryStore.getState();
+                    if (latest.selectedFormatId !== normalizedFormatId || latest.selectedFormatSnapshot) return;
+                    if (res.data?.skeleton) {
+                      const fetched = JSON.parse(JSON.stringify(res.data));
+                      fetched.id = normalizedFormatId;
+                      fetched.skeleton.decorations = JSON.parse(JSON.stringify(savedDecorations));
+                      useFormatGalleryStore.setState({ selectedFormatSnapshot: fetched });
+                    } else {
+                      console.warn('Saved template layout could not be found:', normalizedFormatId, res.error);
+                    }
+                  }).catch((err) => {
+                    console.error('Failed to fetch saved template layout:', err);
+                  });
+                }
 
                 templateStore.clearAllTemplateState(); // Clear standard templates
                 templateStore.performEditorModeChange('template'); // Set to template mode for format rendering (confirmation already handled)
@@ -421,7 +489,7 @@ export const useHistoryStore = create<HistoryStore>()(
               }
 
               if (resolvedConv.snapshot?.template_structure || resolvedConv.snapshot?.is_template_mode) {
-                if (resolvedConv.snapshot.template_structure) {
+                if (resolvedConv.snapshot.template_structure && !isFormatSkeleton) {
                   const cloudTemplate = {
                     ...resolvedConv.snapshot.template_structure,
                     decorations: JSON.parse(JSON.stringify(savedDecorations)),
@@ -432,7 +500,7 @@ export const useHistoryStore = create<HistoryStore>()(
                     isCloudTemplate: true
                   };
 
-                  if (resolvedConv.snapshot.template_content) {
+                  if (resolvedConv.snapshot.template_content && Array.isArray(resolvedConv.snapshot.template_structure.textAreas)) {
                     const template = resolvedConv.snapshot.template_structure;
                     const content = resolvedConv.snapshot.template_content;
 
@@ -468,6 +536,23 @@ export const useHistoryStore = create<HistoryStore>()(
                   formatStore.setContentPackage(null);
                   formatStore.setContextualImageUrl(null);
                 } else {
+                  // Template flag but no restorable layout: clear the previous chart's template/format
+                  // so it does not render under this chart's name.
+                  console.warn('Saved template has no restorable layout:', resolvedConv.id);
+                  templateStore.clearAllTemplateState();
+                  useFormatGalleryStore.setState({
+                    selectedFormatId: null,
+                    selectedFormatSnapshot: null,
+                    contentPackage: null,
+                    originalContentPackage: null,
+                    contentEdited: false,
+                    zoneContentOverrides: {},
+                    contextualImageUrl: null,
+                    contextualImageMeta: null,
+                    selectedZoneId: null,
+                    editingZoneId: null,
+                    hoveredZoneId: null,
+                  });
                   templateStore.performEditorModeChange('template');
                 }
               } else {

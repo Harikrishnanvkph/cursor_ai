@@ -14,7 +14,7 @@ import { clearCurrentChart } from './storage-utils';
 import { toast } from 'sonner';
 import { DatasetService } from './services/dataset-service';
 import { GroupService } from './services/group-service';
-import { useFormatGalleryStore } from './stores/format-gallery-store';
+import { useFormatGalleryStore, stripUnsavedFormatPrefix, findFormatInCatalog } from './stores/format-gallery-store';
 import { useDecorationStore } from './stores/decoration-store';
 import { decorationFileRegistry } from './stores/decoration-file-registry';
 import { resolveActiveCloudConversationId } from './hooks/use-chart-rename';
@@ -298,7 +298,11 @@ export async function saveChartToCloud(options: SaveChartOptions): Promise<SaveC
         
         if (isActiveTemplateMode) {
             const formatStore = useFormatGalleryStore.getState();
-            const snapshotToSave = formatStore.selectedFormatSnapshot || [...formatStore.formats, ...formatStore.userFormats].find(f => f.id === selectedFormatId) || null;
+            const cleanFormatId = stripUnsavedFormatPrefix(selectedFormatId) || selectedFormatId;
+            const snapshotToSave =
+                formatStore.selectedFormatSnapshot ||
+                findFormatInCatalog(selectedFormatId, formatStore.formats, formatStore.userFormats, formatStore.unsavedTemplates) ||
+                null;
             const snapshotWithDecos = snapshotToSave ? JSON.parse(JSON.stringify(snapshotToSave)) : null;
             if (snapshotWithDecos?.skeleton) {
                 snapshotWithDecos.skeleton.decorations = updatedShapes;
@@ -307,21 +311,25 @@ export async function saveChartToCloud(options: SaveChartOptions): Promise<SaveC
                 useFormatGalleryStore.setState({ selectedFormatSnapshot: snapshotWithDecos });
             }
 
+            const persistedSnapshot = snapshotWithDecos
+                ? { ...snapshotWithDecos, id: cleanFormatId }
+                : null;
+
             normalizedConfig.formatData = {
-                formatId: selectedFormatId,
+                formatId: cleanFormatId,
                 contentPackage,
                 contextualImageUrl,
-                formatSnapshot: snapshotWithDecos
+                formatSnapshot: persistedSnapshot
             };
             
             // Pass blueprint layout to templateStructure so database `is_template_mode = true`
-            templateStructure = snapshotWithDecos?.skeleton ? {
-                ...snapshotWithDecos.skeleton,
-                formatId: selectedFormatId,
+            templateStructure = persistedSnapshot?.skeleton ? {
+                ...persistedSnapshot.skeleton,
+                formatId: cleanFormatId,
                 isFormatReference: true
             } : {
                 isFormatReference: true,
-                formatId: selectedFormatId
+                formatId: cleanFormatId
             };
 
             // Inject current decorations unconditionally into templateStructure

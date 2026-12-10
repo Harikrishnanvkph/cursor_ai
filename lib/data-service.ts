@@ -559,7 +559,12 @@ class DataService {
   }
 
   async getFormat(id: string): Promise<ApiResponse<any>> {
-    return this.request(`/api/data/formats/${id}`);
+    const cleanId = typeof id === 'string' ? id.replace(/^(unsaved-)+/, '').trim() : '';
+    const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!uuidPattern.test(cleanId)) {
+      return { error: 'Format not found' };
+    }
+    return this.request(`/api/data/formats/${cleanId}`);
   }
 
   async createFormat(formatData: any): Promise<ApiResponse<any>> {

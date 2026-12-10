@@ -57,6 +57,29 @@ export function isUnsavedFormatId(id: string | null | undefined): boolean {
   return Boolean(id && id.startsWith(UNSAVED_FORMAT_PREFIX))
 }
 
+export function stripUnsavedFormatPrefix(id: string | null | undefined): string {
+  if (!id) return ''
+  let current = id
+  while (current.startsWith(UNSAVED_FORMAT_PREFIX)) {
+    current = current.slice(UNSAVED_FORMAT_PREFIX.length)
+  }
+  return current
+}
+
+export function findFormatInCatalog(
+  formatId: string | null | undefined,
+  formats: FormatBlueprintRow[] = [],
+  userFormats: FormatBlueprintRow[] = [],
+  unsavedTemplates: UnsavedTemplate[] = []
+): FormatBlueprintRow | null {
+  if (!formatId) return null
+  const unsavedMatch = unsavedTemplates.find(t => t.id === formatId)
+  if (unsavedMatch?.snapshot) return unsavedMatch.snapshot
+  const baseId = stripUnsavedFormatPrefix(formatId)
+  const catalog = [...formats, ...userFormats, ...fallbackOfficialFormats]
+  return catalog.find(f => f.id === formatId || f.id === baseId) || null
+}
+
 export interface UnsavedTemplate {
   id: string
   baseFormatId: string
@@ -370,7 +393,7 @@ function upsertUnsavedForMutation(
     }
   }
 
-  const baseFormatId = currentId
+  const baseFormatId = stripUnsavedFormatPrefix(currentId) || currentId
   const baseFormatName = updatedSnapshot.name || 'Template'
   const unsavedId = `${UNSAVED_FORMAT_PREFIX}${baseFormatId}`
   const existingForBase = state.unsavedTemplates.find(t => t.id === unsavedId)
@@ -409,7 +432,7 @@ const themeBaselineCache = new Map<string, {
 function resolveBaseFormatId(state: FormatGalleryStore, formatId: string): string {
   const unsaved = state.unsavedTemplates.find(t => t.id === formatId)
   if (unsaved?.baseFormatId) return unsaved.baseFormatId
-  return isUnsavedFormatId(formatId) ? formatId.slice(UNSAVED_FORMAT_PREFIX.length) : formatId
+  return stripUnsavedFormatPrefix(formatId)
 }
 
 // Coalesce concurrent mount-time loadFormats() calls across PromptTemplate, TemplateChartPreview, and FormatGallery
@@ -664,12 +687,13 @@ export const useFormatGalleryStore = create<FormatGalleryStore>()(
           ]
         } else {
           // Check if the user added/edited Graphics/Textboxes on a pristine template without touching zones
-          const pristinePrev = allCatalog.find(f => f.id === prevFormatId)
+          const basePrevId = stripUnsavedFormatPrefix(prevFormatId) || prevFormatId
+          const pristinePrev = allCatalog.find(f => f.id === basePrevId)
           const rawPrevDecos = (pristinePrev?.skeleton as any)?.decorations
           const pristinePrevDecos = Array.isArray(rawPrevDecos) ? rawPrevDecos : []
           const hasDecoEdits = JSON.stringify(currentDecorations) !== JSON.stringify(pristinePrevDecos)
           if (hasDecoEdits) {
-            const unsavedId = `${UNSAVED_FORMAT_PREFIX}${prevFormatId}`
+            const unsavedId = `${UNSAVED_FORMAT_PREFIX}${basePrevId}`
             const baseName = state.selectedFormatSnapshot.name || pristinePrev?.name || 'Template'
             const taggedSnapshot: FormatBlueprintRow = {
               ...JSON.parse(JSON.stringify(state.selectedFormatSnapshot)),
@@ -678,7 +702,7 @@ export const useFormatGalleryStore = create<FormatGalleryStore>()(
             }
             const forkedItem: UnsavedTemplate = {
               id: unsavedId,
-              baseFormatId: prevFormatId,
+              baseFormatId: basePrevId,
               baseFormatName: baseName,
               name: baseName,
               snapshot: taggedSnapshot,
@@ -1125,9 +1149,10 @@ export const useFormatGalleryStore = create<FormatGalleryStore>()(
           // never clobber user edits (bindings, zone styles, positions, overrides).
           const latestState = get()
           if (latestState.selectedFormatId && !latestState.selectedFormatSnapshot && updates.formats) {
+            const baseSelectedId = stripUnsavedFormatPrefix(latestState.selectedFormatId)
             const allLoaded = [...updates.formats, ...(updates.userFormats || latestState.userFormats || [])]
             const freshSelected = allLoaded.find(
-              f => f.id === latestState.selectedFormatId
+              f => f.id === latestState.selectedFormatId || f.id === baseSelectedId
             )
             if (freshSelected) {
               updates.selectedFormatSnapshot = JSON.parse(JSON.stringify(freshSelected))

@@ -50,7 +50,7 @@ import {
   useActiveGroupId,
   useChartGroups
 } from "@/lib/hooks/use-chart-state"
-import { useFormatGalleryStore } from "@/lib/stores/format-gallery-store"
+import { useFormatGalleryStore, findFormatInCatalog } from "@/lib/stores/format-gallery-store"
 import { useFormatHoverStore } from "@/lib/stores/format-hover-store"
 import { ChartTypeSelector } from "@/components/chart-preview/chart-type-selector"
 import { getPatternCSS } from "@/lib/utils"
@@ -187,9 +187,9 @@ export function TemplateChartPreview({
     if (!selectedFormatId || !effectiveContentPackage) return null
 
     // Priority: use the persisted snapshot (contains user modifications),
-    // then fall back to looking up the original from the database list
+    // then fall back to looking up the original from the database/fallback catalog
     const format = selectedFormatSnapshot
-      || [...formats, ...userFormats].find(f => f.id === selectedFormatId)
+      || findFormatInCatalog(selectedFormatId, formats, userFormats)
 
     if (!format) return null
     return renderFormat(format, effectiveContentPackage, chartType || undefined, contextualImageUrl || undefined)
