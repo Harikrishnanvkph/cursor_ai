@@ -137,7 +137,7 @@ interface ChartStore {
   scatterBubbleDataBackup: ExtendedChartData | null;
   setCategoricalDataBackup: (data: ExtendedChartData | null) => void;
   setScatterBubbleDataBackup: (data: ExtendedChartData | null) => void;
-  datasetBackups: Map<number, { labels: string[], data: any[], backgroundColor: any, borderColor: any, pointImages: any[], pointImageConfig: any[], pointIds?: string[], pointMetadata?: any[] }>;
+  datasetBackups: Map<number, { labels: string[], data: any[], backgroundColor: any, borderColor: any, pointImages: any[], pointImageConfig: any[], pointIds?: string[] }>;
 }
 
 // Create the store with persist middleware

@@ -4,8 +4,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Slider } from "@/components/ui/slider"
 import { Button } from "@/components/ui/button"
 import { Palette, CircleDot, Activity, ChevronDown, Brush, Info } from "lucide-react"
-import { darkenColor } from "@/lib/utils/color-utils"
-import { useState } from "react"
+import { darkenColor, getHexFromColor } from "@/lib/utils/color-utils"
+import { useEffect, useRef, useState } from "react"
 import type { ChartType } from "chart.js"
 import { useGroupedSettingsTarget } from "@/components/panels/grouped-settings-filter"
 import { useChartStore } from "@/lib/chart-store"
@@ -70,9 +70,16 @@ function toSafeNumber(val: any, fallback = 0): number {
     return fallback
 }
 
+function toColorInputHex(color: string): string {
+    const hex = getHexFromColor(color || '')
+    if (/^#[0-9a-fA-F]{6}$/.test(hex)) return hex
+    if (/^#[0-9a-fA-F]{3}$/.test(hex)) {
+        return `#${hex[1]}${hex[1]}${hex[2]}${hex[2]}${hex[3]}${hex[3]}`
+    }
+    return '#000000'
+}
+
 export function StylingTab({ chartData, chartConfig, chartType, handleUpdateDataset, handleConfigUpdate }: StylingTabProps) {
-    const [borderColorMode, setBorderColorMode] = useState<'auto' | 'manual'>('auto')
-    const [manualBorderColor, setManualBorderColor] = useState('#000000')
     const { updateChartConfig } = useChartActions()
 
     // Use the shared grouped settings target hook for per-dataset filtering
@@ -87,6 +94,12 @@ export function StylingTab({ chartData, chartConfig, chartType, handleUpdateData
     // Safely get a reference to the primary dataset we are editing to read its current values
     const primaryDataset = chartData.datasets[primaryIndex] || chartData.datasets[0] || {};
     const effectiveChartType = primaryDataset.chartType || primaryDataset.type || chartType;
+
+    const [borderColorMode, setBorderColorMode] = useState<'auto' | 'manual'>(
+        () => primaryDataset.borderColorMode || 'auto'
+    )
+    const [manualBorderColor, setManualBorderColor] = useState('#000000')
+    const lastTypedBorderRef = useRef<string | null>(null)
 
     /**
      * Helper: update a dataset property with per-slice awareness.
@@ -132,6 +145,25 @@ export function StylingTab({ chartData, chartConfig, chartType, handleUpdateData
         }
         return Array.isArray(val) ? val[0] : (val ?? defaultValue)
     }
+
+    const rawBorderColor = readSliceAwareValue('borderColor', '#000000')
+
+    useEffect(() => {
+        setBorderColorMode(primaryDataset.borderColorMode || 'auto')
+    }, [primaryDataset.borderColorMode, primaryIndex])
+
+    useEffect(() => {
+        if (typeof rawBorderColor === 'string' && rawBorderColor.trim() !== '') {
+            if (lastTypedBorderRef.current === rawBorderColor) {
+                lastTypedBorderRef.current = null
+                return
+            }
+            const hex = getHexFromColor(rawBorderColor)
+            setManualBorderColor(hex.startsWith('#') ? hex : rawBorderColor)
+        } else if (rawBorderColor == null) {
+            setManualBorderColor('#000000')
+        }
+    }, [rawBorderColor, primaryIndex, settingsSliceIndex, primaryDataset.borderColorMode])
 
     return (
         <div className="space-y-3 mt-4">
@@ -243,6 +275,7 @@ export function StylingTab({ chartData, chartConfig, chartType, handleUpdateData
                                             ? dataset.backgroundColor
                                             : [dataset.backgroundColor]
                                         const autoBorderColors = bgColors.map((color: string) => darkenColor(String(color), 20))
+                                        handleUpdateDataset(index, 'borderColorMode', 'auto')
                                         handleUpdateDataset(index, 'borderColor', autoBorderColors)
                                     })
                                 }}
@@ -253,7 +286,12 @@ export function StylingTab({ chartData, chartConfig, chartType, handleUpdateData
                                 variant={borderColorMode === 'manual' ? "default" : "outline"}
                                 size="sm"
                                 className={`h-8 text-xs flex-1 ${borderColorMode === 'manual' ? 'bg-blue-600 hover:bg-blue-700 text-white' : ''}`}
-                                onClick={() => setBorderColorMode('manual')}
+                                onClick={() => {
+                                    setBorderColorMode('manual')
+                                    getTargetDatasetIndices().forEach(index => {
+                                        handleUpdateDataset(index, 'borderColorMode', 'manual')
+                                    })
+                                }}
                             >
                                 Manual
                             </Button>
@@ -264,8 +302,9 @@ export function StylingTab({ chartData, chartConfig, chartType, handleUpdateData
                                 <div className="relative w-6 h-6 rounded-full border-2 border-white shadow-md cursor-pointer hover:scale-110 transition-transform overflow-hidden flex-shrink-0" style={{ backgroundColor: manualBorderColor }}>
                                     <input
                                         type="color"
-                                        value={manualBorderColor}
+                                        value={toColorInputHex(manualBorderColor)}
                                         onChange={(e) => {
+                                            lastTypedBorderRef.current = e.target.value
                                             setManualBorderColor(e.target.value)
                                             handleSliceAwareUpdate('borderColor', e.target.value, '#000000')
                                         }}
@@ -275,6 +314,7 @@ export function StylingTab({ chartData, chartConfig, chartType, handleUpdateData
                                 <Input
                                     value={manualBorderColor}
                                     onChange={(e) => {
+                                        lastTypedBorderRef.current = e.target.value
                                         setManualBorderColor(e.target.value)
                                         handleSliceAwareUpdate('borderColor', e.target.value, '#000000')
                                     }}
@@ -292,7 +332,7 @@ export function StylingTab({ chartData, chartConfig, chartType, handleUpdateData
                     <div className="flex items-center gap-2 p-3 bg-blue-50 rounded-lg border border-blue-100">
                         <CircleDot className="h-4 w-4 text-blue-900" />
                         <h3 className="text-sm font-semibold text-blue-900">
-                            Point Settings
+                            Point Markers
                         </h3>
                     </div>
 

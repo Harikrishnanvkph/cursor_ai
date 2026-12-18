@@ -38,14 +38,19 @@ import {
 } from "@/components/ui/carousel"
 import { Switch } from "@/components/ui/switch"
 import {
-  DIMENSION_PRESETS,
   DEFAULT_CHART_WIDTH,
   DEFAULT_CHART_HEIGHT,
   convertToPixels,
   convertFromPixels,
   type DimensionUnit,
-  type DimensionPreset,
 } from "@/lib/utils/dimension-utils"
+import {
+  CanvasDimensionsPicker,
+  ChartModeToggle,
+  ChartTypeSelectorCard,
+  getCategoryIdForChartType,
+  type QuickDimensionOption,
+} from "@/components/dialogs/chart-setup-shared"
 import { applyOpacityToColor } from "@/lib/utils/color-utils"
 import { getDefaultImageConfig } from "@/lib/plugins/universal-image-plugin"
 import { CATEGORIZED_CHART_TYPES } from "@/lib/chart-types"
@@ -76,11 +81,11 @@ import {
   Info,
   Pencil,
   GripVertical,
-  FileSpreadsheet,
   Table,
 } from "lucide-react"
 import { PasteDataDialog } from "@/components/dialogs/paste-data-dialog"
 import { chartDataToGrid } from "@/lib/utils/spreadsheet-parser"
+import { generatePointId } from "@/lib/data-binding/data-normalizer"
 import { type SupportedChartType, type ExtendedChartDataset } from "@/lib/chart-store"
 
 // ─── Types ──────────────────────────────────────────────────────────
@@ -99,7 +104,8 @@ interface ChartSetupDialogProps {
     initialDatasets?: any[],
     chartType?: SupportedChartType,
     uniformityMode?: 'uniform' | 'mixed',
-    groupName?: string
+    groupName?: string,
+    resolvedDatasetType?: 'single' | 'grouped'
   ) => void
   title?: string
   datasetType?: 'single' | 'grouped'
@@ -289,29 +295,8 @@ function parseExistingDatasets(
   }]
 }
 
-// ─── Icon Map ───────────────────────────────────────────────────────
-function PresetIcon({ icon, className = "h-4 w-4" }: { icon: string; className?: string }) {
-  switch (icon) {
-    case 'chart': return <BarChart3 className={className} />
-    case 'square': return <Square className={className} />
-    case 'widescreen': return <RectangleHorizontal className={className} />
-    case 'tall': return <ArrowUpDown className={className} />
-    case 'grid': return <Grid3X3 className={className} />
-    case 'play': return <Play className={className} />
-    case 'presentation': return <Layout className={className} />
-    case 'banner': return <RectangleHorizontal className={className} />
-    case 'page': return <FileText className={className} />
-    case 'page-landscape': return <FileText className={`${className} rotate-90`} />
-    default: return <Square className={className} />
-  }
-}
-
-function CategoryIcon({ label, className = "h-4 w-4" }: { label: string; className?: string }) {
-  if (label.includes('Chart')) return <BarChart3 className={className} />
-  if (label.includes('Screen')) return <Monitor className={className} />
-  if (label.includes('Print')) return <Printer className={className} />
-  return <Square className={className} />
-}
+const categoryIdToChartCategory = (id: string): ChartCategory =>
+  id === 'coordination' ? 'coordinate' : (id as ChartCategory)
 
 // ─── Component ──────────────────────────────────────────────────────
 
@@ -332,16 +317,16 @@ export function ChartSetupDialog({
   initialUniformityMode,
   confirmButtonText,
 }: ChartSetupDialogProps) {
-  // ── Step State ──
+  // ── Step State & Active Series Mode ──
   const [step, setStep] = useState<1 | 2>((startAtStep === 2 ? 2 : 1) as 1 | 2)
+  const [activeDatasetType, setActiveDatasetType] = useState<'single' | 'grouped'>(datasetType)
+  const canChooseMode = !(initialExistingDatasets && initialExistingDatasets.length > 0)
 
-  // ── Step 1: Dimensions State ──
+  // ── Step 1: Dimensions & Chart Type State ──
   const [widthPx, setWidthPx] = useState(initialDimensions?.width || DEFAULT_CHART_WIDTH)
   const [heightPx, setHeightPx] = useState(initialDimensions?.height || DEFAULT_CHART_HEIGHT)
   const [unit, setUnit] = useState<DimensionUnit>('px')
   const [isResponsive, setIsResponsive] = useState(!!initialDimensions?.isResponsive)
-  const [selectedPreset, setSelectedPreset] = useState<string | null>('Standard')
-  const [expandedCategory, setExpandedCategory] = useState<string>('Chart Defaults')
   const [groupName, setGroupName] = useState(() => initialGroupName || (datasetType === 'grouped' ? "Group 1" : "Chart 1"))
 
   const [widthInput, setWidthInput] = useState(() => (initialDimensions?.width || DEFAULT_CHART_WIDTH).toString())
@@ -350,6 +335,9 @@ export function ChartSetupDialog({
   // ── Step 2: Data Entry State (Synchronous Instant Initialization) ──
   const [datasets, setDatasets] = useState<DatasetConfig[]>(() =>
     parseExistingDatasets(initialExistingDatasets, datasetType)
+  )
+  const [step1CategoryId, setStep1CategoryId] = useState<string>(() =>
+    getCategoryIdForChartType(initialExistingDatasets?.[0]?.chartType || 'bar')
   )
   const [activeDatasetId, setActiveDatasetId] = useState<string>(() => {
     const selIdx = (initialActiveDatasetIndex !== undefined && initialActiveDatasetIndex >= 0 && initialActiveDatasetIndex < datasets.length) ? initialActiveDatasetIndex : 0;
@@ -366,7 +354,7 @@ export function ChartSetupDialog({
 
   const isBubbleChart = chartType === 'bubble'
   const isFirstDatasetActive = datasets.length > 0 && activeDatasetId === datasets[0].id
-  const isSingle = !datasetType || datasetType === 'single'
+  const isSingle = !activeDatasetType || activeDatasetType === 'single'
   const canEditSlices = isSingle || isFirstDatasetActive
   const canEditLabels = isSingle || isFirstDatasetActive
   const isYAxisEligible = Y_AXIS_ELIGIBLE_CHART_TYPES.includes(chartType as any)
@@ -393,6 +381,7 @@ export function ChartSetupDialog({
     prevOpenRef.current = open
 
     if (open && !wasOpen) {
+      setActiveDatasetType(datasetType)
       setStep((startAtStep === 2 ? 2 : 1) as 1 | 2)
       setIsColorLinked(datasetType === 'grouped')
       if (initialDimensions) {
@@ -402,8 +391,6 @@ export function ChartSetupDialog({
         setHeightInput(initialDimensions.height.toString())
         setIsResponsive(initialDimensions.isResponsive)
         setUnit('px')
-        const matchingPreset = DIMENSION_PRESETS.flatMap(c => c.presets).find(p => p.width === initialDimensions.width && p.height === initialDimensions.height)
-        setSelectedPreset(matchingPreset ? matchingPreset.name : null)
       } else {
         setWidthPx(DEFAULT_CHART_WIDTH)
         setHeightPx(DEFAULT_CHART_HEIGHT)
@@ -411,8 +398,6 @@ export function ChartSetupDialog({
         setHeightInput(DEFAULT_CHART_HEIGHT.toString())
         setIsResponsive(false)
         setUnit('px')
-        setSelectedPreset('Standard')
-        setExpandedCategory('Chart Defaults')
       }
 
       if (initialGroupName) {
@@ -423,22 +408,129 @@ export function ChartSetupDialog({
 
       const loaded = parseExistingDatasets(initialExistingDatasets, datasetType)
       setDatasets(loaded)
+      setStep1CategoryId(getCategoryIdForChartType(loaded[0]?.type || 'bar'))
       const selIdx = (initialActiveDatasetIndex !== undefined && initialActiveDatasetIndex >= 0 && initialActiveDatasetIndex < loaded.length) ? initialActiveDatasetIndex : 0;
       setActiveDatasetId(loaded[selIdx]?.id || loaded[0]?.id || '')
       if (initialUniformityMode) {
         setUniformityMode(initialUniformityMode)
+      } else {
+        setUniformityMode('uniform')
       }
     }
   }, [open, startAtStep, datasetType, initialDimensions, initialGroupName, initialExistingDatasets, initialActiveDatasetIndex, initialUniformityMode])
 
   // ── Handlers (Step 1) ──
-  const handlePresetClick = (preset: DimensionPreset) => {
+  const handleSelectPreset = (preset: QuickDimensionOption) => {
     setWidthPx(preset.width)
     setHeightPx(preset.height)
     setWidthInput(convertFromPixels(preset.width, unit).toString())
     setHeightInput(convertFromPixels(preset.height, unit).toString())
-    setSelectedPreset(preset.name)
     setIsResponsive(false)
+  }
+
+  const handleModeSwitch = (nextMode: 'single' | 'grouped') => {
+    if (nextMode === activeDatasetType) return
+    setActiveDatasetType(nextMode)
+    setIsColorLinked(nextMode === 'grouped')
+
+    // Keep auto-generated names aligned with selected mode while preserving custom names
+    setGroupName(prev => {
+      const trimmed = prev.trim()
+      if (!trimmed || /^Chart\s+\d+$/i.test(trimmed) || /^Group\s+\d+$/i.test(trimmed)) {
+        const numMatch = trimmed.match(/(\d+)$/)
+        const suffix = numMatch ? numMatch[1] : '1'
+        return nextMode === 'grouped' ? `Group ${suffix}` : `Chart ${suffix}`
+      }
+      return prev
+    })
+
+    if (nextMode === 'grouped') {
+      setDatasets(prev => {
+        const first = prev[0] || {
+          id: 'ds-0',
+          name: 'Dataset 1',
+          category: 'categorical' as ChartCategory,
+          type: 'bar' as SupportedChartType,
+          dataPoints: getDefaultPoints('categorical', 4, '#1E90FF'),
+        }
+        const unsupportedGrouped = first.category === '3d' || first.category === 'more'
+        const normalizedCategory: ChartCategory = unsupportedGrouped ? 'categorical' : first.category
+        const normalizedType: SupportedChartType = unsupportedGrouped ? 'bar' : first.type
+        if (unsupportedGrouped) {
+          setStep1CategoryId('categorical')
+        }
+        const baseFirst: DatasetConfig = {
+          ...first,
+          category: normalizedCategory,
+          type: normalizedType,
+        }
+        if (prev.length >= 2) {
+          return prev.map((d, i) => (i === 0 ? baseFirst : { ...d, category: normalizedCategory, type: normalizedType }))
+        }
+        const secondPoints = baseFirst.dataPoints.map((p, i) => ({
+          ...p,
+          id: `pt-grp2-${i}-${Math.random().toString(36).slice(2, 7)}`,
+          value: normalizedCategory === 'coordinate' ? 0 : ([30, 15, 25, 10][i % 4] ?? 10),
+          y: normalizedCategory === 'coordinate' ? ((i + 1) * 15) : p.y,
+          color: '#ff6b6b',
+        }))
+        const secondDs: DatasetConfig = {
+          id: 'ds-1',
+          name: 'Dataset 2',
+          category: normalizedCategory,
+          type: normalizedType,
+          dataPoints: secondPoints,
+        }
+        return [baseFirst, secondDs]
+      })
+    } else {
+      setUniformityMode('uniform')
+      setDatasets(prev => {
+        const first = prev[0]
+        if (!first) return prev
+        setActiveDatasetId(first.id)
+        return [first]
+      })
+    }
+  }
+
+  const handleStep1SelectChartType = (nextType: SupportedChartType) => {
+    const catId = getCategoryIdForChartType(nextType)
+    setStep1CategoryId(catId)
+    const nextCategory = categoryIdToChartCategory(catId)
+    const nextIsCoord = nextCategory === 'coordinate'
+    if (nextIsCoord && uniformityMode === 'mixed') {
+      setUniformityMode('uniform')
+    }
+
+    const patchTimeline = (pts: DataPoint[]) => {
+      const sampleDates = ['2024-01-01', '2024-01-02', '2024-01-03', '2024-01-04', '2024-01-05', '2024-01-06', '2024-01-07', '2024-01-08']
+      return pts.map((p, idx) => {
+        const isExistingDate = typeof p.name === 'string' && !isNaN(Date.parse(p.name)) && Date.parse(p.name) > 0
+        return {
+          ...p,
+          name: isExistingDate ? p.name : (sampleDates[idx] || `2024-01-0${idx + 1}`),
+          value: typeof p.value === 'number' && p.value > 0 ? p.value : ([150, 155, 152, 160, 158][idx % 5]),
+        }
+      })
+    }
+
+    setDatasets(prev => prev.map((d, idx) => {
+      if (activeDatasetType === 'single' && idx > 0) return d
+      const wasCoord = d.category === 'coordinate'
+      let nextPoints = (wasCoord === nextIsCoord)
+        ? d.dataPoints
+        : getDefaultPoints(nextCategory, d.dataPoints.length || 4, activeDatasetType === 'grouped' ? (idx === 0 ? '#1E90FF' : '#ff6b6b') : undefined)
+      if (nextType === 'timeline') {
+        nextPoints = patchTimeline(nextPoints)
+      }
+      return {
+        ...d,
+        category: nextCategory,
+        type: nextType,
+        dataPoints: nextPoints,
+      }
+    }))
   }
 
   const handleWidthChange = (val: string) => {
@@ -446,7 +538,6 @@ export function ChartSetupDialog({
     const num = parseFloat(val)
     if (!isNaN(num) && num > 0) {
       setWidthPx(Math.round(convertToPixels(num, unit)))
-      setSelectedPreset(null)
     }
   }
 
@@ -455,7 +546,6 @@ export function ChartSetupDialog({
     const num = parseFloat(val)
     if (!isNaN(num) && num > 0) {
       setHeightPx(Math.round(convertToPixels(num, unit)))
-      setSelectedPreset(null)
     }
   }
 
@@ -488,7 +578,6 @@ export function ChartSetupDialog({
     setHeightPx(widthPx)
     setWidthInput(convertFromPixels(heightPx, unit).toString())
     setHeightInput(convertFromPixels(widthPx, unit).toString())
-    setSelectedPreset(null)
   }
 
 
@@ -553,7 +642,7 @@ export function ChartSetupDialog({
         coordinatePoints: pts,
       });
     } else {
-      const targetDatasets = datasetType === 'grouped' ? datasets : (activeDataset ? [activeDataset] : datasets);
+      const targetDatasets = activeDatasetType === 'grouped' ? datasets : (activeDataset ? [activeDataset] : datasets);
       const dsNames = targetDatasets.map((d, i) => d.name || `Dataset ${i + 1}`);
       const sLabels = (targetDatasets[0]?.dataPoints || []).map((p, i) => p.name || `Slice ${i + 1}`);
       const dsValues = targetDatasets.map(d => d.dataPoints.map(p => p.value ?? 0));
@@ -596,7 +685,7 @@ export function ChartSetupDialog({
     }
 
     // Categorical charts
-    if (datasetType === 'grouped') {
+    if (activeDatasetType === 'grouped') {
       if (data.datasetNames.length > 1) {
         const firstDs = datasets[0];
         const category = uniformityMode === 'uniform' ? firstDs.category : 'categorical';
@@ -701,7 +790,7 @@ export function ChartSetupDialog({
   ] as const;
 
   const isMixedModeDisabled = (
-    datasetType === 'grouped' &&
+    activeDatasetType === 'grouped' &&
     (MIXED_INCOMPATIBLE_TYPES.includes(datasets[0]?.type as any) || chartCategory === 'coordinate')
   );
 
@@ -748,7 +837,7 @@ export function ChartSetupDialog({
     if (category === 'coordinate') {
       setUniformityMode('uniform');
     }
-    if (datasetType === 'grouped') {
+    if (activeDatasetType === 'grouped') {
       // In grouped mode, every dataset in the chart MUST share the same category
       setDatasets(prev => prev.map(d => {
         const isCurrentCoord = d.category === 'coordinate';
@@ -798,7 +887,7 @@ export function ChartSetupDialog({
         };
       });
 
-      if ((uniformityMode === 'uniform' || isCoordType) && datasetType === 'grouped') {
+      if ((uniformityMode === 'uniform' || isCoordType) && activeDatasetType === 'grouped') {
         setDatasets(prev => prev.map(d => ({ ...d, type, dataPoints: patchTimelinePoints(d.dataPoints) })));
       } else {
         updateActiveDataset({ type, dataPoints: patchTimelinePoints(dataPoints) });
@@ -806,7 +895,7 @@ export function ChartSetupDialog({
       return;
     }
 
-    if ((uniformityMode === 'uniform' || isCoordType) && datasetType === 'grouped') {
+    if ((uniformityMode === 'uniform' || isCoordType) && activeDatasetType === 'grouped') {
       setDatasets(prev => prev.map(d => ({ ...d, type })))
     } else {
       updateActiveDataset({ type })
@@ -862,7 +951,7 @@ export function ChartSetupDialog({
       return result
     }
 
-    if (datasetType === 'grouped') {
+    if (activeDatasetType === 'grouped') {
       setDatasets(prev => prev.map(d => {
         const reorderedPoints = reorder(d.dataPoints, fromIndex, toIndex, position)
         let updatedOriginalStyle = d.originalStyle
@@ -877,6 +966,9 @@ export function ChartSetupDialog({
             } : {}),
             ...(Array.isArray(d.originalStyle.pointImageSearchQueries) ? {
               pointImageSearchQueries: reorder(d.originalStyle.pointImageSearchQueries, fromIndex, toIndex, position)
+            } : {}),
+            ...(Array.isArray(d.originalStyle.pointIds) ? {
+              pointIds: reorder(d.originalStyle.pointIds, fromIndex, toIndex, position)
             } : {}),
             ...(Array.isArray(d.originalStyle.backgroundColor) ? {
               backgroundColor: reorder(d.originalStyle.backgroundColor, fromIndex, toIndex, position)
@@ -906,6 +998,9 @@ export function ChartSetupDialog({
           } : {}),
           ...(Array.isArray(activeDataset.originalStyle.pointImageSearchQueries) ? {
             pointImageSearchQueries: reorder(activeDataset.originalStyle.pointImageSearchQueries, fromIndex, toIndex, position)
+          } : {}),
+          ...(Array.isArray(activeDataset.originalStyle.pointIds) ? {
+            pointIds: reorder(activeDataset.originalStyle.pointIds, fromIndex, toIndex, position)
           } : {}),
           ...(Array.isArray(activeDataset.originalStyle.backgroundColor) ? {
             backgroundColor: reorder(activeDataset.originalStyle.backgroundColor, fromIndex, toIndex, position)
@@ -974,6 +1069,63 @@ export function ChartSetupDialog({
     setDraggableIndex(null)
   }
 
+  const spliceOriginalStyleInsert = (originalStyle: any, type: SupportedChartType, insertIdx: number, color: string) => {
+    if (!originalStyle) return originalStyle
+    const insertAt = <T,>(arr: T[], value: T): T[] => {
+      const next = [...arr]
+      const bounded = Math.max(0, Math.min(next.length, insertIdx))
+      next.splice(bounded, 0, value)
+      return next
+    }
+    return {
+      ...originalStyle,
+      ...(Array.isArray(originalStyle.pointImages) ? {
+        pointImages: insertAt(originalStyle.pointImages, null)
+      } : {}),
+      ...(Array.isArray(originalStyle.pointImageConfig) ? {
+        pointImageConfig: insertAt(originalStyle.pointImageConfig, getDefaultImageConfig(type))
+      } : {}),
+      ...(Array.isArray(originalStyle.pointImageSearchQueries) ? {
+        pointImageSearchQueries: insertAt(originalStyle.pointImageSearchQueries, '')
+      } : {}),
+      ...(Array.isArray(originalStyle.pointIds) ? {
+        pointIds: insertAt(originalStyle.pointIds, generatePointId())
+      } : {}),
+      ...(Array.isArray(originalStyle.backgroundColor) ? {
+        backgroundColor: insertAt(originalStyle.backgroundColor, color)
+      } : {}),
+      ...(Array.isArray(originalStyle.borderColor) ? {
+        borderColor: insertAt(originalStyle.borderColor, darkenColor(color, 20))
+      } : {}),
+    }
+  }
+
+  const spliceOriginalStyleRemove = (originalStyle: any, removeIdx: number) => {
+    if (!originalStyle) return originalStyle
+    const without = <T,>(arr: T[]): T[] => arr.filter((_, i) => i !== removeIdx)
+    return {
+      ...originalStyle,
+      ...(Array.isArray(originalStyle.pointImages) ? {
+        pointImages: without(originalStyle.pointImages)
+      } : {}),
+      ...(Array.isArray(originalStyle.pointImageConfig) ? {
+        pointImageConfig: without(originalStyle.pointImageConfig)
+      } : {}),
+      ...(Array.isArray(originalStyle.pointImageSearchQueries) ? {
+        pointImageSearchQueries: without(originalStyle.pointImageSearchQueries)
+      } : {}),
+      ...(Array.isArray(originalStyle.pointIds) ? {
+        pointIds: without(originalStyle.pointIds)
+      } : {}),
+      ...(Array.isArray(originalStyle.backgroundColor) ? {
+        backgroundColor: without(originalStyle.backgroundColor)
+      } : {}),
+      ...(Array.isArray(originalStyle.borderColor) ? {
+        borderColor: without(originalStyle.borderColor)
+      } : {}),
+    }
+  }
+
   const handleAddPoint = (insertAtIndex?: number) => {
     const targetIdx = insertAtIndex !== undefined ? insertAtIndex : dataPoints.length
     const newPoint: DataPoint = {
@@ -986,47 +1138,53 @@ export function ChartSetupDialog({
       color: ['#1E90FF', '#ff6b6b', '#4ecdc4', '#45b7d1', '#96ceb4'][dataPoints.length % 5],
     }
 
-    if (datasetType === 'grouped') {
+    if (activeDatasetType === 'grouped') {
       setDatasets(prev => prev.map(d => {
         const linkedColor = isColorLinked && d.dataPoints.length > 0 ? d.dataPoints[0].color : newPoint.color
         const updatedPoints = [...d.dataPoints]
-        if (insertAtIndex !== undefined && insertAtIndex >= 0 && insertAtIndex <= updatedPoints.length) {
-          updatedPoints.splice(insertAtIndex, 0, { ...newPoint, color: linkedColor })
-        } else {
-          updatedPoints.push({ ...newPoint, color: linkedColor })
-        }
+        const insertIdx = insertAtIndex !== undefined && insertAtIndex >= 0 && insertAtIndex <= updatedPoints.length
+          ? insertAtIndex
+          : updatedPoints.length
+        updatedPoints.splice(insertIdx, 0, { ...newPoint, color: linkedColor })
         return {
           ...d,
-          dataPoints: updatedPoints
+          dataPoints: updatedPoints,
+          originalStyle: spliceOriginalStyleInsert(d.originalStyle, d.type, insertIdx, linkedColor),
         }
       }))
     } else {
       const linkedColor = isColorLinked && dataPoints.length > 0 ? dataPoints[0].color : newPoint.color
       const updatedPoints = [...dataPoints]
-      if (insertAtIndex !== undefined && insertAtIndex >= 0 && insertAtIndex <= updatedPoints.length) {
-        updatedPoints.splice(insertAtIndex, 0, { ...newPoint, color: linkedColor })
-      } else {
-        updatedPoints.push({ ...newPoint, color: linkedColor })
-      }
-      updateActiveDataset({ dataPoints: updatedPoints })
+      const insertIdx = insertAtIndex !== undefined && insertAtIndex >= 0 && insertAtIndex <= updatedPoints.length
+        ? insertAtIndex
+        : updatedPoints.length
+      updatedPoints.splice(insertIdx, 0, { ...newPoint, color: linkedColor })
+      updateActiveDataset({
+        dataPoints: updatedPoints,
+        originalStyle: spliceOriginalStyleInsert(activeDataset?.originalStyle, chartType, insertIdx, linkedColor),
+      })
     }
   }
 
   const handleRemovePoint = (index: number) => {
     if (dataPoints.length > 1) {
-      if (datasetType === 'grouped') {
+      if (activeDatasetType === 'grouped') {
         setDatasets(prev => prev.map(d => ({
           ...d,
-          dataPoints: d.dataPoints.filter((_, i) => i !== index)
+          dataPoints: d.dataPoints.filter((_, i) => i !== index),
+          originalStyle: spliceOriginalStyleRemove(d.originalStyle, index),
         })))
       } else {
-        updateActiveDataset({ dataPoints: dataPoints.filter((_, i) => i !== index) })
+        updateActiveDataset({
+          dataPoints: dataPoints.filter((_, i) => i !== index),
+          originalStyle: spliceOriginalStyleRemove(activeDataset?.originalStyle, index),
+        })
       }
     }
   }
 
   const handleUpdatePoint = (index: number, field: keyof DataPoint, value: string | number) => {
-    if (datasetType === 'grouped' && field === 'name') {
+    if (activeDatasetType === 'grouped' && field === 'name') {
       setDatasets(prev => prev.map(d => {
         const updated = [...d.dataPoints]
         if (updated[index]) {
@@ -1049,7 +1207,7 @@ export function ChartSetupDialog({
     const index = datasets.findIndex(d => d.id === id);
     if (index === -1) return;
     // In grouped mode the first 2 datasets are protected and cannot be deleted
-    if (datasetType === 'grouped' && index < 2) return;
+    if (activeDatasetType === 'grouped' && index < 2) return;
     if (datasets.length <= 1) return;
 
     const newDatasets = datasets.filter(d => d.id !== id);
@@ -1061,7 +1219,7 @@ export function ChartSetupDialog({
   }
 
   const availableChartTypes = useMemo(() => {
-    if (datasetType === 'single') {
+    if (activeDatasetType === 'single') {
       if (chartCategory === 'coordinate') {
         return coordinateChartTypes;
       }
@@ -1075,7 +1233,7 @@ export function ChartSetupDialog({
     }
 
     const baseTypes = chartCategory === 'coordinate' ? coordinateChartTypes : categoricalChartTypes;
-    if (datasetType !== 'grouped') return baseTypes;
+    if (activeDatasetType !== 'grouped') return baseTypes;
 
     if (uniformityMode === 'mixed' && datasets.length > 0) {
       const firstType = datasets[0].type;
@@ -1107,7 +1265,7 @@ export function ChartSetupDialog({
     }
 
     return baseTypes;
-  }, [chartCategory, datasetType, uniformityMode, datasets[0]?.type, datasets[0]?.category, datasets.length > 0]);
+  }, [chartCategory, activeDatasetType, uniformityMode, datasets[0]?.type, datasets[0]?.category, datasets.length > 0]);
 
   const handleConfirm = () => {
     const dims = { width: widthPx, height: heightPx, isResponsive }
@@ -1118,7 +1276,7 @@ export function ChartSetupDialog({
         let data: any[]
 
         // If uniformity is 'uniform', force the first dataset's type onto all
-        const actualType = (uniformityMode === 'uniform' && datasetType === 'grouped')
+        const actualType = (uniformityMode === 'uniform' && activeDatasetType === 'grouped')
           ? datasets[0].type
           : ds.type
 
@@ -1133,7 +1291,7 @@ export function ChartSetupDialog({
         const timelineBaseColor = typeof colors[0] === 'string' ? colors[0] : '#2563eb';
         const finalColors = actualType === 'timeline'
           ? timelineBaseColor
-          : (datasetType === 'grouped' && actualType === 'area')
+          : (activeDatasetType === 'grouped' && actualType === 'area')
             ? colors.map(c => typeof c === 'string' ? applyOpacityToColor(c, 50) : c)
             : colors
 
@@ -1153,14 +1311,22 @@ export function ChartSetupDialog({
         if (ds.originalStyle) {
           const originalPointImages = Array.isArray(ds.originalStyle.pointImages) ? ds.originalStyle.pointImages : [];
           const originalPointConfig = Array.isArray(ds.originalStyle.pointImageConfig) ? ds.originalStyle.pointImageConfig : [];
+          const originalQueries = Array.isArray(ds.originalStyle.pointImageSearchQueries) ? ds.originalStyle.pointImageSearchQueries : null;
+          const originalPointIds = Array.isArray(ds.originalStyle.pointIds) ? ds.originalStyle.pointIds : null;
 
-          // Resize point images and pointImageConfig to match new dataPoints length
+          // Resize point images, configs, queries, and pointIds to match new dataPoints length
           const resizedPointImages = ds.dataPoints.map((_, i) =>
             originalPointImages[i] !== undefined ? originalPointImages[i] : null
           );
           const resizedPointConfig = ds.dataPoints.map((_, i) =>
             originalPointConfig[i] || getDefaultImageConfig(actualType)
           );
+          const resizedQueries = originalQueries
+            ? ds.dataPoints.map((_, i) => originalQueries[i] ?? '')
+            : undefined;
+          const resizedPointIds = originalPointIds
+            ? ds.dataPoints.map((_, i) => originalPointIds[i] || generatePointId())
+            : undefined;
 
           const isEligible = Y_AXIS_ELIGIBLE_CHART_TYPES.includes(actualType as any);
 
@@ -1173,9 +1339,11 @@ export function ChartSetupDialog({
             fill: actualType === 'timeline' ? false : (actualType === 'area' ? true : ds.originalStyle.fill),
             sliceLabels: ds.dataPoints.map(p => p.name),
             chartType: actualType,
-            mode: datasetType,
+            mode: activeDatasetType,
             pointImages: resizedPointImages,
             pointImageConfig: resizedPointConfig,
+            ...(resizedQueries ? { pointImageSearchQueries: resizedQueries } : {}),
+            ...(resizedPointIds ? { pointIds: resizedPointIds } : {}),
             ...(isEligible && ds.yAxisID === 'y1' ? { yAxisID: 'y1' } : { yAxisID: undefined }),
           };
         }
@@ -1193,7 +1361,7 @@ export function ChartSetupDialog({
           fill: actualType === 'area',
           pointImages: Array(ds.dataPoints.length).fill(null),
           pointImageConfig: defaultPointConfig,
-          mode: datasetType,
+          mode: activeDatasetType,
           sliceLabels: ds.dataPoints.map(p => p.name),
           chartType: actualType,
           ...(isEligible && ds.yAxisID === 'y1' ? { yAxisID: 'y1' } : {}),
@@ -1201,18 +1369,13 @@ export function ChartSetupDialog({
       })
 
       // The chartType parameter passed out will be the first dataset's type
-      onConfirm(dims, builtDatasets, datasets[0].type, uniformityMode, groupName)
+      onConfirm(dims, builtDatasets, datasets[0].type, uniformityMode, groupName, activeDatasetType)
     } else if (!isCustom) {
-      onConfirm(dims, undefined, undefined, undefined, groupName)
+      onConfirm(dims, undefined, datasets[0]?.type, uniformityMode, groupName, activeDatasetType)
     }
   }
 
   // ── Rendering ──
-  const maxPreviewSize = 120
-  const aspect = widthPx / heightPx
-  const previewW = aspect >= 1 ? maxPreviewSize : Math.round(maxPreviewSize * aspect)
-  const previewH = aspect >= 1 ? Math.round(maxPreviewSize / aspect) : maxPreviewSize
-
   return (
     <>
       <Dialog open={open} onOpenChange={(isOpen) => { if (!isOpen) onClose() }}>
@@ -1220,16 +1383,30 @@ export function ChartSetupDialog({
           disableAnimation={true}
           onOpenAutoFocus={(e) => e.preventDefault()}
           overlayClassName={isPasteOpen ? "!hidden opacity-0 pointer-events-none" : undefined}
-          className={`w-[96vw] sm:w-full max-h-[94vh] h-[min(720px,92vh)] flex flex-col overflow-hidden p-0 gap-0 ${step === 2 ? 'max-w-[920px]' : 'max-w-[720px]'} ${isPasteOpen ? '!hidden invisible opacity-0 pointer-events-none' : ''}`}
+          className={`w-[96vw] sm:w-full max-h-[94vh] flex flex-col overflow-hidden p-0 gap-0 ${
+            step === 2
+              ? 'h-[min(740px,92vh)] max-w-[920px]'
+              : isCustom
+                ? 'h-auto max-w-[760px]'
+                : 'h-[min(740px,92vh)] max-w-[820px]'
+          } ${isPasteOpen ? '!hidden invisible opacity-0 pointer-events-none' : ''}`}
         >
 
         {/* ── Header ── */}
-        <DialogHeader className={`px-4 sm:px-6 pt-3.5 sm:pt-5 pb-3 sm:pb-4 flex-shrink-0 ${step === 2 ? 'border-b border-gray-100 bg-white' : ''}`}>
+        <DialogHeader className={`px-4 sm:px-6 pt-3.5 sm:pt-4 pb-3 flex-shrink-0 border-b border-gray-100 bg-white`}>
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-4">
             <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-4 w-full">
               <div className="flex items-center gap-2.5 sm:gap-3">
                 {step === 2 && !hideBackButton && (
-                  <Button variant="ghost" size="icon" onClick={() => setStep(1)} className="h-8 w-8 -ml-1 text-gray-500 hover:text-gray-900 bg-gray-50 hover:bg-gray-100 rounded-full transition-colors flex-shrink-0">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => {
+                      setStep1CategoryId(getCategoryIdForChartType(datasets[0]?.type || 'bar'))
+                      setStep(1)
+                    }}
+                    className="h-8 w-8 -ml-1 text-gray-500 hover:text-gray-900 bg-gray-50 hover:bg-gray-100 rounded-full transition-colors flex-shrink-0"
+                  >
                     <ChevronLeft className="h-4 w-4" />
                   </Button>
                 )}
@@ -1237,9 +1414,18 @@ export function ChartSetupDialog({
                   <div className="p-1.5 bg-blue-50 text-blue-600 rounded-lg shadow-sm border border-blue-100/50 flex-shrink-0">
                     <TableProperties className="w-5 h-5" />
                   </div>
-                  <DialogTitle className="text-lg sm:text-xl font-bold text-gray-900 tracking-tight truncate">
-                    {step === 1 ? title : (step2Title || "Initialize")}
-                  </DialogTitle>
+                  <div className="min-w-0">
+                    <DialogTitle className="text-base sm:text-lg font-bold text-gray-900 tracking-tight truncate">
+                      {step === 1 ? (title === "Set Up Chart Dimensions" ? "Choose Chart & Dimensions" : title) : (step2Title || "Initialize")}
+                    </DialogTitle>
+                    {step === 1 && (
+                      <DialogDescription className="text-[11px] sm:text-xs text-gray-500 truncate mt-0.5">
+                        {isCustom
+                          ? "Pick single or grouped mode and set canvas size."
+                          : "Pick single or grouped series, choose chart type, and set canvas size."}
+                      </DialogDescription>
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -1249,7 +1435,7 @@ export function ChartSetupDialog({
                   <div className="flex items-center h-8 border border-gray-200 rounded-lg shadow-sm overflow-hidden focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-100/50 transition-all bg-white w-full sm:w-auto">
                     <div className="flex items-center justify-center h-full px-2 sm:px-2.5 bg-gray-100 border-r border-gray-200 flex-shrink-0">
                       <Label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider whitespace-nowrap m-0 cursor-default">
-                        {datasetType === 'grouped' ? 'Group Name' : 'Chart Name'}
+                        {activeDatasetType === 'grouped' ? 'Group Name' : 'Chart Name'}
                       </Label>
                     </div>
                     <div className="relative flex items-center flex-1">
@@ -1258,7 +1444,7 @@ export function ChartSetupDialog({
                         value={groupName}
                         onChange={(e) => setGroupName(e.target.value)}
                         className="h-full w-full sm:w-[220px] md:w-[300px] border-none focus-visible:ring-0 focus-visible:ring-offset-0 pl-2.5 pr-8 text-sm font-semibold text-gray-800 shadow-none bg-white rounded-none"
-                        placeholder={datasetType === 'grouped' ? 'Enter group name' : 'Enter chart name'}
+                        placeholder={activeDatasetType === 'grouped' ? 'Enter group name' : 'Enter chart name'}
                       />
                       <Pencil className="absolute right-2.5 h-3.5 w-3.5 text-gray-400 pointer-events-none" />
                     </div>
@@ -1269,180 +1455,73 @@ export function ChartSetupDialog({
           </div>
         </DialogHeader>
 
-        {/* ── Step 1: Dimensions ── */}
+        {/* ── Step 1: Chart Mode, Type & Dimensions ── */}
         {step === 1 && (
-          <div className="flex-1 min-h-0 flex flex-col md:flex-row gap-0 overflow-y-auto md:overflow-hidden">
-            {/* ── Left: Presets ── */}
-            <div className="w-full md:w-[55%] border-b md:border-b-0 md:border-r border-gray-100 overflow-y-auto px-4 pb-4 max-h-[45vh] md:max-h-none flex-shrink-0 md:flex-shrink">
-              {DIMENSION_PRESETS.map((category) => (
-                <div key={category.label} className="mb-3">
-                  <button
-                    onClick={() => setExpandedCategory(
-                      expandedCategory === category.label ? '' : category.label
-                    )}
-                    className="flex items-center gap-2 w-full py-2 px-1 text-left group focus:outline-none focus-visible:ring-0"
-                  >
-                    <CategoryIcon label={category.label} className="h-3.5 w-3.5 text-gray-400 group-hover:text-gray-600 transition-colors" />
-                    <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider group-hover:text-gray-700 transition-colors">
-                      {category.label}
+          <>
+            <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-5 py-3.5 space-y-3 bg-gray-50/40">
+              {canChooseMode && (
+                <div className="flex flex-wrap items-center justify-between gap-2.5 bg-white border border-gray-200 rounded-xl px-3.5 py-2.5 shadow-sm">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider whitespace-nowrap">
+                      Chart Mode
                     </span>
-                    <svg
-                      xmlns="http://www.w3.org/2000/svg"
-                      width="12" height="12"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      className={`ml-auto text-gray-400 transform transition-transform ${expandedCategory === category.label ? 'rotate-180' : ''}`}
-                    >
-                      <path d="M6 9L12 15L18 9" />
-                    </svg>
-                  </button>
-
-                  {expandedCategory === category.label && (
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {category.presets.map((preset) => {
-                        const isSelected = selectedPreset === preset.name && !isResponsive
-                        return (
-                          <button
-                            key={preset.name}
-                            onClick={() => handlePresetClick(preset)}
-                            className={`
-                              relative flex items-center gap-2 px-3 py-2.5 rounded-lg border text-left
-                              transition-all duration-200 group
-                              ${isSelected
-                                ? 'border-blue-500 bg-blue-50 shadow-sm ring-1 ring-blue-200'
-                                : 'border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50 hover:shadow-sm'
-                              }
-                            `}
-                          >
-                            {isSelected && (
-                              <div className="absolute top-1 right-1">
-                                <Check className="h-3 w-3 text-blue-600" />
-                              </div>
-                            )}
-                            <div className={`
-                              flex-shrink-0 p-1.5 rounded-md
-                              ${isSelected ? 'bg-blue-100' : 'bg-gray-100 group-hover:bg-gray-200'}
-                              transition-colors
-                            `}>
-                              <PresetIcon icon={preset.icon} className={`h-3.5 w-3.5 ${isSelected ? 'text-blue-600' : 'text-gray-500'}`} />
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <div className={`text-xs font-medium truncate ${isSelected ? 'text-blue-900' : 'text-gray-800'}`}>
-                                {preset.name}
-                              </div>
-                              <div className="text-[10px] text-gray-400">
-                                {unit === 'px'
-                                  ? `${preset.width}×${preset.height}`
-                                  : `${convertFromPixels(preset.width, unit)}×${convertFromPixels(preset.height, unit)}`
-                                }
-                              </div>
-                            </div>
-                          </button>
-                        )
-                      })}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-
-            {/* ── Right: Custom + Preview ── */}
-            <div className="w-full md:w-[45%] px-4 sm:px-5 pb-5 pt-3 md:pt-2 flex flex-col gap-4 overflow-y-auto flex-1">
-
-              <div>
-                <Label className="text-xs font-medium text-gray-600 mb-1.5 block">Unit</Label>
-                <Select value={unit} onValueChange={(v) => handleUnitChange(v as DimensionUnit)}>
-                  <SelectTrigger className="h-9 text-sm">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="px">Pixels (px)</SelectItem>
-                    <SelectItem value="mm">Millimeters (mm)</SelectItem>
-                    <SelectItem value="cm">Centimeters (cm)</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="flex items-end gap-2">
-                <div className="flex-1">
-                  <Label className="text-xs font-medium text-gray-600 mb-1.5 block">Width</Label>
-                  <Input
-                    type="number"
-                    value={widthInput}
-                    onChange={(e) => handleWidthChange(e.target.value)}
-                    onBlur={handleWidthBlur}
-                    disabled={isResponsive}
-                    className="h-9 text-sm"
-                    min={1}
-                  />
-                </div>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={handleSwapDimensions}
-                  disabled={isResponsive}
-                  className="h-9 w-9 p-0 flex-shrink-0 hover:bg-gray-100"
-                  title="Swap width and height"
-                >
-                  <ArrowRightLeft className="h-3.5 w-3.5 text-gray-500" />
-                </Button>
-                <div className="flex-1">
-                  <Label className="text-xs font-medium text-gray-600 mb-1.5 block">Height</Label>
-                  <Input
-                    type="number"
-                    value={heightInput}
-                    onChange={(e) => handleHeightChange(e.target.value)}
-                    onBlur={handleHeightBlur}
-                    disabled={isResponsive}
-                    className="h-9 text-sm"
-                    min={1}
-                  />
-                </div>
-              </div>
-
-              {unit !== 'px' && !isResponsive && (
-                <div className="text-[10px] text-gray-400 bg-gray-50 rounded px-2 py-1.5 text-center -mt-2">
-                  = {widthPx} × {heightPx} px
+                    <ChartModeToggle
+                      value={activeDatasetType}
+                      onChange={handleModeSwitch}
+                    />
+                  </div>
+                  <span className="text-[11px] text-gray-500">
+                    {activeDatasetType === 'grouped'
+                      ? `${datasets.length} datasets · compares series side-by-side`
+                      : 'Single series · supports all chart types'}
+                  </span>
                 </div>
               )}
 
-              <div className="flex flex-col items-center gap-2 pt-1">
-                <div
-                  className="border-2 rounded-md flex items-center justify-center transition-all duration-300 border-blue-300 bg-gradient-to-br from-blue-50 to-indigo-50"
-                  style={{
-                    width: previewW,
-                    height: previewH,
-                    minWidth: 40,
-                    minHeight: 30,
-                  }}
-                >
-                  <div className="flex flex-col items-center gap-0.5">
-                    <BarChart3 className="h-4 w-4 text-blue-400" />
-                    <span className="text-[9px] text-gray-500 font-medium">
-                      {widthPx}×{heightPx}
-                    </span>
-                  </div>
-                </div>
-                <span className="text-[10px] text-gray-400">
-                  Aspect ratio {(widthPx / heightPx).toFixed(2)}:1
-                </span>
-              </div>
+              {!isCustom && (
+                <ChartTypeSelectorCard
+                  selectedChartType={datasets[0]?.type || 'bar'}
+                  activeCategoryId={step1CategoryId}
+                  onCategoryChange={setStep1CategoryId}
+                  onSelectChartType={handleStep1SelectChartType}
+                  allowedCategoryIds={activeDatasetType === 'grouped' ? ['categorical', 'coordination'] : undefined}
+                  title="Chart Type"
+                />
+              )}
 
+              <CanvasDimensionsPicker
+                widthPx={widthPx}
+                heightPx={heightPx}
+                unit={unit}
+                widthInput={widthInput}
+                heightInput={heightInput}
+                isResponsive={isResponsive}
+                onSelectPreset={handleSelectPreset}
+                onToggleResponsive={() => setIsResponsive(prev => !prev)}
+                onUnitChange={handleUnitChange}
+                onWidthChange={handleWidthChange}
+                onWidthBlur={handleWidthBlur}
+                onHeightChange={handleHeightChange}
+                onHeightBlur={handleHeightBlur}
+                onSwapDimensions={handleSwapDimensions}
+              />
+            </div>
+
+            <div className="px-4 sm:px-6 py-3 bg-gray-50/90 border-t border-gray-100 flex items-center justify-between gap-2 flex-shrink-0">
+              <Button variant="outline" onClick={onClose} className="h-9 text-xs sm:text-sm font-medium">
+                Cancel
+              </Button>
               <Button
                 onClick={() => {
                   if (isCustom) setStep(2)
                   else handleConfirm()
                 }}
-                className="w-full h-10 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-medium shadow-md hover:shadow-lg transition-all duration-200 mt-auto"
+                className="h-9 px-5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs sm:text-sm font-semibold shadow-sm hover:shadow transition-all"
               >
-                {isCustom ? "Next" : "Create Chart"}
+                {isCustom ? "Next" : (confirmButtonText || "Create Chart")}
               </Button>
             </div>
-          </div>
+          </>
         )}
 
         {/* ── Step 2: Data Entry ── */}
@@ -1450,7 +1529,7 @@ export function ChartSetupDialog({
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             {/* Header Configuration */}
             <div className="px-4 py-2.5 bg-white border-b border-gray-100 flex-shrink-0">
-              <div className={cn("grid gap-2.5 items-start", datasetType === 'grouped'
+              <div className={cn("grid gap-2.5 items-start", activeDatasetType === 'grouped'
                 ? (isYAxisEligible
                   ? "grid-cols-1 sm:grid-cols-2 md:grid-cols-5"
                   : "grid-cols-1 sm:grid-cols-2 md:grid-cols-4")
@@ -1467,7 +1546,7 @@ export function ChartSetupDialog({
                 <div className="w-full">
                   <Label className="text-xs font-medium text-gray-600 h-4 flex items-center mb-1.5 leading-none">Category</Label>
                   {(() => {
-                    const isCategoryDisabled = datasetType === 'grouped' && datasets.length > 0 && activeDatasetId !== datasets[0].id;
+                    const isCategoryDisabled = activeDatasetType === 'grouped' && datasets.length > 0 && activeDatasetId !== datasets[0].id;
                     const selectEl = (
                       <Select
                         value={chartCategory}
@@ -1478,7 +1557,7 @@ export function ChartSetupDialog({
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                          {datasetType === 'single' ? (
+                          {activeDatasetType === 'single' ? (
                             <>
                               <SelectItem value="categorical">Categorical Chart</SelectItem>
                               <SelectItem value="coordinate">Coordinate Chart</SelectItem>
@@ -1518,7 +1597,7 @@ export function ChartSetupDialog({
                 <div className="w-full">
                   <Label className="text-xs font-medium text-gray-600 h-4 flex items-center mb-1.5 leading-none">Chart Type</Label>
                   {(() => {
-                    const isTypeDisabled = uniformityMode === 'uniform' && datasetType === 'grouped' && datasets.length > 0 && activeDatasetId !== datasets[0].id;
+                    const isTypeDisabled = uniformityMode === 'uniform' && activeDatasetType === 'grouped' && datasets.length > 0 && activeDatasetId !== datasets[0].id;
                     const selectEl = (
                       <Select
                         value={chartType}
@@ -1558,7 +1637,7 @@ export function ChartSetupDialog({
                 </div>
 
                 {/* Axis Assignment: Left Y / Right Y (Grouped mode + vertical bar, line, area, scatter, bubble, 3d bar only) */}
-                {datasetType === 'grouped' && isYAxisEligible && (
+                {activeDatasetType === 'grouped' && isYAxisEligible && (
                   <div className="w-full">
                     <div className="h-4 flex items-center gap-1 mb-1.5">
                       <Label className="text-xs font-medium text-gray-600 leading-none">Y Axis</Label>
@@ -1643,7 +1722,7 @@ export function ChartSetupDialog({
                 )}
 
                 {/* Group Mode (if applicable) seamlessly fits into the same row */}
-                {datasetType === 'grouped' && (
+                {activeDatasetType === 'grouped' && (
                   <div className="w-full">
                     <div className="h-4 flex items-center gap-1 mb-1.5">
                       <Label className="text-xs font-medium text-gray-600 leading-none">Group Mode</Label>
@@ -1750,11 +1829,11 @@ export function ChartSetupDialog({
 
 
             {/* Dataset Tabs (for Grouped Mode) */}
-            {datasetType === 'grouped' && (
+            {activeDatasetType === 'grouped' && (
               <div className="flex items-center px-4 pt-1 bg-white border-b border-gray-100 overflow-x-auto no-scrollbar gap-1 flex-shrink-0">
                 {datasets.map((ds, index) => {
                   // In grouped mode the first 2 datasets are default/protected — no delete button
-                  const isDeletable = datasetType === 'grouped' ? index > 1 : index > 0;
+                  const isDeletable = activeDatasetType === 'grouped' ? index > 1 : index > 0;
                   return (
                     <div key={ds.id} className="relative group flex items-center">
                       <button
@@ -2538,28 +2617,13 @@ export function ChartSetupDialog({
                   <Table className="h-4 w-4 text-blue-600" />
                   Edit in Grid
                 </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    setInitialPasteText("");
-                    setInitialPasteGrid(undefined);
-                    setPasteModalMode('paste');
-                    setIsPasteOpen(true);
-                  }}
-                  className="h-9 px-3.5 border border-emerald-200/90 text-emerald-700 bg-emerald-50/70 hover:bg-emerald-100/80 hover:border-emerald-300 hover:text-emerald-800 transition-all shadow-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer"
-                  title="Paste table directly from spreadsheet or clipboard (Ctrl+V)"
-                >
-                  <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
-                  Paste As Table
-                </Button>
               </div>
               <Button
                 onClick={handleConfirm}
                 disabled={!datasetName.trim()}
                 className="w-full sm:w-auto bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-medium shadow-md hover:shadow-lg transition-all duration-200"
               >
-                {confirmButtonText || "Create Chart"}
+                {confirmButtonText || (activeDatasetType === 'grouped' ? "Create Group" : "Create Chart")}
               </Button>
             </div>
           </div>
@@ -2577,7 +2641,7 @@ export function ChartSetupDialog({
       }}
       onApply={handleApplySpreadsheetData}
       isCoordinate={chartCategory === 'coordinate'}
-      datasetType={datasetType}
+      datasetType={activeDatasetType}
       chartType={chartType}
       initialText={initialPasteText}
       initialGrid={initialPasteGrid}

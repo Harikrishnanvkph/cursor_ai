@@ -217,20 +217,29 @@ export function TemplateChartZonePanel({ onTabChange }: TemplateChartZonePanelPr
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
-                    onClick={() => handleGoToChartEditor('styling')}
+                    onClick={() => handleGoToChartEditor('datasets_slices')}
                     className="text-[10px] font-medium text-indigo-700 hover:text-indigo-900 hover:bg-indigo-100/60 px-1.5 py-0.5 rounded transition-colors cursor-pointer"
-                    title="Jump to Style & Colors"
+                    title="Jump to Data"
                   >
-                    Style
+                    Data
                   </button>
                   <span className="text-slate-300 text-[10px]">·</span>
                   <button
                     type="button"
-                    onClick={() => handleGoToChartEditor('datasets_slices')}
+                    onClick={() => handleGoToChartEditor('points')}
                     className="text-[10px] font-medium text-indigo-700 hover:text-indigo-900 hover:bg-indigo-100/60 px-1.5 py-0.5 rounded transition-colors cursor-pointer"
-                    title="Jump to Data & Slices"
+                    title="Jump to Points"
                   >
-                    Data
+                    Points
+                  </button>
+                  <span className="text-slate-300 text-[10px]">·</span>
+                  <button
+                    type="button"
+                    onClick={() => handleGoToChartEditor('styling')}
+                    className="text-[10px] font-medium text-indigo-700 hover:text-indigo-900 hover:bg-indigo-100/60 px-1.5 py-0.5 rounded transition-colors cursor-pointer"
+                    title="Jump to Style"
+                  >
+                    Style
                   </button>
                   <span className="text-slate-300 text-[10px]">·</span>
                   <button

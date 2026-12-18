@@ -9,32 +9,6 @@
 // NORMALIZED DATA MODEL
 // ============================================================================
 
-/** Lightweight, storage-safe per-data-point metadata (AI-generated or user/CSV-provided) */
-export interface NormalizedPointMeta {
-  /** Secondary descriptor (e.g., "Tesla, SpaceX", role, sector) */
-  subtitle?: string
-  /** Primary company / organization name */
-  organization?: string
-  /** Official website domain (e.g., "tesla.com") */
-  domain?: string
-  /** 2-letter ISO 3166-1 alpha-2 country code (e.g., "us", "fr") */
-  countryCode?: string
-  /** Canonical Wikipedia page title (e.g., "Elon_Musk") — derives article URL only */
-  wikiTitle?: string
-  /** Explicit external / profile URL */
-  url?: string
-  /** Validated brand/company logo URL */
-  logo?: string
-  /** Explicit flag image URL */
-  flag?: string
-  /** Optional icon identifier or URL */
-  icon?: string
-  /** Metric unit (e.g., "USD Billion", "%", "M") */
-  unit?: string
-  /** Arbitrary custom columns from CSV/spreadsheet imports or future AI metadata */
-  [key: string]: string | number | boolean | null | undefined
-}
-
 /** A single normalized data point within a dataset */
 export interface NormalizedRecord {
   /** Stable data point identity (persists across sort, reverse, filter, and edits) */
@@ -85,19 +59,8 @@ export interface NormalizedRecord {
   borderColor: string
   /** Primary point image (from dataset.pointImages[i]) */
   image: string | null
-  /** Associated brand/company logo URL (from pointMetadata[i].logo) */
-  logo: string | null
-  /** Associated country flag URL (from pointMetadata[i].flag or flagcdn via countryCode) */
-  flag: string | null
-  /** Associated icon identifier/URL */
-  icon: string | null
-  /** Associated external or Wikipedia article URL */
-  url: string | null
   /** Resolved unit string */
   unit: string
-
-  /** Extensible structured metadata bag */
-  meta: NormalizedPointMeta
 }
 
 /** Precomputed dataset-level summary statistics (null-safe) */
@@ -395,8 +358,6 @@ export interface BindableRecordOption {
   displayOrder: number | null
   rowNumber: number
   hasImage: boolean
-  hasLogo: boolean
-  hasFlag: boolean
   color: string
 }
 
@@ -438,14 +399,6 @@ export interface ChartBindingInput {
         entity?: string
         value?: number
         unit?: string
-        subtitle?: string
-        organization?: string
-        domain?: string
-        countryCode?: string
-        wikiTitle?: string
-        url?: string
-        logo?: string
-        [key: string]: any
       }>
     }
   } | null | undefined

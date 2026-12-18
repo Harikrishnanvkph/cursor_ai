@@ -1,5 +1,4 @@
 import { ExtendedChartData } from '../chart-defaults';
-import type { NormalizedPointMeta } from '../data-binding/binding-types';
 import { ensurePointIds } from '../data-binding/data-normalizer';
 
 // Helper interface for dataset transformations
@@ -12,7 +11,6 @@ export interface PairedPoint {
     image: string | null
     imageConfig: any | null
     pointId: string
-    pointMeta: NormalizedPointMeta
 }
 
 // Minimal interface for the store state needed by transformations
@@ -71,7 +69,7 @@ export const applyDatasetTransformation = (
         backupDatasetState(index);
     }
 
-    // Map to paired format (preserving stable pointIds and pointMetadata)
+    // Map to paired format (preserving stable pointIds)
     const ensuredIds = ensurePointIds(dataset.pointIds, dataset.data.length, `ds_${index}`, true);
     const paired: PairedPoint[] = dataset.data.map((value: any, i: number) => ({
         label: (dataset.sliceLabels?.[i] ?? (chartData.labels?.[i] as string)) || `Point ${i + 1}`,
@@ -82,7 +80,6 @@ export const applyDatasetTransformation = (
         image: dataset.pointImages?.[i] || null, // Type assertion handled by optional chaining and fallback
         imageConfig: dataset.pointImageConfig?.[i] || null,
         pointId: ensuredIds[i],
-        pointMeta: dataset.pointMetadata?.[i] ? { ...dataset.pointMetadata[i] } : {}
     }));
 
     // Apply transformation
@@ -102,7 +99,6 @@ export const applyDatasetTransformation = (
                     pointImages: transformed.map(p => p.image),
                     pointImageConfig: transformed.map(p => p.imageConfig),
                     pointIds: transformed.map(p => p.pointId),
-                    pointMetadata: transformed.map(p => p.pointMeta),
                     // Update sliceLabels for single mode datasets to match the new order/set
                     sliceLabels: transformed.map(p => p.label)
                 } : d

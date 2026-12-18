@@ -16,7 +16,6 @@ import type {
   NormalizedChartMeta,
   NormalizedDataset,
   NormalizedDatasetStats,
-  NormalizedPointMeta,
   NormalizedRecord,
   NormalizedThemeMeta,
   NormalizedUnitMeta,
@@ -87,68 +86,22 @@ export function ensurePointIds(
 }
 
 /**
- * Keeps `pointMetadata` lean and localStorage-safe (caps string lengths, strips base64 data URIs
- * and nested objects so 10x SnapState snapshots never blow browser storage quota).
- */
-export function sanitizePointMetadataEntry(
-  raw: Record<string, any> | null | undefined
-): NormalizedPointMeta {
-  if (!raw || typeof raw !== 'object') return {}
-
-  const clean: NormalizedPointMeta = {}
-  const keys = Object.keys(raw)
-  const MAX_CUSTOM_KEYS = 16
-  let count = 0
-
-  for (const key of keys) {
-    if (count >= MAX_CUSTOM_KEYS) break
-    const val = raw[key]
-    if (val === null || val === undefined || val === '') continue
-
-    if (typeof val === 'string') {
-      const trimmed = val.trim()
-      if (!trimmed) continue
-      // Never duplicate raw base64 data URIs into pointMetadata
-      if (trimmed.startsWith('data:')) continue
-      // Cap string length (URLs up to 512 chars, text fields up to 160 chars)
-      const isUrlLike = key === 'url' || key === 'logo' || key === 'flag' || key === 'icon'
-      clean[key] = trimmed.slice(0, isUrlLike ? 512 : 160)
-      count++
-    } else if (typeof val === 'number' && Number.isFinite(val)) {
-      clean[key] = val
-      count++
-    } else if (typeof val === 'boolean') {
-      clean[key] = val
-      count++
-    }
-  }
-
-  return clean
-}
-
-/**
- * Reconciles incoming labels/data against an outgoing dataset so existing `pointIds`
- * and `pointMetadata` survive AI modifications, spreadsheet re-imports, or bulk edits.
- * Matches by case-insensitive trimmed label first (handling duplicates in FIFO order),
- * then falls back to index when labels are generic or empty.
+ * Reconciles incoming labels against an outgoing dataset so existing `pointIds`
+ * survive AI modifications, spreadsheet re-imports, or bulk edits.
+ * Matches by case-insensitive trimmed label first (handling duplicates in FIFO order).
  */
 export function reconcilePointIdentity(params: {
   previousLabels?: string[]
   previousPointIds?: string[]
-  previousMetadata?: Array<NormalizedPointMeta | null | undefined>
   nextLabels: string[]
-  nextMetadata?: Array<NormalizedPointMeta | null | undefined>
   datasetKey?: string
 }): {
   pointIds: string[]
-  pointMetadata: NormalizedPointMeta[]
 } {
   const {
     previousLabels = [],
     previousPointIds = [],
-    previousMetadata = [],
     nextLabels,
-    nextMetadata = [],
     datasetKey = 'ds0',
   } = params
 
@@ -165,7 +118,6 @@ export function reconcilePointIdentity(params: {
 
   const usedPrevIndices = new Set<number>()
   const nextIds: string[] = new Array(length)
-  const mergedMeta: NormalizedPointMeta[] = new Array(length)
   const usedIds = new Set<string>()
 
   for (let i = 0; i < length; i++) {
@@ -193,24 +145,16 @@ export function reconcilePointIdentity(params: {
     }
     usedIds.add(id)
     nextIds[i] = id
-
-    const prevMeta = matchedPrevIdx !== null ? previousMetadata[matchedPrevIdx] : undefined
-    const incomingMeta = nextMetadata[i]
-    mergedMeta[i] = sanitizePointMetadataEntry({
-      ...(prevMeta || {}),
-      ...(incomingMeta || {}),
-    })
   }
 
   // Fallback guarantee for empty labels array
   if (length === 0) {
-    return { pointIds: [], pointMetadata: [] }
+    return { pointIds: [] }
   }
 
   // Ensure uniqueness and non-empty strings
   return {
     pointIds: ensurePointIds(nextIds, length, datasetKey, true),
-    pointMetadata: mergedMeta,
   }
 }
 
@@ -271,39 +215,6 @@ function isValidHttpUrl(url: unknown): url is string {
   if (typeof url !== 'string' || !url.trim()) return false
   const trimmed = url.trim()
   return trimmed.startsWith('https://') || trimmed.startsWith('http://') || trimmed.startsWith('data:image/')
-}
-
-function isValidIso2(code: unknown): code is string {
-  return typeof code === 'string' && /^[a-z]{2}$/i.test(code.trim())
-}
-
-function deriveSafeArticleUrl(meta: NormalizedPointMeta): string | null {
-  if (typeof meta.url === 'string' && /^https?:\/\//i.test(meta.url.trim())) {
-    return meta.url.trim()
-  }
-  if (typeof meta.wikiTitle === 'string' && meta.wikiTitle.trim()) {
-    const cleanTitle = meta.wikiTitle.trim().replace(/\s+/g, '_')
-    return `https://en.wikipedia.org/wiki/${encodeURIComponent(cleanTitle)}`
-  }
-  if (typeof meta.domain === 'string' && meta.domain.trim()) {
-    const cleanDomain = meta.domain
-      .trim()
-      .toLowerCase()
-      .replace(/^https?:\/\//, '')
-      .replace(/\/.*$/, '')
-    if (/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(cleanDomain)) {
-      return `https://${cleanDomain}`
-    }
-  }
-  return null
-}
-
-function deriveSafeFlagUrl(meta: NormalizedPointMeta): string | null {
-  if (isValidHttpUrl(meta.flag)) return meta.flag
-  if (isValidIso2(meta.countryCode)) {
-    return `https://flagcdn.com/w80/${meta.countryCode.trim().toLowerCase()}.png`
-  }
-  return null
 }
 
 function computeDatasetStats(
@@ -546,41 +457,11 @@ export function buildBindingContext(input: ChartBindingInput): NormalizedBinding
       const isVisible = legendFilter.slices?.[i] !== false
       if (isVisible) visibleCount++
 
-      // Merge lightweight metadata from dataset.pointMetadata[i], pointImageSearchQueries[i], and grounding
-      const storedMeta = ds?.pointMetadata?.[i]
-      const queryMeta = ds?.pointImageSearchQueries?.[i]
       const groundMeta = groundingByEntity.get(name.toLowerCase())
-
-      const mergedMeta: NormalizedPointMeta = sanitizePointMetadataEntry({
-        ...(groundMeta
-          ? {
-              unit: groundMeta.unit,
-              subtitle: groundMeta.subtitle,
-              organization: groundMeta.organization,
-              domain: groundMeta.domain,
-              countryCode: groundMeta.countryCode,
-              wikiTitle: groundMeta.wikiTitle,
-              url: groundMeta.url,
-              logo: groundMeta.logo,
-            }
-          : {}),
-        ...(queryMeta && typeof queryMeta === 'object'
-          ? {
-              domain: queryMeta.domain || undefined,
-              countryCode: queryMeta.countryCode || undefined,
-              wikiTitle: queryMeta.wikiTitle || undefined,
-            }
-          : {}),
-        ...(storedMeta && typeof storedMeta === 'object' ? storedMeta : {}),
-      })
 
       const rawImage = ds?.pointImages?.[i]
       const image = isValidHttpUrl(rawImage) ? rawImage : null
-      const logo = isValidHttpUrl(mergedMeta.logo) ? mergedMeta.logo : null
-      const flag = deriveSafeFlagUrl(mergedMeta)
-      const icon = typeof mergedMeta.icon === 'string' && mergedMeta.icon.trim() ? mergedMeta.icon.trim() : null
-      const url = deriveSafeArticleUrl(mergedMeta)
-      const unit = String(mergedMeta.unit || inferredChartUnit || '').trim()
+      const unit = String(groundMeta?.unit || inferredChartUnit || '').trim()
 
       records[i] = {
         id: pointIds[i],
@@ -610,12 +491,7 @@ export function buildBindingContext(input: ChartBindingInput): NormalizedBinding
         color: resolveColorAt(ds?.backgroundColor, i, '#3b82f6'),
         borderColor: resolveColorAt(ds?.borderColor, i, '#2563eb'),
         image,
-        logo,
-        flag,
-        icon,
-        url,
         unit,
-        meta: mergedMeta,
       }
     }
 
@@ -906,8 +782,6 @@ function toRecordOption(rec: NormalizedRecord): BindableRecordOption {
     displayOrder: rec.displayOrder,
     rowNumber: rec.rowNumber,
     hasImage: Boolean(rec.image),
-    hasLogo: Boolean(rec.logo),
-    hasFlag: Boolean(rec.flag),
     color: rec.color,
   }
 }
@@ -945,16 +819,6 @@ export function discoverBindableData(
     const sampleRec = ds.rankedRecords[0] || ds.records[0]
     const isCoord = isCoordinateChartType(ds.chartType)
 
-    // Discover any custom meta.* keys populated on at least one record
-    const metaKeys = new Set<string>()
-    for (const rec of ds.records) {
-      for (const k of Object.keys(rec.meta)) {
-        if (!['logo', 'flag', 'icon', 'url', 'unit', 'wikiTitle', 'domain', 'countryCode'].includes(k)) {
-          metaKeys.add(k)
-        }
-      }
-    }
-
     const properties: BindablePropertyOption[] = [
       { key: 'name', label: 'Name / Label', category: 'text', sampleValue: sampleRec?.name ?? null, isPopulated: Boolean(sampleRec?.name) },
       { key: 'value', label: 'Value', category: 'number', sampleValue: sampleRec?.value ?? null, isPopulated: sampleRec?.value !== null && sampleRec?.value !== undefined },
@@ -966,10 +830,6 @@ export function discoverBindableData(
       { key: 'polarity', label: 'Polarity (+ / -)', category: 'text', sampleValue: sampleRec?.polarity ?? null, isPopulated: ds.records.length > 0 },
       { key: 'unit', label: 'Unit', category: 'text', sampleValue: sampleRec?.unit || ds.unit || null, isPopulated: Boolean(sampleRec?.unit || ds.unit) },
       { key: 'image', label: 'Image / Portrait', category: 'image', sampleValue: sampleRec?.image ?? null, isPopulated: ds.records.some((r) => Boolean(r.image)) },
-      { key: 'logo', label: 'Company / Brand Logo', category: 'image', sampleValue: sampleRec?.logo ?? null, isPopulated: ds.records.some((r) => Boolean(r.logo)) },
-      { key: 'flag', label: 'Country Flag', category: 'image', sampleValue: sampleRec?.flag ?? null, isPopulated: ds.records.some((r) => Boolean(r.flag)) },
-      { key: 'icon', label: 'Vector Icon', category: 'icon', sampleValue: sampleRec?.icon ?? null, isPopulated: ds.records.some((r) => Boolean(r.icon)) },
-      { key: 'url', label: 'Associated URL', category: 'url', sampleValue: sampleRec?.url ?? null, isPopulated: ds.records.some((r) => Boolean(r.url)) },
       { key: 'color', label: 'Slice / Bar Color', category: 'color', sampleValue: sampleRec?.color ?? null, isPopulated: ds.records.length > 0 },
     ]
 
@@ -998,18 +858,6 @@ export function discoverBindableData(
       if (ds.chartType === 'bubble') {
         properties.push({ key: 'r', label: 'Bubble Size (R)', category: 'number', sampleValue: sampleRec?.r ?? null, isPopulated: ds.records.some((r) => r.r !== null) })
       }
-    }
-
-    for (const metaKey of metaKeys) {
-      const sampleMeta = ds.records.find((r) => r.meta[metaKey] !== undefined)?.meta[metaKey] ?? null
-      const formattedLabel = metaKey.charAt(0).toUpperCase() + metaKey.slice(1).replace(/([A-Z])/g, ' $1')
-      properties.push({
-        key: `meta.${metaKey}`,
-        label: formattedLabel,
-        category: typeof sampleMeta === 'number' ? 'number' : 'text',
-        sampleValue: typeof sampleMeta === 'boolean' ? String(sampleMeta) : sampleMeta,
-        isPopulated: true,
-      })
     }
 
     return {

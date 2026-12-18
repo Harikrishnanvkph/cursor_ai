@@ -22,7 +22,6 @@ export class ChartTransformService {
             pointImages: dataset.pointImages ? [...dataset.pointImages] : [],
             pointImageConfig: dataset.pointImageConfig ? JSON.parse(JSON.stringify(dataset.pointImageConfig)) : [],
             pointIds: dataset.pointIds ? [...dataset.pointIds] : ensurePointIds(undefined, dataset.data.length, `ds_${index}`, true),
-            pointMetadata: dataset.pointMetadata ? JSON.parse(JSON.stringify(dataset.pointMetadata)) : []
         });
 
         return newBackups;
@@ -40,7 +39,7 @@ export class ChartTransformService {
         const newBackups = ChartTransformService.ensureBackup(state, index);
         const ensuredIds = ensurePointIds(dataset.pointIds, dataset.data.length, `ds_${index}`, true);
 
-        // Map to paired format (keeping stable pointId and pointMeta attached to each point)
+        // Map to paired format (keeping stable pointId attached to each point)
         const paired: PairedPoint[] = dataset.data.map((value: any, i: number) => ({
             label: (dataset.sliceLabels?.[i] ?? (state.chartData.labels?.[i] as string)) || `Point ${i + 1}`,
             value: typeof value === 'number' ? value : (value as any)?.y || 0,
@@ -50,7 +49,6 @@ export class ChartTransformService {
             image: dataset.pointImages?.[i] || null,
             imageConfig: dataset.pointImageConfig?.[i] || null,
             pointId: ensuredIds[i],
-            pointMeta: dataset.pointMetadata?.[i] ? { ...dataset.pointMetadata[i] } : {}
         }));
 
         // Apply transformation
@@ -71,7 +69,6 @@ export class ChartTransformService {
                         pointImages: transformed.map(p => p.image),
                         pointImageConfig: transformed.map(p => p.imageConfig),
                         pointIds: transformed.map(p => p.pointId),
-                        pointMetadata: transformed.map(p => p.pointMeta),
                         sliceLabels: transformed.map(p => p.label)
                     } : d
                 )
@@ -237,7 +234,6 @@ export class ChartTransformService {
             pointImages: dataset.pointImages ? [...dataset.pointImages] : [],
             pointImageConfig: dataset.pointImageConfig ? JSON.parse(JSON.stringify(dataset.pointImageConfig)) : [],
             pointIds: dataset.pointIds ? [...dataset.pointIds] : ensurePointIds(undefined, dataset.data.length, `ds_${index}`, true),
-            pointMetadata: dataset.pointMetadata ? JSON.parse(JSON.stringify(dataset.pointMetadata)) : []
         });
 
         return { datasetBackups: newBackups };
@@ -264,7 +260,6 @@ export class ChartTransformService {
                         pointImages: backup.pointImages,
                         pointImageConfig: backup.pointImageConfig,
                         pointIds: backup.pointIds ?? d.pointIds,
-                        pointMetadata: backup.pointMetadata ?? d.pointMetadata,
                         sliceLabels: backup.labels
                     } : d
                 )

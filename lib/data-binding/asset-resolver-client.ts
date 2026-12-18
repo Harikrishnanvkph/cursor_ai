@@ -3,25 +3,25 @@
 /**
  * Dynamic Data Binding Engine — Lazy On-Demand Entity Asset Resolver Client
  *
- * When a user binds `.image` or `.logo` to a chart that was generated with
+ * When a user binds `.image` to a chart that was generated with
  * `includeImages: false` (or created manually), this client resolves missing
- * portraits/logos on-demand via `POST /api/resolve-entity-assets` without
+ * portraits/images on-demand via `POST /api/resolve-entity-assets` without
  * invoking any LLM or consuming AI credits, then hydrates the resolved URLs
- * directly into `useChartStore` (`pointImages` / `pointMetadata[i].logo`).
+ * directly into `useChartStore` (`pointImages`).
  */
 
 import { useChartStore } from '@/lib/chart-store'
 import { DatasetService } from '@/lib/services/dataset-service'
 import { getDefaultImageConfig } from '@/lib/plugins/universal-image-plugin'
 
-export type ResolvableAssetType = 'image' | 'logo' | 'flag'
+export type ResolvableAssetType = 'image'
 
 export interface ResolveAssetsOptions {
   /** Global dataset index inside `useChartStore.getState().chartData.datasets` (defaults to activeDatasetIndex) */
   datasetIndex?: number
   /** Specific 0-based original point indices to resolve; omits/empty resolves all missing indices (capped to 25) */
   pointIndices?: number[]
-  /** Asset property to resolve ('image' writes to pointImages[i]; 'logo' writes to pointMetadata[i].logo) */
+  /** Asset property to resolve ('image' writes to pointImages[i]) */
   assetType: ResolvableAssetType
   /** Optional abort signal */
   signal?: AbortSignal
@@ -70,15 +70,7 @@ export async function resolveAndHydrateEntityAssets(
       ? options.pointIndices.filter((i) => Number.isInteger(i) && i >= 0 && i < dataset.data.length)
       : Array.from({ length: Math.min(dataset.data.length, 25) }, (_, i) => i)
 
-  const missingIndices = candidateIndices.filter((idx) => {
-    if (options.assetType === 'image') {
-      return !dataset.pointImages?.[idx]
-    }
-    if (options.assetType === 'logo') {
-      return !dataset.pointMetadata?.[idx]?.logo
-    }
-    return !dataset.pointMetadata?.[idx]?.flag
-  })
+  const missingIndices = candidateIndices.filter((idx) => !dataset.pointImages?.[idx])
 
   if (missingIndices.length === 0) {
     return { resolvedCount: 0, attemptedCount: 0, results: [] }
@@ -94,18 +86,18 @@ export async function resolveAndHydrateEntityAssets(
     ).trim()
 
   const entities = missingIndices.slice(0, 25).map((idx) => {
-    const meta = dataset.pointMetadata?.[idx] || {}
+    const queryMeta = (dataset as any).pointImageSearchQueries?.[idx]
     return {
       index: idx,
       name: String(labels[idx] || '').trim(),
       assetType: options.assetType,
-      organization: typeof meta.organization === 'string' ? meta.organization : '',
-      domain: typeof meta.domain === 'string' ? meta.domain : '',
-      countryCode: typeof meta.countryCode === 'string' ? meta.countryCode : '',
-      wikiTitle: typeof meta.wikiTitle === 'string' ? meta.wikiTitle : '',
+      type: typeof queryMeta?.type === 'string' ? queryMeta.type : '',
+      domain: typeof queryMeta?.domain === 'string' ? queryMeta.domain : '',
+      countryCode: typeof queryMeta?.countryCode === 'string' ? queryMeta.countryCode : '',
+      wikiTitle: typeof queryMeta?.wikiTitle === 'string' ? queryMeta.wikiTitle : '',
       context: chartTitle,
     }
-  }).filter((e) => e.name || e.organization || e.domain || e.countryCode)
+  }).filter((e) => e.name || e.domain || e.countryCode)
 
   if (entities.length === 0) {
     return { resolvedCount: 0, attemptedCount: 0, results: [] }
@@ -143,32 +135,19 @@ export async function resolveAndHydrateEntityAssets(
         const latestDs = latestState.chartData?.datasets?.[dsIndex]
         if (latestDs && Array.isArray(latestDs.data)) {
           const dataLen = latestDs.data.length
-          const patch: Record<string, any> = {}
-
-          if (options.assetType === 'image') {
-            const nextImages = Array.from({ length: dataLen }, (_, i) => latestDs.pointImages?.[i] ?? null)
-            const nextConfigs = Array.from(
-              { length: dataLen },
-              (_, i) => latestDs.pointImageConfig?.[i] || getDefaultImageConfig(latestState.chartType)
-            )
-            for (const hit of validHits) {
-              if (hit.index >= 0 && hit.index < dataLen && !nextImages[hit.index]) {
-                nextImages[hit.index] = hit.url
-              }
+          const nextImages = Array.from({ length: dataLen }, (_, i) => latestDs.pointImages?.[i] ?? null)
+          const nextConfigs = Array.from(
+            { length: dataLen },
+            (_, i) => latestDs.pointImageConfig?.[i] || getDefaultImageConfig(latestState.chartType)
+          )
+          for (const hit of validHits) {
+            if (hit.index >= 0 && hit.index < dataLen && !nextImages[hit.index]) {
+              nextImages[hit.index] = hit.url
             }
-            patch.pointImages = nextImages
-            patch.pointImageConfig = nextConfigs
-          } else {
-            const field = options.assetType === 'logo' ? 'logo' : 'flag'
-            const nextMeta = Array.from({ length: dataLen }, (_, i) => ({
-              ...(latestDs.pointMetadata?.[i] || {}),
-            }))
-            for (const hit of validHits) {
-              if (hit.index >= 0 && hit.index < dataLen && !nextMeta[hit.index][field]) {
-                nextMeta[hit.index][field] = hit.url!
-              }
-            }
-            patch.pointMetadata = nextMeta
+          }
+          const patch: Record<string, any> = {
+            pointImages: nextImages,
+            pointImageConfig: nextConfigs,
           }
 
           const updatedState = DatasetService.updateDataset(dsIndex, patch, {

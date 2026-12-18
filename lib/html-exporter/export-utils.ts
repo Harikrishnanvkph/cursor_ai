@@ -90,7 +90,6 @@ export function filterChartDataForExport(
             pointImages: Array.isArray(ds.pointImages) ? filterSlice(ds.pointImages) : ds.pointImages,
             pointImageConfig: Array.isArray(ds.pointImageConfig) ? filterSlice(ds.pointImageConfig) : ds.pointImageConfig,
             pointIds: Array.isArray(ds.pointIds) ? filterSlice(ds.pointIds) : ds.pointIds,
-            pointMetadata: Array.isArray(ds.pointMetadata) ? filterSlice(ds.pointMetadata) : ds.pointMetadata,
             sliceLabels: Array.isArray(ds.sliceLabels) ? filterSlice(ds.sliceLabels) : ds.sliceLabels,
             sliceLabelOverrides: remappedOverrides,
         };
@@ -627,7 +626,6 @@ export function processTimelineDataForExport(chartData: any, selectedRange?: str
                 data: validIndices.map(i => ds.data[i]),
                 pointImages: Array.isArray(ds.pointImages) ? validIndices.map(i => ds.pointImages[i]) : ds.pointImages,
                 pointIds: Array.isArray(ds.pointIds) ? validIndices.map(i => ds.pointIds[i]) : ds.pointIds,
-                pointMetadata: Array.isArray(ds.pointMetadata) ? validIndices.map(i => ds.pointMetadata[i]) : ds.pointMetadata,
                 sliceLabels: Array.isArray(ds.sliceLabels) ? validIndices.map(i => ds.sliceLabels[i]) : ds.sliceLabels,
             }));
         }

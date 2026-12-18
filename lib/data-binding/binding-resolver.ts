@@ -116,15 +116,6 @@ function readRecordProperty(
 
   const head = parts[0]
 
-  // Nested meta.* lookup
-  if (head === 'meta' && parts.length === 2) {
-    const key = parts[1]
-    if (Object.prototype.hasOwnProperty.call(record.meta, key)) {
-      return record.meta[key]
-    }
-    return undefined
-  }
-
   // Direct record properties + ergonomic aliases
   switch (head) {
     case 'id':
@@ -183,25 +174,9 @@ function readRecordProperty(
       return record.borderColor
     case 'image':
       return record.image
-    case 'logo':
-      return record.logo
-    case 'flag':
-      return record.flag
-    case 'icon':
-      return record.icon
-    case 'url':
-      return record.url
     case 'unit':
       return record.unit
-    case 'subtitle':
-      return record.meta.subtitle
-    case 'organization':
-      return record.meta.organization
     default:
-      // Fallback: check flat custom metadata bag if user wrote `rank(1).sector`
-      if (parts.length === 1 && Object.prototype.hasOwnProperty.call(record.meta, head)) {
-        return record.meta[head]
-      }
       return undefined
   }
 }

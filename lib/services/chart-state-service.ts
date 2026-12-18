@@ -10,7 +10,7 @@ import {
     getDefaultConfigForType,
     CustomChartType
 } from "../chart-defaults"
-import { ensurePointIds, sanitizePointMetadataEntry } from "../data-binding/data-normalizer"
+import { ensurePointIds } from "../data-binding/data-normalizer"
 
 
 // Define the shape of the store state needed by this service
@@ -29,7 +29,7 @@ export interface ChartState {
     currentSnapshotId: string | null
     hasJSON: boolean
     originalCloudDimensions: { width: string; height: string } | null
-    datasetBackups: Map<number, { labels: string[], data: any[], backgroundColor: any, borderColor: any, pointImages: any[], pointImageConfig: any[], pointIds?: string[], pointMetadata?: any[] }>
+    datasetBackups: Map<number, { labels: string[], data: any[], backgroundColor: any, borderColor: any, pointImages: any[], pointImageConfig: any[], pointIds?: string[] }>
     legendFilter: { datasets: Record<number, boolean>; slices: Record<number, boolean> }
 }
 
@@ -234,9 +234,6 @@ export class ChartStateService {
                 pointIds: dataLen > 0
                     ? ensurePointIds(ds.pointIds, dataLen, conversationId || id || ds.sourceId || `ds_${dsIdx}`, true)
                     : ds.pointIds,
-                ...(Array.isArray(ds.pointMetadata)
-                    ? { pointMetadata: ds.pointMetadata.map((m: any) => sanitizePointMetadataEntry(m)) }
-                    : {})
             };
         }) || [];
 

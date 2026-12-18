@@ -108,8 +108,6 @@ const THEME_COLOR_PROPERTY_OPTIONS = [
 ]
 const IMAGE_PROPERTY_OPTIONS = [
   { key: "image", label: "Primary Image / Portrait" },
-  { key: "logo", label: "Company / Brand Logo" },
-  { key: "flag", label: "Country Flag" },
 ]
 const BLUEPRINT_NUMBER_PROPERTY_OPTIONS = [
   { key: "percentOfMax", label: "Percent of Leader (0–100)" },
@@ -153,11 +151,6 @@ const BLUEPRINT_TEXT_PROPERTY_OPTIONS = [
   { key: "rank", label: "Rank (#)" },
   { key: "initials", label: "Initials (Monogram)" },
   { key: "unit", label: "Unit" },
-  { key: "meta.subtitle", label: "Subtitle" },
-  { key: "meta.company", label: "Company / Org" },
-  { key: "meta.category", label: "Category" },
-  { key: "meta.badge", label: "Badge" },
-  { key: "url", label: "Associated URL" },
 ]
 
 export function DataBindingPicker({
@@ -188,9 +181,7 @@ export function DataBindingPicker({
           ? "theme"
           : "record"
         : targetKind === "icon"
-          ? initialConfig?.selector.domain === "record"
-            ? "record"
-            : "ai"
+          ? "ai"
           : initialConfig?.selector.domain === "stats"
             ? "stats"
             : initialConfig?.selector.domain === "chart"
@@ -229,9 +220,7 @@ export function DataBindingPicker({
   const initialPropertyFromConfig =
     initialConfig?.selector.domain === "ai" && initialConfig.selector.statPosition
       ? `stat(${initialConfig.selector.statPosition}).${initialConfig.property || "value"}`
-      : initialConfig?.selector.domain === "record" && initialConfig.property === "subtitle"
-        ? "meta.subtitle"
-        : initialConfig?.property
+      : initialConfig?.property
 
   const defaultProperty =
     initialPropertyFromConfig ||
@@ -242,9 +231,7 @@ export function DataBindingPicker({
           ? "primary"
           : "color"
         : targetKind === "icon"
-          ? defaultDomain === "record"
-            ? "icon"
-            : "stat(1).icon"
+          ? "stat(1).icon"
           : targetKind === "number"
             ? "percentOfMax"
             : targetKind === "stat"
@@ -376,10 +363,6 @@ export function DataBindingPicker({
         return IMAGE_PROPERTY_OPTIONS
       }
 
-      if (targetKind === "icon") {
-        return [{ key: "icon", label: "Point Icon" }]
-      }
-
       if (targetKind === "number") {
         if (blueprintMode) {
           return BLUEPRINT_NUMBER_PROPERTY_OPTIONS
@@ -399,7 +382,7 @@ export function DataBindingPicker({
       const discovered = activeDsCatalog?.properties || []
 
       // Text / Stat elements: exclude image & color properties, and only show optional metadata
-      // (unit, url, customLabel, meta.*) when actually present in the chart data.
+      // (unit, customLabel) when actually present in the chart data.
       if (discovered.length > 0) {
         const filtered = discovered.filter((p) => {
           if (targetKind === "text" || targetKind === "stat") {
@@ -487,13 +470,11 @@ export function DataBindingPicker({
       setProperty(
         targetKind === "image"
           ? "image"
-          : targetKind === "icon"
-            ? "icon"
-            : targetKind === "color"
-              ? "color"
-              : targetKind === "number"
-                ? "percentOfMax"
-                : "name"
+          : targetKind === "color"
+            ? "color"
+            : targetKind === "number"
+              ? "percentOfMax"
+              : "name"
       )
     } else if (next === "theme") {
       setProperty("primary")
@@ -699,15 +680,10 @@ export function DataBindingPicker({
 
   const isColorBinding = targetKind === "color" || domain === "theme" || property === "color" || property === "borderColor"
 
-  const isImageBinding =
-    targetKind === "image" ||
-    property === "image" ||
-    property === "logo" ||
-    property === "flag"
+  const isImageBinding = targetKind === "image" || property === "image"
 
   const isIconBinding =
     targetKind === "icon" ||
-    property === "icon" ||
     property.endsWith(".icon") ||
     property === "calloutIcon" ||
     property === "topicIcon"
@@ -715,20 +691,19 @@ export function DataBindingPicker({
   const canResolveMissingAsset =
     !blueprintMode &&
     domain === "record" &&
-    (property === "image" || property === "logo" || property === "flag") &&
+    property === "image" &&
     !liveResolution.found &&
     Boolean(activeDataset && activeDataset.records.length > 0)
 
   const handleResolveMissingAssets = async () => {
     if (isResolvingAssets) return
-    const assetType = property === "logo" ? "logo" : property === "flag" ? "flag" : "image"
     setIsResolvingAssets(true)
     try {
-      const res = await resolveAndHydrateEntityAssets({ assetType })
+      const res = await resolveAndHydrateEntityAssets({ assetType: "image" })
       if (res.resolvedCount > 0) {
-        toast.success(`Resolved ${res.resolvedCount} ${assetType}${res.resolvedCount === 1 ? "" : "s"}`)
+        toast.success(`Resolved ${res.resolvedCount} image${res.resolvedCount === 1 ? "" : "s"}`)
       } else {
-        toast.info(`No ${assetType}s found automatically — you can add URLs in the Data tab`)
+        toast.info("No images found automatically — you can add URLs in the Points tab")
       }
     } catch {
       toast.error("Could not resolve assets right now")
@@ -822,10 +797,7 @@ export function DataBindingPicker({
           { id: "theme", label: "Theme Palette" },
         ]
       : targetKind === "icon"
-        ? [
-            { id: "ai", label: "AI / KPI Icon" },
-            { id: "record", label: "Point Icon" },
-          ]
+        ? [{ id: "ai", label: "AI / KPI Icon" }]
         : targetKind === "image"
           ? []
           : [
@@ -1208,7 +1180,7 @@ export function DataBindingPicker({
               </div>
             )}
 
-            {/* Lazy On-Demand Asset Resolver Banner when binding missing image/logo/flag */}
+            {/* Lazy On-Demand Asset Resolver Banner when binding missing image */}
             {canResolveMissingAsset && (
               <div
                 className={cn(

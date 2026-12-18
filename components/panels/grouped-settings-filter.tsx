@@ -14,6 +14,15 @@ import { useEffect } from "react"
 import { useIsModernPanel } from "@/components/editor/modern-panel-context"
 import { useShallow } from "zustand/react/shallow"
 
+function isDatasetInActiveGroup(ds: any, activeGroupId?: string | null): boolean {
+  return (
+    ds?.mode === 'grouped' &&
+    (!activeGroupId || ds.groupId === activeGroupId || (!ds.groupId && activeGroupId === 'default'))
+  )
+}
+
+let lastFilterScope: { chartMode: string; activeGroupId: string; datasetsLength: number } | null = null
+
 /**
  * GroupedSettingsFilter - Shows Dataset and Slice dropdowns
  * at the top of Design, Labels, and Styling panels.
@@ -42,19 +51,54 @@ export function GroupedSettingsFilter() {
   // Continuous series like timeline, line, scatter, bubble do NOT have slices.
   const isSliceSupported = !['timeline', 'line', 'scatter', 'bubble'].includes(chartType as string)
 
-  // Get available datasets
-  const availableDatasets = chartMode === 'grouped' && activeGroupId
-    ? chartData.datasets
+  const datasets = chartData?.datasets || []
+
+  // Get available datasets scoped to current mode / active group
+  const availableDatasets = chartMode === 'grouped'
+    ? datasets
         .map((ds: any, i: number) => ({ ds, index: i }))
-        .filter(({ ds }: any) => !ds.groupId || ds.groupId === activeGroupId)
-    : chartData.datasets.map((ds: any, i: number) => ({ ds, index: i }))
+        .filter(({ ds }: any) => isDatasetInActiveGroup(ds, activeGroupId))
+    : datasets.map((ds: any, i: number) => ({ ds, index: i }))
+
+  // Reset settingsDatasetId when chartMode, activeGroupId, or datasets.length changes or selection becomes out-of-bounds
+  useEffect(() => {
+    const nextScope = {
+      chartMode,
+      activeGroupId: activeGroupId || '',
+      datasetsLength: datasets.length,
+    }
+    const scopeChanged =
+      lastFilterScope !== null &&
+      (lastFilterScope.chartMode !== nextScope.chartMode ||
+        lastFilterScope.activeGroupId !== nextScope.activeGroupId ||
+        lastFilterScope.datasetsLength !== nextScope.datasetsLength)
+    lastFilterScope = nextScope
+
+    if (settingsDatasetId === null) return
+
+    const parsedId = parseInt(settingsDatasetId, 10)
+    const isOutOfBounds = Number.isNaN(parsedId) || parsedId < 0 || parsedId >= datasets.length
+    const isMissingFromScope = !availableDatasets.some(({ index }) => index === parsedId)
+
+    if (scopeChanged || isOutOfBounds || isMissingFromScope) {
+      setSettingsDatasetId(null)
+      setSettingsSliceIndex(null)
+    }
+  }, [chartMode, activeGroupId, datasets.length, availableDatasets, settingsDatasetId, setSettingsDatasetId, setSettingsSliceIndex])
+
+  const parsedDatasetId = settingsDatasetId !== null ? parseInt(settingsDatasetId, 10) : NaN
+  const isDatasetSelectionValid =
+    !Number.isNaN(parsedDatasetId) &&
+    availableDatasets.some(({ index }) => index === parsedDatasetId)
 
   // Determine active target dataset for slice list
-  const selectedDatasetIdx = settingsDatasetId !== null 
-    ? parseInt(settingsDatasetId) 
-    : (availableDatasets[0]?.index ?? activeDatasetIndex ?? 0)
+  const selectedDatasetIdx = isDatasetSelectionValid
+    ? parsedDatasetId
+    : (chartMode === 'single'
+        ? activeDatasetIndex
+        : (availableDatasets[0]?.index ?? activeDatasetIndex ?? 0))
 
-  const targetDataset = chartData.datasets[selectedDatasetIdx] || chartData.datasets[0]
+  const targetDataset = datasets[selectedDatasetIdx] || datasets[0]
 
   const sliceLabels: string[] =
     (targetDataset as any)?.sliceLabels ||
@@ -96,7 +140,7 @@ export function GroupedSettingsFilter() {
           Dataset
         </label>
         <Select
-          value={settingsDatasetId !== null ? String(settingsDatasetId) : 'all'}
+          value={isDatasetSelectionValid ? String(settingsDatasetId) : 'all'}
           onValueChange={handleDatasetChange}
         >
           <SelectTrigger className={isModern ? "h-8 text-xs bg-white border-slate-200/90 hover:bg-slate-50 transition-colors" : "h-8 text-xs bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"}>
@@ -162,36 +206,52 @@ export function useGroupedSettingsTarget() {
   } = useChartStore(useShallow((s) => ({ chartMode: s.chartMode, chartData: s.chartData, activeDatasetIndex: s.activeDatasetIndex, activeGroupId: s.activeGroupId })))
 
   const settingsDatasetId = useUIStore((s) => s.settingsDatasetId)
+  const datasets = chartData?.datasets || []
 
-  if (settingsDatasetId !== null) {
-    const specificIndex = parseInt(settingsDatasetId)
-    return {
-      targetIndices: [specificIndex],
-      primaryIndex: specificIndex,
-      isAllDatasets: false,
-      isSingleDataset: true,
+  const scopeMatches =
+    lastFilterScope === null ||
+    (lastFilterScope.chartMode === chartMode &&
+      lastFilterScope.activeGroupId === (activeGroupId || '') &&
+      lastFilterScope.datasetsLength === datasets.length)
+
+  if (settingsDatasetId !== null && scopeMatches) {
+    const specificIndex = parseInt(settingsDatasetId, 10)
+    const isValidIndex =
+      !Number.isNaN(specificIndex) &&
+      specificIndex >= 0 &&
+      specificIndex < datasets.length &&
+      (chartMode !== 'grouped' || isDatasetInActiveGroup(datasets[specificIndex], activeGroupId))
+
+    if (isValidIndex) {
+      return {
+        targetIndices: [specificIndex],
+        primaryIndex: specificIndex,
+        isAllDatasets: false,
+        isSingleDataset: true,
+      }
     }
   }
 
   if (chartMode === 'single') {
+    const safeIndex = activeDatasetIndex >= 0 && activeDatasetIndex < datasets.length ? activeDatasetIndex : 0
     return {
-      targetIndices: [activeDatasetIndex],
-      primaryIndex: activeDatasetIndex,
+      targetIndices: datasets.length > 0 ? [safeIndex] : [],
+      primaryIndex: safeIndex,
       isAllDatasets: true,
-      isSingleDataset: chartData.datasets.length === 1,
+      isSingleDataset: datasets.length === 1,
     }
   }
 
-  // Grouped mode with "all" selected
-  const groupIndices = chartData.datasets
+  // Grouped mode with "all" selected, strictly scoped to active group
+  const groupIndices = datasets
     .map((ds: any, i: number) => ({ ds, i }))
-    .filter(({ ds }: any) => !activeGroupId || ds.groupId === activeGroupId)
+    .filter(({ ds }: any) => isDatasetInActiveGroup(ds, activeGroupId))
     .map(({ i }: any) => i)
 
   return {
-    targetIndices: groupIndices.length > 0 ? groupIndices : chartData.datasets.map((_, i) => i),
+    targetIndices: groupIndices,
     primaryIndex: groupIndices[0] ?? 0,
     isAllDatasets: true,
-    isSingleDataset: false,
+    isSingleDataset: groupIndices.length === 1,
   }
 }

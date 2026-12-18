@@ -1,40 +1,31 @@
 "use client"
 
 import { Label } from "@/components/ui/label"
-import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogClose } from "@/components/ui/dialog"
-import { useState, useEffect, useMemo } from "react"
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { useState, useEffect } from "react"
 import { useChartStore, type ExtendedChartDataset } from "@/lib/chart-store"
 import { useChartActions } from "@/lib/hooks/use-chart-actions"
-import { getDefaultImageConfig as getDefaultImageConfigFromStore } from "@/lib/plugins/universal-image-plugin"
 import { useChatStore } from "@/lib/chat-store"
 import { toast } from "sonner"
-import {
-    Plus,
-    Upload,
-    X,
-} from "lucide-react"
-import { darkenColor, rgbaToHex } from "@/lib/utils/color-utils"
-import { useEditorSidebarContext } from "@/components/editor/editor-sidebar-context"
 import { useIsModernPanel, MODERN_PANEL_UI } from "@/components/editor/modern-panel-context"
 import { cn } from "@/lib/utils"
 
 // Tab sub-components
 import { GeneralTab } from "./general-tab"
-import { ColorsTab } from "./colors-tab"
-import { ImagesTab } from "./images-tab"
+import { PointsColorsTab } from "@/components/panels/points/points-colors-tab"
+import { PointsImagesTab } from "@/components/panels/points/points-images-tab"
 import { useShallow } from "zustand/react/shallow"
 
 interface DatasetSettingsProps {
     className?: string
+    showAppearanceTabs?: boolean
 }
 
 type DatasetTab = 'general' | 'colors' | 'images'
 
-export function DatasetSettings({ className }: DatasetSettingsProps) {
+export function DatasetSettings({ className, showAppearanceTabs = false }: DatasetSettingsProps) {
     const isModern = useIsModernPanel()
-    const { setActiveTab: setSidebarActiveTab } = useEditorSidebarContext()
     const {
         chartData,
         chartType,
@@ -70,7 +61,6 @@ export function DatasetSettings({ className }: DatasetSettingsProps) {
         addDataset,
         removeDataset,
         updateDataset,
-        updatePointImage,
         updateLabels,
         setChartType,
         addGroup,
@@ -83,28 +73,8 @@ export function DatasetSettings({ className }: DatasetSettingsProps) {
     const [activeTab, setActiveTab] = useState<DatasetTab>('general')
 
     // ─── General tab state ───
-    const [datasetsDropdownOpen, setDatasetsDropdownOpen] = useState(true)
     const [showAddDatasetModal, setShowAddDatasetModal] = useState(false)
     const [isEditModeModal, setIsEditModeModal] = useState(false)
-
-    // ─── Colors tab state ───
-    const [colorOpacity, setColorOpacity] = useState(100)
-    const [borderColorMode, setBorderColorMode] = useState<'auto' | 'manual'>('auto')
-    const [manualBorderColor, setManualBorderColor] = useState('#000000')
-
-    // ─── Images tab state ───
-    const [selectedImageType, setSelectedImageType] = useState('regular')
-    const [imageUploadUrl, setImageUploadUrl] = useState('')
-
-    // ─── Full edit modal state ───
-    const [showFullEditModal, setShowFullEditModal] = useState(false)
-    const [fullEditRows, setFullEditRows] = useState<{ label: string; value: number; color: string; imageUrl: string | null; x?: number; y?: number; r?: number }[]>([])
-    const [editingDatasetIndex, setEditingDatasetIndex] = useState<number>(0)
-    const [editingDatasetName, setEditingDatasetName] = useState<string>("")
-    const [editingColorMode, setEditingColorMode] = useState<'slice' | 'dataset'>('slice')
-    const [editingDatasetColor, setEditingDatasetColor] = useState<string>('#3b82f6')
-    const [editingChartType, setEditingChartType] = useState<import("@/lib/chart-store").SupportedChartType>('bar')
-    const [preservedSliceColors, setPreservedSliceColors] = useState<string[]>([])
 
     // ─── Delete confirmation state ───
     const [showDeleteConfirmDialog, setShowDeleteConfirmDialog] = useState(false)
@@ -116,36 +86,13 @@ export function DatasetSettings({ className }: DatasetSettingsProps) {
     const filteredDatasets = chartData.datasets.filter(dataset => {
         if (dataset.mode) {
             if (dataset.mode !== chartMode) return false;
-            if (chartMode === 'grouped' && dataset.groupId !== activeGroupId) {
+            if (chartMode === 'grouped' && !(dataset.groupId === activeGroupId || (!dataset.groupId && activeGroupId === 'default'))) {
                 return false;
             }
             return true;
         }
         return true
     })
-
-    // Derive colorMode from persisted dataset state so it survives tab switches
-    const colorMode = useMemo(() => {
-        if (chartMode !== 'grouped' || filteredDatasets.length === 0) return 'dataset';
-        return (filteredDatasets[0] as any)?.datasetColorMode === 'slice' ? 'slice' : 'dataset';
-    }, [chartMode, filteredDatasets]);
-
-    // Sync opacity slider to reflect the actual opacity of the current mode's colors
-    useEffect(() => {
-        if (chartMode !== 'grouped' || filteredDatasets.length === 0) return;
-        const firstDataset = filteredDatasets[0];
-        const firstColor = Array.isArray(firstDataset.backgroundColor)
-            ? firstDataset.backgroundColor[0]
-            : firstDataset.backgroundColor;
-        if (typeof firstColor === 'string' && firstColor.startsWith('rgba')) {
-            const match = firstColor.match(/rgba?\(\d+,\s*\d+,\s*\d+,\s*([\d.]+)\)/);
-            if (match) {
-                setColorOpacity(Math.round(parseFloat(match[1]) * 100));
-                return;
-            }
-        }
-        setColorOpacity(100);
-    }, [colorMode, chartMode, filteredDatasets]);
 
     // Note: backendConversationId is synchronously kept in sync with the active dataset/group's
     // sourceId via useChartStore.subscribe in chat-store.ts (works regardless of which tab is mounted).
@@ -182,14 +129,6 @@ export function DatasetSettings({ className }: DatasetSettingsProps) {
             } else {
                 useChatStore.getState().setBackendConversationId(null);
             }
-        }
-    };
-
-    const handleUpdateDataset = (datasetIndex: number, updates: Partial<ExtendedChartDataset> | string, value?: any) => {
-        if (typeof updates === 'string') {
-            updateDataset(datasetIndex, { [updates]: value });
-        } else {
-            updateDataset(datasetIndex, updates);
         }
     };
 
@@ -268,31 +207,6 @@ export function DatasetSettings({ className }: DatasetSettingsProps) {
         setDatasetToDelete(null)
     }
 
-    const handleColorModeChange = (mode: 'slice' | 'dataset') => {
-        setEditingColorMode(mode)
-        if (mode === 'slice') {
-            setFullEditRows(prev => prev.map((row, index) => ({
-                ...row,
-                color: preservedSliceColors[index] || row.color
-            })))
-        } else {
-            setFullEditRows(prev => prev.map(row => ({
-                ...row,
-                color: editingDatasetColor
-            })))
-        }
-    }
-
-    const handleDatasetColorChange = (color: string) => {
-        setEditingDatasetColor(color)
-        if (editingColorMode === 'dataset') {
-            setFullEditRows(prev => prev.map(row => ({
-                ...row,
-                color: color
-            })))
-        }
-    }
-
     // ─── Effects ───
 
     // Auto-switch to uniform mode for incompatible chart types in grouped mode
@@ -301,107 +215,6 @@ export function DatasetSettings({ className }: DatasetSettingsProps) {
             setUniformityMode('uniform');
         }
     }, [chartType, chartMode, uniformityMode, setUniformityMode]);
-
-    // Handle slice/dataset color mode toggling — called explicitly by button clicks only
-    const handleColorModeToggle = (newMode: 'slice' | 'dataset') => {
-        if (chartMode !== 'grouped') return;
-        if (newMode === colorMode) return;
-
-        const DEFAULT_PALETTE = ['#3b82f6', '#ef4444', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899'];
-
-        chartData.datasets.forEach((dataset, datasetIndex) => {
-            if ((dataset as any).mode !== 'grouped') return;
-
-            if (newMode === 'dataset') {
-                // Switching TO dataset mode:
-                let updates: any = {};
-
-                // 1. Save current slice colors so we can restore them later
-                if (Array.isArray(dataset.backgroundColor) && dataset.backgroundColor.length > 0) {
-                    const bg = dataset.backgroundColor as string[];
-                    const hasDifferentColors = bg.some((c: string) => c !== bg[0]);
-                    if (hasDifferentColors) {
-                        updates.lastSliceColors = [...bg];
-                    }
-                }
-
-                // 2. Determine the base color: prefer saved dataset color, then current first color, then palette
-                const savedDatasetColor = (dataset as any).lastDatasetColor;
-                const baseColor = savedDatasetColor
-                    || (dataset as any).color
-                    || (Array.isArray(dataset.backgroundColor)
-                        ? (dataset.backgroundColor[0] || DEFAULT_PALETTE[datasetIndex % DEFAULT_PALETTE.length])
-                        : (dataset.backgroundColor || DEFAULT_PALETTE[datasetIndex % DEFAULT_PALETTE.length]));
-
-                // 3. Flood all slices with the uniform dataset color
-                updates.backgroundColor = Array(dataset.data.length).fill(baseColor);
-                updates.borderColor = Array(dataset.data.length).fill(darkenColor(baseColor, 20));
-                updates.datasetColorMode = 'single';
-
-                // Apply all updates in one call
-                handleUpdateDataset(datasetIndex, updates);
-
-            } else {
-                // Switching TO slice mode:
-                let updates: any = {};
-
-                // 1. Save current dataset color so we can restore it when switching back
-                const currentUniformColor = Array.isArray(dataset.backgroundColor)
-                    ? (dataset.backgroundColor[0] || DEFAULT_PALETTE[datasetIndex % DEFAULT_PALETTE.length])
-                    : (dataset.backgroundColor || DEFAULT_PALETTE[datasetIndex % DEFAULT_PALETTE.length]);
-                updates.lastDatasetColor = currentUniformColor;
-
-                // 2. Restore previously saved slice colors, or assign default palette colors
-                const saved = (dataset as any).lastSliceColors;
-                if (Array.isArray(saved) && saved.length === dataset.data.length) {
-                    updates.backgroundColor = [...saved];
-                    updates.borderColor = saved.map((c: string) => darkenColor(c, 20));
-                } else {
-                    // No saved colors — assign default palette colors per slice
-                    const sliceColors = dataset.data.map((_: any, i: number) =>
-                        DEFAULT_PALETTE[i % DEFAULT_PALETTE.length]
-                    );
-                    updates.backgroundColor = sliceColors;
-                    updates.borderColor = sliceColors.map((c: string) => darkenColor(c, 20));
-                }
-
-                updates.datasetColorMode = 'slice';
-
-                // Apply all updates in one call
-                handleUpdateDataset(datasetIndex, updates);
-            }
-        });
-    };
-
-    // Update opacity state when dataset changes in single mode
-    useEffect(() => {
-        if (chartMode === 'single' && activeDatasetIndex >= 0) {
-            const activeDataset = chartData.datasets[activeDatasetIndex]
-            if (!activeDataset) return
-
-            const bgColor = Array.isArray(activeDataset.backgroundColor)
-                ? activeDataset.backgroundColor[0]
-                : activeDataset.backgroundColor
-
-            if (bgColor && bgColor.startsWith('rgba')) {
-                const match = bgColor.match(/rgba?\(\d+,\s*\d+,\s*\d+,\s*([\d.]+)\)/)
-                if (match) {
-                    const detectedOpacity = Math.round(parseFloat(match[1]) * 100)
-                    setColorOpacity(detectedOpacity)
-                }
-            } else {
-                setColorOpacity(100)
-            }
-
-            const firstPointConfig = activeDataset.pointImageConfig?.[0]
-            if (firstPointConfig?.type) {
-                setSelectedImageType(firstPointConfig.type)
-            } else {
-                setSelectedImageType('regular')
-            }
-        }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [activeDatasetIndex, chartMode, chartData]);
 
     // Ensure activeTab resets if images tab is selected when switching to timeline series
     useEffect(() => {
@@ -412,133 +225,85 @@ export function DatasetSettings({ className }: DatasetSettingsProps) {
 
     // ─── Render ───
 
+    const generalTabContent = (
+        <GeneralTab
+            chartMode={chartMode}
+            chartType={chartType}
+
+            groups={groups}
+            activeGroupId={activeGroupId}
+            activeDatasetIndex={activeDatasetIndex}
+            chartData={chartData}
+            chartConfig={chartConfig}
+            filteredDatasets={filteredDatasets}
+            showAddDatasetModal={showAddDatasetModal}
+            isEditModeModal={isEditModeModal}
+            setShowAddDatasetModal={setShowAddDatasetModal}
+            setIsEditModeModal={setIsEditModeModal}
+            handleChartModeChange={handleChartModeChange}
+
+            handleActiveGroupChange={handleActiveGroupChange}
+            handleActiveDatasetChange={handleActiveDatasetChange}
+            handleOpenAddDatasetModal={handleOpenAddDatasetModal}
+            handleDatasetTileClick={handleDatasetTileClick}
+            handleDeleteClick={handleDeleteClick}
+            addGroup={addGroup}
+            updateGroup={updateGroup}
+            setGroupToDelete={setGroupToDelete}
+            setShowGroupDeleteDialog={setShowGroupDeleteDialog}
+            addDataset={addDataset}
+            updateChartConfig={updateChartConfig}
+        />
+    )
+
     return (
-        <div className="space-y-3.5">
-            {/* Tab Navigation */}
-            <div
-                className={
-                    isModern
-                        ? cn("grid grid-cols-3 gap-1", MODERN_PANEL_UI.subSegTrack)
-                        : "grid grid-cols-3 gap-1 p-1 bg-slate-100/80 rounded-xl border border-slate-200/60"
-                }
-            >
-                {[
-                    { id: 'general' as const, label: 'General' },
-                    { id: 'colors' as const, label: 'Colors' },
-                    { id: 'images' as const, label: 'Images' },
-                ].filter(tab => chartType !== 'timeline' || tab.id !== 'images').map((tab) => (
-                    <button
-                        key={tab.id}
-                        type="button"
-                        onClick={() => setActiveTab(tab.id)}
+        <div className={cn("space-y-3.5", className)}>
+            {showAppearanceTabs ? (
+                <>
+                    {/* Tab Navigation (/aichat mode) */}
+                    <div
                         className={
                             isModern
-                                ? cn(
-                                    MODERN_PANEL_UI.subSegItemBase,
-                                    activeTab === tab.id && MODERN_PANEL_UI.subSegItemActive
-                                )
-                                : `px-2 py-1.5 text-[11px] font-medium rounded-lg transition-all cursor-pointer ${activeTab === tab.id
-                                    ? 'bg-white text-blue-600 shadow-xs ring-1 ring-slate-200/70'
-                                    : 'text-slate-500 hover:text-slate-800 hover:bg-white/50'
-                                    }`
+                                ? cn("grid gap-1", chartType === 'timeline' ? "grid-cols-2" : "grid-cols-3", MODERN_PANEL_UI.subSegTrack)
+                                : cn("grid gap-1 p-1 bg-slate-100/80 rounded-xl border border-slate-200/60", chartType === 'timeline' ? "grid-cols-2" : "grid-cols-3")
                         }
                     >
-                        {tab.label}
-                    </button>
-                ))}
-            </div>
-
-            {/* Tab Content */}
-            <div className="min-h-0">
-                {activeTab === 'general' && (
-                    <GeneralTab
-                        chartMode={chartMode}
-                        chartType={chartType}
-
-                        groups={groups}
-                        activeGroupId={activeGroupId}
-                        activeDatasetIndex={activeDatasetIndex}
-                        chartData={chartData}
-                        chartConfig={chartConfig}
-                        filteredDatasets={filteredDatasets}
-                        datasetsDropdownOpen={datasetsDropdownOpen}
-                        showAddDatasetModal={showAddDatasetModal}
-                        isEditModeModal={isEditModeModal}
-                        setDatasetsDropdownOpen={setDatasetsDropdownOpen}
-                        setShowAddDatasetModal={setShowAddDatasetModal}
-                        setIsEditModeModal={setIsEditModeModal}
-                        handleChartModeChange={handleChartModeChange}
-
-                        handleActiveGroupChange={handleActiveGroupChange}
-                        handleActiveDatasetChange={handleActiveDatasetChange}
-                        handleOpenAddDatasetModal={handleOpenAddDatasetModal}
-                        handleDatasetTileClick={handleDatasetTileClick}
-                        handleDeleteClick={handleDeleteClick}
-                        addGroup={addGroup}
-                        updateGroup={updateGroup}
-                        setGroupToDelete={setGroupToDelete}
-                        setShowGroupDeleteDialog={setShowGroupDeleteDialog}
-                        addDataset={addDataset}
-                        updateChartConfig={updateChartConfig}
-                    />
-                )}
-                {activeTab === 'colors' && (
-                    chartType === 'waterfall' ? (
-                        <div className="flex flex-col items-center justify-center text-center p-6 bg-slate-50/50 dark:bg-slate-900/30 rounded-xl border border-dashed border-slate-200 dark:border-slate-800 my-2">
-                            <div className="p-3 bg-blue-50 dark:bg-blue-950/40 rounded-full mb-3 text-blue-600 dark:text-blue-400 border border-blue-100/50 dark:border-blue-900/30">
-                                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-6 h-6 animate-pulse">
-                                    <path strokeLinecap="round" strokeLinejoin="round" d="M9.53 16.122l9.37-9.37m0 0l-1.06-1.06a1.5 1.5 0 00-2.12 0L6.75 15.686a.75.75 0 00-.22.53v2.25c0 .414.336.75.75.75h2.25c.199 0 .39-.079.53-.22l9.37-9.37z" />
-                                </svg>
-                            </div>
-                            <h3 className="font-semibold text-slate-900 dark:text-slate-100 text-sm mb-1.5 font-sans">Waterfall Chart Colors</h3>
-                            <p className="text-xs text-slate-500 dark:text-slate-400 max-w-[240px] leading-relaxed mb-4 font-sans">
-                                Color schemes for Increase, Decrease, and Total steps are customized together in the <span className="font-semibold text-slate-700 dark:text-slate-300">Styling tab</span> to keep them consistent.
-                            </p>
+                        {[
+                            { id: 'general' as const, label: 'General' },
+                            { id: 'colors' as const, label: 'Colors' },
+                            { id: 'images' as const, label: 'Images' },
+                        ].filter(tab => chartType !== 'timeline' || tab.id !== 'images').map((tab) => (
                             <button
-                                onClick={() => setSidebarActiveTab('labels')}
-                                className="group relative px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-500 rounded-lg shadow-sm hover:shadow active:scale-98 transition-all duration-200 flex items-center gap-1.5"
+                                key={tab.id}
+                                type="button"
+                                onClick={() => setActiveTab(tab.id)}
+                                className={
+                                    isModern
+                                        ? cn(
+                                            MODERN_PANEL_UI.subSegItemBase,
+                                            activeTab === tab.id && MODERN_PANEL_UI.subSegItemActive
+                                        )
+                                        : `px-2 py-1.5 text-[11px] font-medium rounded-lg transition-all cursor-pointer ${activeTab === tab.id
+                                            ? 'bg-white text-blue-600 shadow-xs ring-1 ring-slate-200/70'
+                                            : 'text-slate-500 hover:text-slate-800 hover:bg-white/50'
+                                            }`
+                                }
                             >
-                                <span>Go to Styling & Labels</span>
-                                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5">
-                                    <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" />
-                                </svg>
+                                {tab.label}
                             </button>
-                        </div>
-                    ) : (
-                        <ColorsTab
-                            chartMode={chartMode}
-                            chartType={chartType}
-                            chartData={chartData}
-                            activeDatasetIndex={activeDatasetIndex}
-                            filteredDatasets={filteredDatasets}
-                            colorMode={colorMode}
-                            setColorMode={handleColorModeToggle}
-                            colorOpacity={colorOpacity}
-                            setColorOpacity={setColorOpacity}
-                            borderColorMode={borderColorMode}
-                            manualBorderColor={manualBorderColor}
-                            handleUpdateDataset={handleUpdateDataset}
-                            updateDataset={updateDataset}
-                        />
-                    )
-                )}
-                {activeTab === 'images' && (
-                    <ImagesTab
-                        chartMode={chartMode}
-                        chartType={chartType}
-                        chartData={chartData}
-                        activeDatasetIndex={activeDatasetIndex}
-                        selectedImageType={selectedImageType}
-                        setSelectedImageType={setSelectedImageType}
-                        imageUploadUrl={imageUploadUrl}
-                        setImageUploadUrl={setImageUploadUrl}
-                        updatePointImage={updatePointImage}
-                        updateDataset={updateDataset}
-                        activeGroupId={activeGroupId}
-                        groups={groups}
-                    />
-                )}
-            </div>
+                        ))}
+                    </div>
+
+                    {/* Tab Content */}
+                    <div className="min-h-0">
+                        {activeTab === 'general' && generalTabContent}
+                        {activeTab === 'colors' && <PointsColorsTab />}
+                        {activeTab === 'images' && <PointsImagesTab />}
+                    </div>
+                </>
+            ) : (
+                <div className="min-h-0">{generalTabContent}</div>
+            )}
 
             {/* Delete Confirmation Dialog */}
             <Dialog open={showDeleteConfirmDialog} onOpenChange={setShowDeleteConfirmDialog}>
@@ -613,261 +378,6 @@ export function DatasetSettings({ className }: DatasetSettingsProps) {
                             }}
                         >
                             Delete Group
-                        </Button>
-                    </div>
-                </DialogContent>
-            </Dialog>
-
-            {/* Full Edit Modal */}
-            <Dialog open={showFullEditModal} onOpenChange={setShowFullEditModal}>
-                <DialogContent className="max-w-3xl w-full">
-                    <DialogHeader>
-                        <DialogTitle>
-                            {chartType === 'scatter' || chartType === 'bubble'
-                                ? `Edit Coordinate Data (${chartType === 'bubble' ? 'Bubble' : 'Scatter'})`
-                                : 'Edit Dataset'}
-                        </DialogTitle>
-                    </DialogHeader>
-
-                    {/* Dataset Name and Color Section */}
-                    <div className="space-y-2 p-3 bg-gray-50 rounded-lg border border-gray-100">
-                        <div className="flex items-center gap-4">
-                            <div className="flex-1 space-y-1">
-                                <Label className="text-xs font-medium text-gray-600">Dataset Name</Label>
-                                <Input
-                                    value={editingDatasetName}
-                                    onChange={(e) => setEditingDatasetName(e.target.value)}
-                                    placeholder="Enter dataset name"
-                                    className="h-8 text-sm"
-                                />
-                            </div>
-                            <div className="space-y-1">
-                                <Label className="text-xs font-medium text-gray-600">Color Mode</Label>
-                                <div className="flex items-center gap-2">
-                                    <div className="flex items-center gap-2 bg-white border border-gray-200 rounded-md px-2 py-1">
-                                        <label className="flex items-center gap-1 cursor-pointer">
-                                            <input
-                                                type="radio"
-                                                name="color-mode"
-                                                value="slice"
-                                                checked={editingColorMode === 'slice'}
-                                                onChange={() => handleColorModeChange('slice')}
-                                                className="w-3 h-3 text-blue-600"
-                                            />
-                                            <span className="text-xs text-gray-600">Slice</span>
-                                        </label>
-                                        <label className="flex items-center gap-1 cursor-pointer">
-                                            <input
-                                                type="radio"
-                                                name="color-mode"
-                                                value="dataset"
-                                                checked={editingColorMode === 'dataset'}
-                                                onChange={() => handleColorModeChange('dataset')}
-                                                className="w-3 h-3 text-blue-600"
-                                            />
-                                            <span className="text-xs text-gray-600">Dataset</span>
-                                        </label>
-                                    </div>
-                                    <div className="flex items-center gap-1">
-                                        <input
-                                            type="color"
-                                            value={editingDatasetColor}
-                                            onChange={(e) => handleDatasetColorChange(e.target.value)}
-                                            disabled={editingColorMode === 'slice'}
-                                            className={`w-7 h-7 p-0 border-0 rounded cursor-pointer ${editingColorMode === 'slice' ? 'opacity-40 cursor-not-allowed' : ''}`}
-                                        />
-                                        <Input
-                                            value={editingDatasetColor}
-                                            onChange={(e) => handleDatasetColorChange(e.target.value)}
-                                            disabled={editingColorMode === 'slice'}
-                                            className={`h-7 text-xs w-16 font-mono ${editingColorMode === 'slice' ? 'opacity-40' : ''}`}
-                                        />
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div className="overflow-auto max-h-[55vh] space-y-1.5 mt-3">
-                        {/* Header Row */}
-                        {fullEditRows.length > 0 && (
-                            <div className={`grid gap-1.5 items-center py-1.5 px-2 bg-gray-50 rounded-md border border-gray-100 text-xs font-medium text-gray-500 ${editingChartType === 'scatter' || editingChartType === 'bubble' ? (editingChartType === 'bubble' ? 'grid-cols-12' : 'grid-cols-10') : 'grid-cols-12'}`}>
-                                {editingChartType === 'scatter' || editingChartType === 'bubble' ? (
-                                    <>
-                                        <div className="col-span-3">Label</div>
-                                        <div className="col-span-2">X</div>
-                                        <div className="col-span-2">Y</div>
-                                        {editingChartType === 'bubble' && <div className="col-span-2">Size (R)</div>}
-                                        <div className="col-span-3">Color</div>
-                                    </>
-                                ) : (
-                                    <>
-                                        <div className="col-span-4">Name</div>
-                                        <div className="col-span-2">Value</div>
-                                        <div className="col-span-3">Color</div>
-                                        <div className="col-span-3">Image</div>
-                                    </>
-                                )}
-                            </div>
-                        )}
-                        {fullEditRows.map((row, i) => {
-                            const isCoordinateChart = editingChartType === 'scatter' || editingChartType === 'bubble'
-
-                            if (isCoordinateChart) {
-                                return (
-                                    <div key={i} className={`grid gap-1.5 items-center py-1.5 px-2 border border-gray-100 rounded-md bg-white hover:border-gray-200 transition-colors ${editingChartType === 'bubble' ? 'grid-cols-12' : 'grid-cols-10'}`}>
-                                        <div className="col-span-3">
-                                            <Input value={row.label} onChange={(e) => setFullEditRows(prev => prev.map((r, idx) => idx === i ? { ...r, label: e.target.value } : r))} className="h-7 text-xs" placeholder={`Point ${i + 1}`} />
-                                        </div>
-                                        <div className="col-span-2">
-                                            <Input type="number" value={row.x ?? 0} onChange={(e) => setFullEditRows(prev => prev.map((r, idx) => idx === i ? { ...r, x: Number(e.target.value) } : r))} className="h-7 text-xs" placeholder="X" step="0.1" />
-                                        </div>
-                                        <div className="col-span-2">
-                                            <Input type="number" value={row.y ?? 0} onChange={(e) => setFullEditRows(prev => prev.map((r, idx) => idx === i ? { ...r, y: Number(e.target.value) } : r))} className="h-7 text-xs" placeholder="Y" step="0.1" />
-                                        </div>
-                                        {editingChartType === 'bubble' && (
-                                            <div className="col-span-2">
-                                                <Input type="number" value={row.r ?? 10} onChange={(e) => setFullEditRows(prev => prev.map((r, idx) => idx === i ? { ...r, r: Number(e.target.value) } : r))} className="h-7 text-xs" placeholder="R" min="1" step="1" />
-                                            </div>
-                                        )}
-                                        <div className="col-span-3">
-                                            <div className="flex items-center gap-1">
-                                                <input type="color" className={`w-7 h-7 p-0 border-0 rounded cursor-pointer ${editingColorMode === 'dataset' ? 'opacity-40' : ''}`} value={row.color} onChange={(e) => setFullEditRows(prev => prev.map((r, idx) => idx === i ? { ...r, color: e.target.value } : r))} disabled={editingColorMode === 'dataset'} />
-                                                <Input className={`h-7 text-xs flex-1 font-mono ${editingColorMode === 'dataset' ? 'opacity-40' : ''}`} value={row.color} onChange={(e) => setFullEditRows(prev => prev.map((r, idx) => idx === i ? { ...r, color: e.target.value } : r))} disabled={editingColorMode === 'dataset'} placeholder="#hex" />
-                                            </div>
-                                        </div>
-                                    </div>
-                                )
-                            } else {
-                                return (
-                                    <div key={i} className="grid grid-cols-12 gap-1.5 items-center py-1.5 px-2 border border-gray-100 rounded-md bg-white hover:border-gray-200 transition-colors">
-                                        <div className="col-span-4">
-                                            <Input value={row.label} onChange={(e) => setFullEditRows(prev => prev.map((r, idx) => idx === i ? { ...r, label: e.target.value } : r))} className="h-7 text-xs" placeholder={`Name ${i + 1}`} />
-                                        </div>
-                                        <div className="col-span-2">
-                                            <Input type="number" value={row.value} onChange={(e) => setFullEditRows(prev => prev.map((r, idx) => idx === i ? { ...r, value: Number(e.target.value) } : r))} className="h-7 text-xs" placeholder="Value" />
-                                        </div>
-                                        <div className="col-span-3">
-                                            <div className="flex items-center gap-1">
-                                                <input type="color" className={`w-7 h-7 p-0 border-0 rounded cursor-pointer ${editingColorMode === 'dataset' ? 'opacity-40' : ''}`} value={row.color} onChange={(e) => setFullEditRows(prev => prev.map((r, idx) => idx === i ? { ...r, color: e.target.value } : r))} disabled={editingColorMode === 'dataset'} />
-                                                <Input className={`h-7 text-xs flex-1 font-mono ${editingColorMode === 'dataset' ? 'opacity-40' : ''}`} value={row.color} onChange={(e) => setFullEditRows(prev => prev.map((r, idx) => idx === i ? { ...r, color: e.target.value } : r))} disabled={editingColorMode === 'dataset'} placeholder="#hex" />
-                                            </div>
-                                        </div>
-                                        <div className="col-span-3">
-                                            <div className="flex items-center gap-1">
-                                                <Button
-                                                    variant="outline"
-                                                    size="sm"
-                                                    className="h-7 text-xs px-2"
-                                                    onClick={async () => {
-                                                        const input = document.createElement('input')
-                                                        input.type = 'file'
-                                                        input.accept = 'image/*'
-                                                        input.onchange = async (e) => {
-                                                            const file = (e.target as HTMLInputElement).files?.[0]
-                                                            if (!file) return
-
-                                                            const {
-                                                                compressImage,
-                                                                validateImageFile,
-                                                            } = await import('@/lib/image-utils')
-
-                                                            if (!validateImageFile(file, 10)) {
-                                                                toast.error('Invalid image file. Please select an image under 10MB.')
-                                                                return
-                                                            }
-
-                                                            try {
-                                                                // Chart state persists in IndexedDB (not 5MB localStorage); compress directly without deleting other slices' images
-                                                                const compressedImageUrl = await compressImage(file, 600, 600, 0.75, false, true)
-
-                                                                setFullEditRows(prev => prev.map((r, idx) => idx === i ? { ...r, imageUrl: compressedImageUrl } : r))
-                                                            } catch (error: any) {
-                                                                console.error('Error compressing image:', error)
-                                                                if (error?.message?.includes('quota') || error?.name === 'QuotaExceededError') {
-                                                                    toast.error('Storage quota exceeded. Please remove some images.')
-                                                                } else {
-                                                                    toast.error('Failed to process image. Please try a smaller file.')
-                                                                }
-                                                            }
-                                                        }
-                                                        input.click()
-                                                    }}
-                                                >
-                                                    <Upload className="h-3 w-3 mr-1" /> {fullEditRows[i]?.imageUrl ? 'Change' : 'Upload'}
-                                                </Button>
-                                                {!!fullEditRows[i]?.imageUrl && (
-                                                    <Button
-                                                        variant="ghost"
-                                                        size="sm"
-                                                        className="h-7 text-xs px-2 text-red-500 hover:text-red-600 hover:bg-red-50"
-                                                        onClick={() => setFullEditRows(prev => prev.map((r, idx) => idx === i ? { ...r, imageUrl: null } : r))}
-                                                    >
-                                                        <X className="h-3 w-3" />
-                                                    </Button>
-                                                )}
-                                            </div>
-                                        </div>
-                                    </div>
-                                )
-                            }
-                        })}
-                    </div>
-                    <div className="flex justify-end gap-1.5 pt-3 border-t border-gray-100">
-                        <DialogClose asChild>
-                            <Button variant="outline">Cancel</Button>
-                        </DialogClose>
-                        <Button
-                            onClick={() => {
-                                if (fullEditRows.length === 0) return
-                                const datasetIndex = editingDatasetIndex
-                                if (datasetIndex === -1 || !filteredDatasets[datasetIndex]) return
-
-                                const isCoordinateChart = chartType === 'scatter' || chartType === 'bubble'
-
-                                const labels = fullEditRows.map(r => r.label)
-                                const colors = fullEditRows.map(r => r.color)
-                                const images = fullEditRows.map(r => r.imageUrl)
-
-                                if (isCoordinateChart) {
-                                    const coordinateData = fullEditRows.map(r => {
-                                        const point: { x: number; y: number; r?: number } = {
-                                            x: r.x ?? 0,
-                                            y: r.y ?? 0,
-                                        }
-                                        if (chartType === 'bubble') {
-                                            point.r = r.r ?? 10
-                                        }
-                                        return point
-                                    })
-
-                                    updateDataset(datasetIndex, {
-                                        label: editingDatasetName,
-                                        sliceLabels: labels,
-                                        data: coordinateData as any,
-                                        backgroundColor: editingColorMode === 'dataset' ? editingDatasetColor : (colors as any),
-                                        datasetColorMode: editingColorMode === 'dataset' ? 'single' : 'slice',
-                                        color: editingColorMode === 'dataset' ? editingDatasetColor : undefined,
-                                    })
-                                } else {
-                                    const values = fullEditRows.map(r => r.value)
-
-                                    updateDataset(datasetIndex, {
-                                        label: editingDatasetName,
-                                        sliceLabels: labels,
-                                        data: values as any,
-                                        backgroundColor: editingColorMode === 'dataset' ? editingDatasetColor : (colors as any),
-                                        pointImages: images as any,
-                                        datasetColorMode: editingColorMode === 'dataset' ? 'single' : 'slice',
-                                        color: editingColorMode === 'dataset' ? editingDatasetColor : undefined,
-                                    })
-                                }
-
-                                updateLabels(labels)
-                                setShowFullEditModal(false)
-                            }}
-                        >
-                            Save
                         </Button>
                     </div>
                 </DialogContent>

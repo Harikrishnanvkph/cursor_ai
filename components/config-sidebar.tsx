@@ -326,7 +326,7 @@ export function ConfigSidebar({ variant = "default" }: { variant?: "default" | "
 
           {visitedTabs.has('datasets') && (
           <div className={`mt-3 ${activeSidebarTab === 'datasets' ? 'block' : 'hidden'}`}>
-            <DatasetsSlicesPanel />
+            <DatasetsSlicesPanel showAppearanceTabs={true} />
           </div>
           )}
 

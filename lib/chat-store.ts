@@ -703,8 +703,8 @@ export const useChatStore = create<ChatStore>()(
               const fallbackGrounding = isModifyAction ? chartStore.chartData?.grounding : undefined;
               const resolvedGrounding = incomingGrounding || fallbackGrounding;
 
-              // On AI modification, reconcile incoming labels/metadata against outgoing pointIds & pointMetadata
-              // so stable `id("...")` bindings and user-edited metadata survive AI updates.
+              // On AI modification, reconcile incoming labels against outgoing pointIds
+              // so stable `id("...")` bindings survive AI updates.
               let nextDatasets = reconciledChartData.datasets;
               if (!isModifyAction && Array.isArray(nextDatasets) && nextDatasets.length > 0) {
                 const defaultImgCfg = getDefaultImageConfig(finalChartType);
@@ -763,18 +763,13 @@ export const useChatStore = create<ChatStore>()(
                   const reconciled = reconcilePointIdentity({
                     previousLabels: prevLabels,
                     previousPointIds: prevDs.pointIds,
-                    previousMetadata: prevDs.pointMetadata,
                     nextLabels,
-                    nextMetadata: inDs.pointMetadata,
                     datasetKey: modifyCloudId || prevDs.sourceId || `ds_${idx}`,
                   });
 
                   return {
                     ...inDs,
                     pointIds: reconciled.pointIds,
-                    ...(reconciled.pointMetadata.some((m) => Object.keys(m).length > 0)
-                      ? { pointMetadata: reconciled.pointMetadata }
-                      : {}),
                   };
                 });
               }

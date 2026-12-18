@@ -13,6 +13,7 @@ import {
     Layers,
     BarChart2,
     Pencil,
+    Upload,
     BarChart3,
     PieChart,
     LineChart,
@@ -34,6 +35,11 @@ import { useChatStore } from "@/lib/chat-store"
 import { useTemplateStore } from "@/lib/template-store"
 import { useChartActions } from "@/lib/hooks/use-chart-actions"
 import { getEffectiveChartTitle, saveChartTitle } from "@/lib/hooks/use-chart-rename"
+import {
+    applyChartSetupEdit,
+    buildDimensionsFromChartConfig,
+    buildEditDatasetsForModal,
+} from "../dataset-edit-helpers"
 import { toast } from "sonner"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import {
@@ -49,6 +55,11 @@ const ChartSetupDialog = dynamic(
     { ssr: false }
 )
 
+const DataImportModal = dynamic(
+    () => import("@/components/dialogs/data-import-modal").then(m => m.DataImportModal),
+    { ssr: false }
+)
+
 interface GeneralTabProps {
     chartMode: string
     chartType: string
@@ -59,10 +70,8 @@ interface GeneralTabProps {
     chartData: any
     chartConfig: any
     filteredDatasets: ExtendedChartDataset[]
-    datasetsDropdownOpen: boolean
     showAddDatasetModal: boolean
     isEditModeModal?: boolean
-    setDatasetsDropdownOpen: (open: boolean) => void
     setShowAddDatasetModal: (open: boolean) => void
     setIsEditModeModal?: (edit: boolean) => void
     handleChartModeChange: (mode: 'single' | 'grouped') => void
@@ -90,10 +99,8 @@ export function GeneralTab({
     chartData,
     chartConfig,
     filteredDatasets,
-    datasetsDropdownOpen,
     showAddDatasetModal,
     isEditModeModal = false,
-    setDatasetsDropdownOpen,
     setShowAddDatasetModal,
     setIsEditModeModal,
     handleChartModeChange,
@@ -111,11 +118,35 @@ export function GeneralTab({
     updateChartConfig,
 }: GeneralTabProps) {
     const { updateDataset } = useChartActions();
-    const [isCreatingNewGroup, setIsCreatingNewGroup] = useState(false);
+    const [isCreatingNew, setIsCreatingNew] = useState(false);
+    const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
     const [groupedTab, setGroupedTab] = useState<'groups' | 'datasets'>('groups');
     const [isEditingGroupName, setIsEditingGroupName] = useState(false);
     const [editingGroupNameValue, setEditingGroupNameValue] = useState('');
+    const [showImportModal, setShowImportModal] = useState(false);
     const datasetsContainerRef = useRef<HTMLDivElement>(null);
+    const modalResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    const clearPendingModalReset = () => {
+        if (modalResetTimerRef.current) {
+            clearTimeout(modalResetTimerRef.current);
+            modalResetTimerRef.current = null;
+        }
+    };
+
+    const scheduleModalReset = () => {
+        clearPendingModalReset();
+        modalResetTimerRef.current = setTimeout(() => {
+            setIsCreatingNew(false);
+            setEditingGroupId(null);
+            if (setIsEditModeModal) setIsEditModeModal(false);
+            modalResetTimerRef.current = null;
+        }, 300);
+    };
+
+    useEffect(() => {
+        return () => clearPendingModalReset();
+    }, []);
 
     const handleSaveGroupName = async () => {
         const trimmed = editingGroupNameValue.trim();
@@ -134,17 +165,23 @@ export function GeneralTab({
     const getGroupDatasetCount = (groupId: string) => {
         return (chartData?.datasets || []).filter((d: any) => {
             if (d.mode && d.mode !== 'grouped') return false;
-            return d.groupId === groupId;
+            return d.groupId === groupId || (!d.groupId && groupId === 'default');
         }).length;
     };
 
-    const handleFocusActiveDataset = () => {
-        if (!datasetsDropdownOpen) {
-            setDatasetsDropdownOpen(true);
-            setTimeout(scrollToActive, 100);
-        } else {
-            scrollToActive();
+    const handleGroupEditClick = (groupId: string) => {
+        clearPendingModalReset();
+        if (groupId !== activeGroupId) {
+            handleActiveGroupChange(groupId);
         }
+        setIsCreatingNew(false);
+        setEditingGroupId(groupId);
+        if (setIsEditModeModal) setIsEditModeModal(true);
+        setShowAddDatasetModal(true);
+    };
+
+    const handleFocusActiveDataset = () => {
+        scrollToActive();
     };
 
     const scrollToActive = () => {
@@ -167,29 +204,40 @@ export function GeneralTab({
             : (activeDs.label || activeDs.sourceTitle || `Dataset ${activeFilteredIndex + 1}`))
         : 'None';
 
-    const memoizedDimensions = useMemo(() => ({
-        width: parseFloat(chartConfig?.width || '800'),
-        height: parseFloat(chartConfig?.height || '600'),
-        isResponsive: !!chartConfig?.responsive
-    }), [chartConfig?.width, chartConfig?.height, chartConfig?.responsive]);
+    const targetGroupId = editingGroupId || activeGroupId;
+    const targetGroup = useMemo(
+        () => groups.find((g: any) => g.id === targetGroupId) || null,
+        [groups, targetGroupId]
+    );
+    const targetGroupConfig = chartMode === 'grouped' && targetGroup?.chartConfig
+        ? targetGroup.chartConfig
+        : chartConfig;
+
+    const targetGroupDatasets = useMemo(() => {
+        if (chartMode !== 'grouped') return filteredDatasets;
+        return (chartData?.datasets || []).filter((d: any) => {
+            if (d.mode && d.mode !== 'grouped') return false;
+            return d.groupId === targetGroupId || (!d.groupId && targetGroupId === 'default');
+        });
+    }, [chartData?.datasets, chartMode, filteredDatasets, targetGroupId]);
+
+    const memoizedDimensions = useMemo(
+        () => buildDimensionsFromChartConfig(targetGroupConfig),
+        [targetGroupConfig?.width, targetGroupConfig?.height, targetGroupConfig?.responsive]
+    );
 
     const memoizedExistingDatasets = useMemo(() => {
-        if (!isEditModeModal && (isCreatingNewGroup || chartMode !== 'grouped')) {
+        if (!isEditModeModal && (isCreatingNew || chartMode !== 'grouped')) {
             return undefined;
         }
-        if (isEditModeModal && chartMode === 'single') {
-            const currentTarget = chartData.datasets[activeDatasetIndex] || filteredDatasets[0];
-            if (!currentTarget) return undefined;
-            return [{
-                ...currentTarget,
-                sliceLabels: currentTarget.sliceLabels || chartData.labels || []
-            }];
-        }
-        return filteredDatasets.map(ds => ({
-            ...ds,
-            sliceLabels: ds.sliceLabels || chartData.labels || []
-        }));
-    }, [isEditModeModal, isCreatingNewGroup, chartMode, filteredDatasets, activeDatasetIndex, chartData.datasets, chartData.labels]);
+        return buildEditDatasetsForModal({
+            chartData,
+            chartMode,
+            filteredDatasets: chartMode === 'grouped' ? targetGroupDatasets : filteredDatasets,
+            targetDatasetIndex: activeDatasetIndex,
+            fallbackChartType: targetGroup?.baseChartType,
+        });
+    }, [isEditModeModal, isCreatingNew, chartMode, targetGroupDatasets, filteredDatasets, activeDatasetIndex, chartData, targetGroup?.baseChartType]);
 
     const renderDatasetTypeIcon = (type: string | undefined) => {
         switch (type) {
@@ -227,200 +275,163 @@ export function GeneralTab({
 
     const renderDatasetsList = () => (
         <div className="rounded-xl border border-slate-200/80 bg-white shadow-2xs overflow-hidden">
-            <div className="flex items-center justify-between gap-2 bg-slate-50/80 px-3 py-2.5 border-b border-slate-200/70 min-w-0">
-                <div className="flex items-center gap-2 min-w-0">
-                    <span className="w-2 h-2 rounded-full bg-blue-600 shrink-0"></span>
-                    <Label className="text-xs font-semibold text-slate-800 tracking-tight whitespace-nowrap">Datasets</Label>
-                    <span className="text-[10px] bg-blue-50 text-blue-700 border border-blue-200/70 px-1.5 py-0.5 rounded-full font-semibold leading-none">
-                        {filteredDatasets.length}
-                    </span>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
+            {chartMode === 'grouped' && (
+                <div className="flex items-center justify-between gap-2 bg-slate-50/80 px-3 py-2.5 border-b border-slate-200/70 min-w-0">
+                    <div className="flex items-center gap-2 min-w-0">
+                        <span className="w-2 h-2 rounded-full bg-blue-600 shrink-0"></span>
+                        <Label className="text-xs font-semibold text-slate-800 tracking-tight whitespace-nowrap">Datasets</Label>
+                        <span className="text-[10px] bg-blue-50 text-blue-700 border border-blue-200/70 px-1.5 py-0.5 rounded-full font-semibold leading-none">
+                            {filteredDatasets.length}
+                        </span>
+                    </div>
                     <Button
                         size="sm"
                         onClick={() => {
-                            setIsCreatingNewGroup(false);
+                            clearPendingModalReset();
+                            setEditingGroupId(null);
+                            setIsCreatingNew(false);
                             handleOpenAddDatasetModal();
                         }}
                         className="h-7 px-2.5 text-[11px] gap-1 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg shadow-2xs transition-all active:scale-95 shrink-0 cursor-pointer"
                     >
                         <Plus className="h-3.5 w-3.5 shrink-0" />
-                        {chartMode === 'grouped' ? 'Dataset' : 'Add'}
+                        Dataset
                     </Button>
-
-                    <button
-                        type="button"
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 cursor-pointer transition-colors shrink-0"
-                        onClick={() => setDatasetsDropdownOpen(!datasetsDropdownOpen)}
-                        title={datasetsDropdownOpen ? "Collapse datasets" : "Expand datasets"}
-                    >
-                        <svg
-                            xmlns="http://www.w3.org/2000/svg"
-                            width="14"
-                            height="14"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            className={`transform transition-transform duration-200 ${datasetsDropdownOpen ? 'rotate-180' : ''}`}
-                        >
-                            <path d="M6 9L12 15L18 9" />
-                        </svg>
-                    </button>
-                </div>
-            </div>
-
-            {datasetsDropdownOpen && (
-                <div className="bg-slate-50/40 p-2.5 space-y-2">
-                    {filteredDatasets.length > 0 && (
-                        <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-white rounded-lg border border-slate-200/70">
-                            <span className="text-[11px] text-slate-500 font-medium shrink-0 whitespace-nowrap">Active</span>
-                            <button
-                                type="button"
-                                onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleFocusActiveDataset();
-                                }}
-                                title={`Jump to ${activeDatasetName}`}
-                                className="min-w-0 flex-1 flex items-center justify-end gap-1 text-[11px] font-semibold text-blue-600 hover:text-blue-700 cursor-pointer"
-                            >
-                                <span className="truncate">{activeDatasetName}</span>
-                                <ChevronRight className="h-3 w-3 shrink-0 text-blue-400" />
-                            </button>
-                        </div>
-                    )}
-                    <div ref={datasetsContainerRef} className="max-h-96 overflow-y-auto space-y-1.5 scroll-smooth">
-                        {filteredDatasets.length === 0 ? (
-                            <div className="text-center py-6 px-3 bg-white rounded-xl border border-dashed border-slate-200">
-                                <p className="text-xs font-medium text-slate-500">No datasets yet</p>
-                                <p className="text-[11px] text-slate-400 mt-1">
-                                    Click &quot;+ {chartMode === 'grouped' ? 'Dataset' : 'Add'}&quot; to create one.
-                                </p>
-                            </div>
-                        ) : (
-                            filteredDatasets.map((dataset, datasetIndex) => {
-                                const actualIndex = chartData.datasets.indexOf(dataset);
-                                const isActive = actualIndex === activeDatasetIndex;
-                                const type = (dataset.chartType || dataset.type || chartType) as string | undefined;
-                                const title = chartMode === 'single'
-                                    ? (dataset.sourceTitle || dataset.label || `Dataset ${datasetIndex + 1}`)
-                                    : (dataset.label || dataset.sourceTitle || `Dataset ${datasetIndex + 1}`);
-
-                                return (
-                                    <div
-                                        key={datasetIndex}
-                                        data-active={isActive}
-                                        onClick={() => {
-                                            if (actualIndex !== -1) {
-                                                handleActiveDatasetChange(actualIndex);
-                                            }
-                                        }}
-                                        className={`group relative p-2.5 rounded-xl transition-all cursor-pointer border ${isActive
-                                            ? 'bg-blue-50/60 border-blue-300/90 shadow-2xs ring-1 ring-blue-500/15'
-                                            : 'bg-white border-slate-200/75 hover:border-slate-300 hover:shadow-2xs'
-                                            }`}
-                                    >
-                                        <div className="flex items-center gap-2.5 min-w-0">
-                                            {/* Chart Type Badge */}
-                                            <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors ${isActive
-                                                ? 'bg-blue-600 text-white shadow-2xs'
-                                                : 'bg-slate-100 text-slate-500 group-hover:bg-blue-50 group-hover:text-blue-600'
-                                                }`}>
-                                                {renderDatasetTypeIcon(type)}
-                                            </div>
-
-                                            {/* Title + Meta */}
-                                            <div className="flex-1 min-w-0">
-                                                <div className="text-xs font-semibold text-slate-800 truncate" title={title}>
-                                                    {title}
-                                                </div>
-                                                <div className="flex items-center gap-1.5 text-[10px] text-slate-500 mt-0.5 flex-wrap">
-                                                    <span className="font-medium text-slate-600">
-                                                        {formatDatasetTypeLabel(type)}
-                                                    </span>
-                                                    <span className="text-slate-300">•</span>
-                                                    <span>{dataset.data.length} pts</span>
-                                                    {(chartMode === 'grouped' || isActive) && (
-                                                        <>
-                                                            <span className="text-slate-300">•</span>
-                                                            <span className={`inline-flex items-center gap-1 font-medium ${dataset.hidden ? "text-slate-400" : "text-emerald-600"}`}>
-                                                                <span className={`w-1.5 h-1.5 rounded-full ${dataset.hidden ? "bg-slate-300" : "bg-emerald-500"}`} />
-                                                                {dataset.hidden ? "Hidden" : "Visible"}
-                                                            </span>
-                                                        </>
-                                                    )}
-                                                </div>
-                                            </div>
-
-                                            {/* Actions */}
-                                            <div className="flex items-center gap-0.5 shrink-0">
-                                                <Button
-                                                    variant="ghost"
-                                                    size="icon"
-                                                    title="Edit dataset"
-                                                    className="h-7 w-7 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg cursor-pointer"
-                                                    onClick={(e) => {
-                                                        e.stopPropagation()
-                                                        handleDatasetTileClick(datasetIndex)
-                                                    }}
-                                                >
-                                                    <Pencil className="h-3.5 w-3.5" />
-                                                </Button>
-                                                <Button
-                                                    variant="ghost"
-                                                    size="icon"
-                                                    title="Delete dataset"
-                                                    className="h-7 w-7 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg cursor-pointer"
-                                                    onClick={(e) => {
-                                                        e.stopPropagation()
-                                                        handleDeleteClick(datasetIndex)
-                                                    }}
-                                                >
-                                                    <Trash2 className="h-3.5 w-3.5" />
-                                                </Button>
-                                            </div>
-                                        </div>
-                                    </div>
-                                );
-                            })
-                        )}
-                    </div>
                 </div>
             )}
+
+            <div className="bg-slate-50/40 p-2.5 space-y-2">
+                {filteredDatasets.length > 1 && (
+                    <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-white rounded-lg border border-slate-200/70">
+                        <span className="text-[11px] text-slate-500 font-medium shrink-0 whitespace-nowrap">Active</span>
+                        <button
+                            type="button"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                handleFocusActiveDataset();
+                            }}
+                            title={`Jump to ${activeDatasetName}`}
+                            className="min-w-0 flex-1 flex items-center justify-end gap-1 text-[11px] font-semibold text-blue-600 hover:text-blue-700 cursor-pointer"
+                        >
+                            <span className="truncate">{activeDatasetName}</span>
+                            <ChevronRight className="h-3 w-3 shrink-0 text-blue-400" />
+                        </button>
+                    </div>
+                )}
+                <div ref={datasetsContainerRef} className="max-h-96 overflow-y-auto space-y-1.5 scroll-smooth">
+                    {filteredDatasets.length === 0 ? (
+                        <div className="text-center py-6 px-3 bg-white rounded-xl border border-dashed border-slate-200">
+                            <p className="text-xs font-medium text-slate-500">
+                                {chartMode === 'single' ? 'No charts yet' : 'No datasets yet'}
+                            </p>
+                            <p className="text-[11px] text-slate-400 mt-1">
+                                {chartMode === 'single'
+                                    ? 'Click "+ Add" or "Import" above to create one.'
+                                    : 'Click "+ Dataset" to add one.'}
+                            </p>
+                        </div>
+                    ) : (
+                        filteredDatasets.map((dataset, datasetIndex) => {
+                            const actualIndex = chartData.datasets.indexOf(dataset);
+                            const isActive = actualIndex === activeDatasetIndex;
+                            const type = (dataset.chartType || dataset.type || chartType) as string | undefined;
+                            const title = chartMode === 'single'
+                                ? (dataset.sourceTitle || dataset.label || `Dataset ${datasetIndex + 1}`)
+                                : (dataset.label || dataset.sourceTitle || `Dataset ${datasetIndex + 1}`);
+
+                            return (
+                                <div
+                                    key={datasetIndex}
+                                    data-active={isActive}
+                                    onClick={() => {
+                                        if (actualIndex !== -1) {
+                                            handleActiveDatasetChange(actualIndex);
+                                        }
+                                    }}
+                                    className={`group relative p-2.5 rounded-xl transition-all cursor-pointer border ${isActive
+                                        ? 'bg-blue-50/60 border-blue-300/90 shadow-2xs ring-1 ring-blue-500/15'
+                                        : 'bg-white border-slate-200/75 hover:border-slate-300 hover:shadow-2xs'
+                                        }`}
+                                >
+                                    <div className="flex items-center gap-2.5 min-w-0">
+                                        {/* Chart Type Badge */}
+                                        <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors ${isActive
+                                            ? 'bg-blue-600 text-white shadow-2xs'
+                                            : 'bg-slate-100 text-slate-500 group-hover:bg-blue-50 group-hover:text-blue-600'
+                                            }`}>
+                                            {renderDatasetTypeIcon(type)}
+                                        </div>
+
+                                        {/* Title + Meta */}
+                                        <div className="flex-1 min-w-0">
+                                            <div className="text-xs font-semibold text-slate-800 truncate" title={title}>
+                                                {title}
+                                            </div>
+                                            <div className="flex items-center gap-1.5 text-[10px] text-slate-500 mt-0.5 flex-wrap">
+                                                <span className="font-medium text-slate-600">
+                                                    {formatDatasetTypeLabel(type)}
+                                                </span>
+                                                <span className="text-slate-300">•</span>
+                                                <span>{dataset.data.length} pts</span>
+                                                {(chartMode === 'grouped' || isActive) && (
+                                                    <>
+                                                        <span className="text-slate-300">•</span>
+                                                        <span className={`inline-flex items-center gap-1 font-medium ${dataset.hidden ? "text-slate-400" : "text-emerald-600"}`}>
+                                                            <span className={`w-1.5 h-1.5 rounded-full ${dataset.hidden ? "bg-slate-300" : "bg-emerald-500"}`} />
+                                                            {dataset.hidden ? "Hidden" : "Visible"}
+                                                        </span>
+                                                    </>
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        {/* Actions */}
+                                        <div className="flex items-center gap-0.5 shrink-0">
+                                            <Button
+                                                variant="ghost"
+                                                size="icon"
+                                                title="Edit dataset"
+                                                className="h-7 w-7 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg cursor-pointer"
+                                                onClick={(e) => {
+                                                    e.stopPropagation()
+                                                    clearPendingModalReset()
+                                                    setEditingGroupId(null)
+                                                    handleDatasetTileClick(datasetIndex)
+                                                }}
+                                            >
+                                                <Pencil className="h-3.5 w-3.5" />
+                                            </Button>
+                                            <Button
+                                                variant="ghost"
+                                                size="icon"
+                                                title="Delete dataset"
+                                                className="h-7 w-7 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg cursor-pointer"
+                                                onClick={(e) => {
+                                                    e.stopPropagation()
+                                                    handleDeleteClick(datasetIndex)
+                                                }}
+                                            >
+                                                <Trash2 className="h-3.5 w-3.5" />
+                                            </Button>
+                                        </div>
+                                    </div>
+                                </div>
+                            );
+                        })
+                    )}
+                </div>
+            </div>
         </div>
     );
 
     const renderGroupsList = () => (
         <div className="rounded-xl border border-slate-200/80 bg-white shadow-2xs overflow-hidden">
-            <div className="flex items-center justify-between gap-2 bg-slate-50/80 px-3 py-2.5 border-b border-slate-200/70 min-w-0">
-                <div className="flex items-center gap-2 min-w-0">
-                    <span className="w-2 h-2 rounded-full bg-blue-600 shrink-0"></span>
-                    <Label className="text-xs font-semibold text-slate-800 tracking-tight whitespace-nowrap">Groups</Label>
-                    <span className="text-[10px] bg-blue-50 text-blue-700 border border-blue-200/70 px-1.5 py-0.5 rounded-full font-semibold leading-none">
-                        {groups.length}
-                    </span>
-                </div>
-                <Button
-                    size="sm"
-                    onClick={() => {
-                        setIsCreatingNewGroup(true);
-                        setShowAddDatasetModal(true);
-                    }}
-                    className="h-7 px-2.5 text-[11px] gap-1 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg shadow-2xs transition-all active:scale-95 shrink-0 cursor-pointer"
-                >
-                    <Plus className="h-3.5 w-3.5 shrink-0" />
-                    Group
-                </Button>
-            </div>
-
             <div className="bg-slate-50/40 p-2.5 space-y-2">
                 <div className="max-h-96 overflow-y-auto space-y-1.5 scroll-smooth">
                     {groups.length === 0 ? (
                         <div className="text-center py-6 px-3 bg-white rounded-xl border border-dashed border-slate-200">
                             <p className="text-xs font-medium text-slate-500">No groups yet</p>
-                            <p className="text-[11px] text-slate-400 mt-1">Click &quot;+ Group&quot; to create a new group.</p>
+                            <p className="text-[11px] text-slate-400 mt-1">Click &quot;+ Add&quot; or &quot;Import&quot; above to create one.</p>
                         </div>
                     ) : (
                         groups.map((group) => {
@@ -436,7 +447,7 @@ export function GeneralTab({
                                             : 'bg-white border-slate-200/75 hover:border-slate-300 hover:shadow-2xs'
                                     }`}
                                 >
-                                    {/* Top row: Title + badges + delete */}
+                                    {/* Top row: Title + badges + actions */}
                                     <div className="flex items-center justify-between gap-2">
                                         <div className="flex items-center gap-1.5 min-w-0 flex-1">
                                             <span className="text-xs font-semibold text-slate-800 truncate" title={group.name}>
@@ -454,21 +465,37 @@ export function GeneralTab({
                                             )}
                                         </div>
 
-                                        {!group.isDefault && (
+                                        <div className="flex items-center gap-0.5 shrink-0 -mr-1">
                                             <Button
                                                 variant="ghost"
                                                 size="icon"
-                                                className="h-6 w-6 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg shrink-0 -mr-1 cursor-pointer"
-                                                title="Delete group"
+                                                className="h-6 w-6 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg cursor-pointer"
+                                                title="Edit group"
+                                                aria-label="Edit group"
                                                 onClick={(e) => {
                                                     e.stopPropagation();
-                                                    setGroupToDelete(group.id);
-                                                    setShowGroupDeleteDialog(true);
+                                                    handleGroupEditClick(group.id);
                                                 }}
                                             >
-                                                <Trash2 className="h-3.5 w-3.5" />
+                                                <Pencil className="h-3.5 w-3.5" />
                                             </Button>
-                                        )}
+                                            {!group.isDefault && (
+                                                <Button
+                                                    variant="ghost"
+                                                    size="icon"
+                                                    className="h-6 w-6 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg cursor-pointer"
+                                                    title="Delete group"
+                                                    aria-label="Delete group"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        setGroupToDelete(group.id);
+                                                        setShowGroupDeleteDialog(true);
+                                                    }}
+                                                >
+                                                    <Trash2 className="h-3.5 w-3.5" />
+                                                </Button>
+                                            )}
+                                        </div>
                                     </div>
 
                                     {/* Bottom row: Category, uniformity, dataset count */}
@@ -505,6 +532,35 @@ export function GeneralTab({
 
     return (
         <div className="space-y-3.5">
+            {/* Primary Create & Import Actions (supports both Single and Grouped charts) */}
+            <div className="rounded-xl border border-slate-200/80 bg-slate-50/80 p-2 shadow-2xs">
+                <div className="grid grid-cols-2 gap-2">
+                    <Button
+                        size="sm"
+                        onClick={() => {
+                            clearPendingModalReset();
+                            setEditingGroupId(null);
+                            setIsCreatingNew(true);
+                            handleOpenAddDatasetModal();
+                        }}
+                        className="h-8 px-2.5 text-xs gap-1.5 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg shadow-2xs transition-all active:scale-95 cursor-pointer"
+                    >
+                        <Plus className="h-3.5 w-3.5 shrink-0" />
+                        Add
+                    </Button>
+                    <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setShowImportModal(true)}
+                        className="h-8 px-2.5 text-xs gap-1.5 bg-white hover:bg-slate-50 text-slate-700 border-slate-200/90 font-medium rounded-lg shadow-2xs transition-all active:scale-95 cursor-pointer"
+                        title="Import CSV, paste table data, or load a sample dataset"
+                    >
+                        <Upload className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                        Import
+                    </Button>
+                </div>
+            </div>
+
             {/* Chart Mode Section */}
             <div className="space-y-1.5">
                 <Label className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 px-0.5">
@@ -665,107 +721,37 @@ export function GeneralTab({
                 open={showAddDatasetModal}
                 onClose={() => {
                     setShowAddDatasetModal(false)
-                    setTimeout(() => {
-                        setIsCreatingNewGroup(false)
-                        if (setIsEditModeModal) setIsEditModeModal(false)
-                    }, 300)
+                    scheduleModalReset()
                 }}
                 initialDimensions={
-                    (isEditModeModal || (!isCreatingNewGroup && chartMode === 'grouped'))
+                    (isEditModeModal || (!isCreatingNew && chartMode === 'grouped'))
                         ? memoizedDimensions
                         : undefined
                 }
-                onConfirm={async (dims, datasets, newChartType, newUniformityMode, groupName) => {
+                onConfirm={async (dims, datasets, newChartType, newUniformityMode, groupName, resolvedDatasetType) => {
                     const store = useChartStore.getState();
                     const currentData = store.chartData;
+                    const resolvedMode = resolvedDatasetType || (isCreatingNew ? (chartMode === 'grouped' ? 'grouped' : 'single') : chartMode);
 
                     if (isEditModeModal) {
-                        if (datasets && datasets.length > 0) {
-                            if (chartMode === 'grouped' && activeGroupId) {
-                                const otherDatasets = currentData.datasets.filter((d: any) => d.groupId !== activeGroupId);
-                                const updatedGroupDatasets = datasets.map(dataset => ({
-                                    ...dataset,
-                                    groupId: activeGroupId,
-                                    mode: 'grouped',
-                                }));
-                                const newChartData = {
-                                    ...currentData,
-                                    datasets: [...otherDatasets, ...updatedGroupDatasets]
-                                };
-                                useChartStore.setState({
-                                    chartData: newChartData,
-                                    groupedModeData: newChartData,
-                                    ...(newChartType ? { chartType: newChartType as any } : {})
-                                });
-                                useChatStore.getState().updateChartState({
-                                    chartType: newChartType || store.chartType,
-                                    chartData: newChartData,
-                                    chartConfig: useChartStore.getState().getActiveChartConfig()
-                                });
-                                if (groupName && activeGroupId) {
-                                    updateGroup(activeGroupId, { name: groupName });
-                                    await saveChartTitle(groupName, { silent: true });
-                                }
-                            } else {
-                                const firstDataset = datasets[0];
-                                const targetIdx = (activeDatasetIndex >= 0 && activeDatasetIndex < currentData.datasets.length) ? activeDatasetIndex : 0;
-                                const existingTarget = currentData.datasets[targetIdx] || {};
-                                const previousTitle = getEffectiveChartTitle();
-                                const trimmedGroupName = groupName?.trim();
-
-                                // Sync canvas title if it still matches the previous chart name or default "Chart 1"
-                                let updatedTargetConfig = existingTarget.chartConfig || store.getActiveChartConfig();
-                                if (trimmedGroupName && updatedTargetConfig?.plugins?.title) {
-                                    const currentCanvasText = String(updatedTargetConfig.plugins.title.text || '').trim();
-                                    if (!currentCanvasText || currentCanvasText === previousTitle || currentCanvasText === 'Chart 1') {
-                                        const clonedConfig = JSON.parse(JSON.stringify(updatedTargetConfig));
-                                        clonedConfig.plugins = clonedConfig.plugins || {};
-                                        clonedConfig.plugins.title = {
-                                            ...clonedConfig.plugins.title,
-                                            text: trimmedGroupName,
-                                        };
-                                        updatedTargetConfig = clonedConfig;
-                                    }
-                                }
-
-                                const updatedDatasets = [...currentData.datasets];
-                                updatedDatasets[targetIdx] = {
-                                    ...existingTarget,
-                                    ...firstDataset,
-                                    label: firstDataset.name || firstDataset.label || existingTarget.label,
-                                    chartType: newChartType || firstDataset.type || firstDataset.chartType || existingTarget.chartType,
-                                    sliceLabels: firstDataset.sliceLabels || existingTarget.sliceLabels || currentData.labels,
-                                    chartConfig: updatedTargetConfig,
-                                };
-                                const newChartData = {
-                                    ...currentData,
-                                    labels: firstDataset.sliceLabels || existingTarget.sliceLabels || currentData.labels,
-                                    datasets: updatedDatasets,
-                                };
-                                useChartStore.setState({
-                                    chartData: newChartData,
-                                    singleModeData: newChartData,
-                                    chartConfig: updatedTargetConfig,
-                                    ...(newChartType && targetIdx === activeDatasetIndex ? { chartType: newChartType as any } : {})
-                                });
-                                useChatStore.getState().updateChartState({
-                                    chartType: newChartType || store.chartType,
-                                    chartData: newChartData,
-                                    chartConfig: updatedTargetConfig
-                                });
-                                if (trimmedGroupName) {
-                                    await saveChartTitle(trimmedGroupName, { silent: true });
-                                }
-                            }
-                        }
+                        await applyChartSetupEdit({
+                            dims,
+                            datasets,
+                            newChartType,
+                            uniformityMode: newUniformityMode,
+                            groupName,
+                            chartMode,
+                            activeGroupId: targetGroupId,
+                            targetDatasetIndex: activeDatasetIndex,
+                            initialDimensions: memoizedDimensions,
+                            updateGroup,
+                        });
                         setShowAddDatasetModal(false);
-                        setTimeout(() => {
-                            if (setIsEditModeModal) setIsEditModeModal(false);
-                        }, 300);
+                        scheduleModalReset();
                         return;
                     }
 
-                    if (isCreatingNewGroup) {
+                    if ((isCreatingNew || chartMode === 'single') && resolvedMode === 'grouped') {
                         const targetType = (newChartType || 'bar') as SupportedChartType;
                         const freshGroupConfig = JSON.parse(JSON.stringify(getDefaultConfigForType(targetType)));
                         freshGroupConfig.templateDimensions = false;
@@ -838,7 +824,7 @@ export function GeneralTab({
                         setGroupedTab('datasets');
 
                         useChatStore.getState().setBackendConversationId(null);
-                    } else if (chartMode === 'grouped' && activeGroupId) {
+                    } else if (!isCreatingNew && chartMode === 'grouped' && activeGroupId) {
                         const currentGroup = groups.find(g => g.id === activeGroupId);
                         const existingGroupConfig = currentGroup?.chartConfig
                             ? JSON.parse(JSON.stringify(currentGroup.chartConfig))
@@ -891,7 +877,11 @@ export function GeneralTab({
                             });
                         }
                     } else {
-                        // chartMode === 'single': adding new dataset/chart, completely isolated with clean default settings
+                        // Creating an isolated single-mode dataset/chart
+                        const chartStoreBeforeAdd = useChartStore.getState();
+                        if (chartStoreBeforeAdd.chartMode !== 'single') {
+                            chartStoreBeforeAdd.setChartMode('single');
+                        }
                         const targetType = (newChartType || 'bar') as SupportedChartType;
                         const freshSingleConfig = JSON.parse(JSON.stringify(getDefaultConfigForType(targetType)));
                         freshSingleConfig.templateDimensions = false;
@@ -931,37 +921,56 @@ export function GeneralTab({
                                 });
                             });
                         }
+                        updateChartConfig(freshSingleConfig);
                     }
 
                     setShowAddDatasetModal(false)
-                    setTimeout(() => {
-                        setIsCreatingNewGroup(false)
-                        if (setIsEditModeModal) setIsEditModeModal(false)
-                    }, 300)
+                    scheduleModalReset()
                     if (useTemplateStore.getState().editorMode === 'template') {
                         useTemplateStore.getState().setEditorMode('chart')
                     }
                 }}
-                title={isEditModeModal ? "Edit Dataset" : (isCreatingNewGroup ? "Create New Group" : (chartMode === 'grouped' ? "Edit Group Datasets" : "Set Dimensions & Add Data"))}
-                datasetType={isCreatingNewGroup ? 'grouped' : (chartMode as 'single' | 'grouped')}
+                title={
+                    isEditModeModal
+                        ? (editingGroupId ? "Edit Group" : "Edit Dataset")
+                        : (isCreatingNew ? "Set Dimensions & Add Data" : (chartMode === 'grouped' ? "Edit Group Datasets" : "Set Dimensions & Add Data"))
+                }
+                datasetType={chartMode === 'grouped' ? 'grouped' : 'single'}
                 isCustom={true}
-                startAtStep={isEditModeModal ? 2 : (isCreatingNewGroup || chartMode === 'single' ? 1 : 2)}
-                step2Title={isEditModeModal ? "Edit Dataset" : (isCreatingNewGroup ? "Add Data" : (chartMode === 'grouped' ? "Edit" : "Add Data"))}
-                hideBackButton={isEditModeModal || (!isCreatingNewGroup && chartMode === 'grouped')}
+                startAtStep={isEditModeModal ? 2 : (isCreatingNew || chartMode === 'single' ? 1 : 2)}
+                step2Title={
+                    isEditModeModal
+                        ? (editingGroupId ? "Edit Group" : "Edit Dataset")
+                        : (isCreatingNew ? "Add Data" : (chartMode === 'grouped' ? "Edit" : "Add Data"))
+                }
+                hideBackButton={!isEditModeModal && !isCreatingNew && chartMode === 'grouped'}
                 initialExistingDatasets={memoizedExistingDatasets}
-                initialActiveDatasetIndex={chartMode === 'grouped' ? Math.max(0, filteredDatasets.findIndex(ds => chartData.datasets.indexOf(ds) === activeDatasetIndex)) : 0}
+                initialActiveDatasetIndex={chartMode === 'grouped' ? Math.max(0, targetGroupDatasets.findIndex((ds: any) => chartData.datasets.indexOf(ds) === activeDatasetIndex)) : 0}
                 initialGroupName={
-                    isCreatingNewGroup
-                        ? `Group ${groups.length + 1}`
+                    isCreatingNew
+                        ? (chartMode === 'grouped' ? `Group ${groups.length + 1}` : `Chart ${filteredDatasets.length + 1}`)
                         : chartMode === 'grouped'
-                            ? groups.find(g => g.id === activeGroupId)?.name
+                            ? targetGroup?.name
                             : isEditModeModal
                                 ? (getEffectiveChartTitle() || chartConfig?.plugins?.title?.text || `Chart ${activeDatasetIndex + 1}`)
                                 : `Chart ${filteredDatasets.length + 1}`
                 }
-                initialUniformityMode={!isCreatingNewGroup && chartMode === 'grouped' ? (chartConfig?.visualSettings?.uniformityMode || 'uniform') : undefined}
-                confirmButtonText={isEditModeModal ? "Update Chart" : (isCreatingNewGroup ? "Create Group" : (chartMode === 'grouped' ? "Update Chart" : undefined))}
+                initialUniformityMode={!isCreatingNew && chartMode === 'grouped' ? (targetGroup?.uniformityMode || targetGroupConfig?.visualSettings?.uniformityMode || 'uniform') : undefined}
+                confirmButtonText={
+                    isEditModeModal
+                        ? (editingGroupId ? "Update Group" : "Update Chart")
+                        : (!isCreatingNew && chartMode === 'grouped' ? "Update Chart" : undefined)
+                }
             />
+
+            {showImportModal && (
+                <DataImportModal
+                    open={showImportModal}
+                    onOpenChange={setShowImportModal}
+                    defaultChartType={chartType === 'timeline' ? 'timeline' : 'line'}
+                    insertMode="add"
+                />
+            )}
 
         </div>
     )

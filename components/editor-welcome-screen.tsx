@@ -197,30 +197,34 @@ export function EditorWelcomeScreen({ onDatasetClick, size = "default", classNam
     initialDatasets?: any[],
     chartType?: any,
     uniformityMode?: 'uniform' | 'mixed',
-    groupName?: string
+    groupName?: string,
+    resolvedDatasetType?: 'single' | 'grouped'
   ) => {
     setShowSetupDialog(false)
     clearMessages()
     setBackendConversationId(null)
     setEditorMode('chart')
 
-    const config = buildConfigWithDimensions(dims, chartType || 'bar')
+    const targetMode = resolvedDatasetType || datasetType
+    const effectiveSampleType = (pendingAction === 'sample' && (chartType === 'scatter' || chartType === 'bubble'))
+      ? 'bar'
+      : (chartType || 'bar')
+    const config = buildConfigWithDimensions(dims, effectiveSampleType)
 
     if (pendingAction === 'sample') {
       const sampleData = buildSampleData()
-      const sizeLabel = dims.isResponsive ? 'Responsive' : `${dims.width}×${dims.height} px`
 
       // Switch to the selected mode first
-      setChartMode(datasetType)
+      setChartMode(targetMode)
 
-      if (datasetType === 'single') {
+      if (targetMode === 'single') {
         const { chartData } = useChartStore.getState()
         if (chartData.datasets && chartData.datasets.length > 0) {
           addDataset(sampleData.datasets[0])
           setHasJSON(true)
         } else {
           setFullChart({
-            chartType: 'bar',
+            chartType: effectiveSampleType,
             chartData: sampleData,
             chartConfig: config,
             name: 'Untitled Chart',
@@ -231,7 +235,7 @@ export function EditorWelcomeScreen({ onDatasetClick, size = "default", classNam
       } else {
         // Grouped mode: setFullChart WITHOUT replaceMode creates a new group and appends
         setFullChart({
-          chartType: 'bar',
+          chartType: effectiveSampleType,
           chartData: sampleData,
           chartConfig: config,
           name: groupName || 'Sample Group',
@@ -247,7 +251,7 @@ export function EditorWelcomeScreen({ onDatasetClick, size = "default", classNam
       }
     } else if (pendingAction === 'custom') {
       // Initialize chart with the entered dimensions and dataset
-      setChartMode(datasetType)
+      setChartMode(targetMode)
       
       const newChartData = {
         labels: initialDatasets?.[0]?.sliceLabels || [],
@@ -255,12 +259,12 @@ export function EditorWelcomeScreen({ onDatasetClick, size = "default", classNam
       }
 
       const newConfig = { ...config }
-      if (uniformityMode && datasetType === 'grouped') {
+      if (uniformityMode && targetMode === 'grouped') {
         newConfig.visualSettings = {
           ...newConfig.visualSettings,
           uniformityMode
         }
-      } else if (datasetType === 'single' && groupName) {
+      } else if (targetMode === 'single' && groupName) {
         newConfig.plugins = newConfig.plugins || {};
         newConfig.plugins.title = {
           ...newConfig.plugins.title,

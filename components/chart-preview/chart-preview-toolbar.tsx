@@ -273,7 +273,7 @@ const ControlsSection = memo(({ zoomPan, exports, isMobile, chartContainerRef, c
                                 <Search className="h-4 w-4" />
                             </Button>
                         </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="w-56 p-2 z-[110]" onClick={(e) => e.stopPropagation()}>
+                        <DropdownMenuContent align="end" className="w-64 p-2.5 z-[110] rounded-xl border border-slate-200 bg-white shadow-xl" onClick={(e) => e.stopPropagation()}>
                             <ZoomMenuContent
                                 currentZoomPct={currentZoomPct}
                                 closestIndex={closestIndex}

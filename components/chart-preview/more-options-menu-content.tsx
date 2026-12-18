@@ -168,7 +168,7 @@ export function MoreOptionsMenuContent({
                                 {currentZoomPct}%
                             </span>
                         </DropdownMenuSubTrigger>
-                        <DropdownMenuSubContent className="w-56 p-2 z-[110]" onClick={(e) => e.stopPropagation()}>
+                        <DropdownMenuSubContent className="w-64 p-2.5 z-[110] rounded-xl border border-slate-200 bg-white shadow-xl" onClick={(e) => e.stopPropagation()}>
                             <ZoomMenuContent
                                 currentZoomPct={currentZoomPct}
                                 closestIndex={closestIndex}

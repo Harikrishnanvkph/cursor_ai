@@ -9,6 +9,7 @@ import { useEditorSidebarContext } from "@/components/editor/editor-sidebar-cont
 import { HistoryDropdown } from "@/components/history-dropdown"
 import {
   AlignEndHorizontal,
+  CircleDot,
   Database,
   Grid,
   PanelTop,
@@ -49,10 +50,10 @@ interface SidebarProps {
 const CHART_TABS = [
   { id: "types_toggles", label: "General", icon: AlignEndHorizontal },
   { id: "datasets_slices", label: "Data", icon: Database },
+  { id: "points", label: "Points", icon: CircleDot },
   { id: "styling", label: "Style", icon: Palette },
   { id: "axes", label: "Axes", icon: Grid },
   { id: "decorations", label: "Graphics", icon: Component },
-  { id: "templates", label: "Template", icon: FileText },
   { id: "advanced", label: "More", icon: SlidersHorizontal },
 ]
 
@@ -104,6 +105,14 @@ export function Sidebar({ activeTab, onTabChange, onToggleLeftSidebar, isLeftSid
 
   const datasets = chartData.datasets || []
   const isTemplateMode = editorMode === 'template'
+  const hasActiveDataset =
+    datasets.length > 0 &&
+    (chartMode === 'single' ||
+      datasets.some(
+        (ds: any) =>
+          ds?.mode === 'grouped' &&
+          (ds.groupId === activeGroupId || (!ds.groupId && activeGroupId === 'default'))
+      ))
 
   // Filter and order template tabs dynamically, or use default chart tabs
   const visibleTabs = isTemplateMode
@@ -147,84 +156,92 @@ export function Sidebar({ activeTab, onTabChange, onToggleLeftSidebar, isLeftSid
 
       {sidebarView === 'tools' ? (
         <>
-          <div className={cn(
-            "flex items-center flex-shrink-0 gap-2 mb-4",
-            !onToggleLeftSidebar && "pt-1 mb-3"
-          )}>
-            <div className="flex-1 min-w-0">
-              {isTemplateMode ? (
-                // Template mode header
-                <div className="h-8 flex items-center px-3 bg-amber-50 border border-amber-200 rounded-lg shadow-sm">
-                  <span className="text-[10px] font-black text-amber-600 uppercase tracking-widest truncate">
-                    {selectedFormatId ? '🎨 Format Editor' : '📄 Template Editor'}
-                  </span>
-                </div>
-              ) : (
-                // Chart mode header (original)
-                <>
-                  {((chartMode === 'single' && datasets.length === 0) || (chartMode === 'grouped' && groups.length === 0)) ? (
-                    <div className="h-9 flex items-center px-3 bg-white border border-gray-200 rounded-lg shadow-sm">
-                      <span className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Chart Editor</span>
-                    </div>
-                  ) : chartMode === 'single' ? (
-                    <div className="relative">
-                      <label className="absolute -top-2 left-2.5 px-1 text-[10px] font-medium bg-white text-gray-500 z-10 leading-none select-none pointer-events-none">
-                        Datasets
-                      </label>
-                      <Select
-                        value={activeDatasetIndex.toString()}
-                        onValueChange={(val) => setActiveDatasetIndex(parseInt(val))}
+          {(isTemplateMode || activeTab !== 'datasets_slices' || onToggleLeftSidebar) && (
+            <div className={cn(
+              "flex items-center flex-shrink-0 gap-2 mb-4",
+              !onToggleLeftSidebar && "pt-1 mb-3"
+            )}>
+              <div className="flex-1 min-w-0">
+                {isTemplateMode ? (
+                  // Template mode header
+                  <div className="h-8 flex items-center px-3 bg-amber-50 border border-amber-200 rounded-lg shadow-sm">
+                    <span className="text-[10px] font-black text-amber-600 uppercase tracking-widest truncate">
+                      {selectedFormatId ? '🎨 Format Editor' : '📄 Template Editor'}
+                    </span>
+                  </div>
+                ) : activeTab !== 'datasets_slices' ? (
+                  // Chart mode header (hidden inside Data tab)
+                  <>
+                    {!hasActiveDataset ? (
+                      <button
+                        type="button"
+                        onClick={() => onTabChange('datasets_slices')}
+                        className="w-full h-9 flex items-center gap-1.5 px-2.5 bg-slate-50 border border-gray-200 rounded-lg text-left hover:bg-slate-100 cursor-pointer"
+                        title="Go to Data to add a dataset"
                       >
-                        <SelectTrigger className="h-9 text-xs bg-white border-gray-200 hover:bg-gray-50/60 transition-colors shadow-none rounded-md">
-                          <SelectValue placeholder="Select dataset" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {datasets.map((ds: any, i) => (
-                            <SelectItem key={i} value={i.toString()}>
-                              {ds.sourceTitle || ds.label || `Dataset ${i + 1}`}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  ) : (
-                    <div className="relative">
-                      <label className="absolute -top-2 left-2.5 px-1 text-[10px] font-medium bg-white text-gray-500 z-10 leading-none select-none pointer-events-none">
-                        Groups
-                      </label>
-                      <Select
-                        value={activeGroupId}
-                        onValueChange={setActiveGroupId}
-                      >
-                        <SelectTrigger className="h-9 text-xs bg-white border-gray-200 hover:bg-gray-50/60 transition-colors shadow-none rounded-md">
-                          <SelectValue placeholder="Select group" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {groups.map((group) => (
-                            <SelectItem key={group.id} value={group.id}>
-                              {group.name}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
+                        <Database className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span className="text-[11px] font-medium text-slate-600 truncate">No dataset selected</span>
+                      </button>
+                    ) : chartMode === 'single' ? (
+                      <div className="relative">
+                        <label className="absolute -top-2 left-2.5 px-1 text-[10px] font-medium bg-white text-gray-500 z-10 leading-none select-none pointer-events-none">
+                          Datasets
+                        </label>
+                        <Select
+                          value={activeDatasetIndex.toString()}
+                          onValueChange={(val) => setActiveDatasetIndex(parseInt(val))}
+                        >
+                          <SelectTrigger className="h-9 text-xs bg-white border-gray-200 hover:bg-gray-50/60 transition-colors shadow-none rounded-md">
+                            <SelectValue placeholder="Select dataset" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {datasets.map((ds: any, i) => (
+                              <SelectItem key={i} value={i.toString()}>
+                                {ds.sourceTitle || ds.label || `Dataset ${i + 1}`}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    ) : (
+                      <div className="relative">
+                        <label className="absolute -top-2 left-2.5 px-1 text-[10px] font-medium bg-white text-gray-500 z-10 leading-none select-none pointer-events-none">
+                          Groups
+                        </label>
+                        <Select
+                          value={activeGroupId}
+                          onValueChange={setActiveGroupId}
+                        >
+                          <SelectTrigger className="h-9 text-xs bg-white border-gray-200 hover:bg-gray-50/60 transition-colors shadow-none rounded-md">
+                            <SelectValue placeholder="Select group" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {groups.map((group) => (
+                              <SelectItem key={group.id} value={group.id}>
+                                {group.name}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    )}
+                  </>
+                ) : null}
+              </div>
 
-            {onToggleLeftSidebar && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={onToggleLeftSidebar}
-                className="h-9 w-9 p-0 hover:bg-gray-200 hover:shadow-sm transition-all duration-200 rounded-lg flex-shrink-0"
+              {onToggleLeftSidebar && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={onToggleLeftSidebar}
+                  className="h-9 w-9 p-0 hover:bg-gray-200 hover:shadow-sm transition-all duration-200 rounded-lg flex-shrink-0"
                 title={isLeftSidebarCollapsed ? "Expand Left Sidebar" : "Collapse Left Sidebar"}
               >
                 <PanelLeft className="h-4 w-4 text-slate-500 hover:text-slate-700 transition-colors" />
               </Button>
             )}
           </div>
+          )}
 
           <nav className="space-y-1 flex-1 overflow-y-auto">
             {visibleTabs.map((tab) => {

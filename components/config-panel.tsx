@@ -10,11 +10,11 @@ const PanelLoader = () => (
 )
 
 // Lazy-load secondary configuration panels so /editor only downloads & parses the active tab initially
-const DatasetPanel = dynamic(() => import("./panels/dataset-panel").then(m => m.DatasetPanel), { ssr: false, loading: PanelLoader })
 const AxesPanel = dynamic(() => import("./panels/axes/axes-panel").then(m => m.AxesPanel), { ssr: false, loading: PanelLoader })
 const CombinedStylingPanel = dynamic(() => import("./panels/combined-styling-panel").then(m => m.CombinedStylingPanel), { ssr: false, loading: PanelLoader })
 const AdvancedPanel = dynamic(() => import("./panels/advanced-panel").then(m => m.AdvancedPanel), { ssr: false, loading: PanelLoader })
 const DatasetsSlicesPanel = dynamic(() => import("./panels/datasets-slices-panel").then(m => m.DatasetsSlicesPanel), { ssr: false, loading: PanelLoader })
+const PointsPanel = dynamic(() => import("./panels/points-panel").then(m => m.PointsPanel), { ssr: false, loading: PanelLoader })
 const TemplatesPanel = dynamic(() => import("./panels/template-settings").then(m => m.TemplatesPanel), { ssr: false, loading: PanelLoader })
 const TemplateContentPanel = dynamic(() => import("./panels/template-settings").then(m => m.TemplateContentPanel), { ssr: false, loading: PanelLoader })
 const TemplateChartZonePanel = dynamic(() => import("./panels/template-panels/template-chart-zone-panel").then(m => m.TemplateChartZonePanel), { ssr: false, loading: PanelLoader })
@@ -160,13 +160,13 @@ export function ConfigPanel({ activeTab, onToggleSidebar, isSidebarCollapsed, on
       case "types_toggles":
         return <TypesTogglesPanel />
       case "datasets_slices":
-        return <DatasetsSlicesPanel />
-      case "datasets":
-        return <DatasetPanel />
+        return <DatasetsSlicesPanel showAppearanceTabs={false} />
+      case "points":
+        return <PointsPanel />
       case "design":
         return <CombinedStylingPanel initialTab="bg" />
       case "labels":
-        return <CombinedStylingPanel initialTab="labels" />
+        return <PointsPanel initialTab="labels" />
       case "styling":
         return <CombinedStylingPanel />
       case "axes":

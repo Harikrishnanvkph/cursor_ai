@@ -1,6 +1,5 @@
 
 import { ChartData, ChartTypeRegistry, ChartOptions, ChartDataset, ChartType } from "chart.js"
-import type { NormalizedPointMeta } from "./data-binding/binding-types"
 
 // Define our custom dataset properties
 export interface PointImageConfig {
@@ -125,6 +124,7 @@ export interface PatternConfig {
 
 interface CustomDatasetProperties {
     datasetColorMode?: 'single' | 'slice' | 'dataset'
+    borderColorMode?: 'auto' | 'manual'
     color?: string
     pointImages?: (string | null)[]
     pointImageConfig?: PointImageConfig[]
@@ -143,7 +143,6 @@ interface CustomDatasetProperties {
     groupId?: string  // Associates dataset with a specific group in grouped mode
     sliceLabels?: string[] // Per-dataset slice names
     pointIds?: string[] // Stable data point identities (persist across sort/filter/edit)
-    pointMetadata?: NormalizedPointMeta[] // Lightweight per-point structured metadata (AI/manual/CSV)
     chartType?: SupportedChartType // Chart type for this specific dataset (used in mixed mode)
     chartConfig?: ExtendedChartOptions // Per-dataset chart config (single mode: each dataset has its own settings)
     slicePatterns?: (PatternConfig | null)[]  // Per-slice pattern overlay configs
@@ -179,14 +178,6 @@ export interface ChartGroundingMeta {
         entity?: string
         value?: number
         unit?: string
-        subtitle?: string
-        organization?: string
-        domain?: string
-        countryCode?: string
-        wikiTitle?: string
-        url?: string
-        logo?: string
-        [key: string]: any
     }>
 }
 

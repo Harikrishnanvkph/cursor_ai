@@ -3,7 +3,6 @@
  */
 
 export type {
-  NormalizedPointMeta,
   NormalizedRecord,
   NormalizedDatasetStats,
   NormalizedDataset,
@@ -39,7 +38,6 @@ export {
   generatePointId,
   deterministicFallbackPointId,
   ensurePointIds,
-  sanitizePointMetadataEntry,
   reconcilePointIdentity,
   buildBindingContext,
   discoverBindableData,

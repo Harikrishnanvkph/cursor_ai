@@ -14,12 +14,14 @@ const PRESET_COLORS = [
 export const ChartBgColorPicker = memo(({ 
     className, 
     innerClassName, 
+    label,
     disabled, 
     variant = "button",
     tooltipSide = "bottom",
 }: { 
     className?: string, 
     innerClassName?: string, 
+    label?: string,
     disabled?: boolean, 
     variant?: "button" | "dropdown-item",
     tooltipSide?: "top" | "bottom",
@@ -147,16 +149,20 @@ export const ChartBgColorPicker = memo(({
                     <TooltipTrigger asChild>
                         <PopoverTrigger asChild>
                             <button
-                                className={className || "flex items-center justify-center p-1 rounded hover:bg-gray-100 transition-colors"}
+                                type="button"
+                                className={className || "flex items-center justify-center gap-1.5 px-2 py-1 rounded-lg border border-slate-200 bg-white/90 hover:bg-white transition-colors"}
                                 disabled={disabled}
                             >
                                 {isTransparent ? (
-                                    <Ban className={`${innerSizeClass} text-red-500`} />
+                                    <Ban className={`${innerSizeClass} text-red-500 shrink-0`} />
                                 ) : (
                                     <div
-                                        className={`${innerSizeClass} rounded shadow-sm border border-gray-300`}
+                                        className={`${innerSizeClass} rounded-full shadow-xs border border-slate-400/80 ring-1 ring-white/80 shrink-0`}
                                         style={{ backgroundColor: currentColor }}
                                     />
+                                )}
+                                {label && (
+                                    <span className="leading-none whitespace-nowrap">{label}</span>
                                 )}
                             </button>
                         </PopoverTrigger>

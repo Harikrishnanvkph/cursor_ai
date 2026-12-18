@@ -33,45 +33,178 @@ export function generateColorPalette(count: number): string[] {
     return [...baseColors, ...additionalColors]
 }
 
+// ──────────────────── Color Parsing Helpers ────────────────────
+
+interface ParsedRgb {
+    r: number
+    g: number
+    b: number
+    a?: number
+}
+
+function clampByte(n: number): number {
+    return Math.max(0, Math.min(255, Math.round(n)))
+}
+
+function rgbToHex(r: number, g: number, b: number): string {
+    return `#${clampByte(r).toString(16).padStart(2, '0')}${clampByte(g).toString(16).padStart(2, '0')}${clampByte(b).toString(16).padStart(2, '0')}`
+}
+
+function hslToRgb(h: number, sPercent: number, lPercent: number): [number, number, number] {
+    const hNorm = ((h % 360) + 360) % 360
+    const s = Math.max(0, Math.min(100, sPercent)) / 100
+    const l = Math.max(0, Math.min(100, lPercent)) / 100
+
+    const c = (1 - Math.abs(2 * l - 1)) * s
+    const x = c * (1 - Math.abs((hNorm / 60) % 2 - 1))
+    const m = l - c / 2
+
+    let r = 0, g = 0, b = 0
+    if (hNorm < 60) { r = c; g = x; b = 0 }
+    else if (hNorm < 120) { r = x; g = c; b = 0 }
+    else if (hNorm < 180) { r = 0; g = c; b = x }
+    else if (hNorm < 240) { r = 0; g = x; b = c }
+    else if (hNorm < 300) { r = x; g = 0; b = c }
+    else { r = c; g = 0; b = x }
+
+    return [
+        clampByte((r + m) * 255),
+        clampByte((g + m) * 255),
+        clampByte((b + m) * 255),
+    ]
+}
+
+function parseHexToRgb(hex: string): ParsedRgb | null {
+    const raw = hex.startsWith('#') ? hex.slice(1) : hex
+    if (!/^[0-9a-f]+$/i.test(raw)) return null
+
+    let rHex = '', gHex = '', bHex = '', aHex = ''
+    if (raw.length === 3 || raw.length === 4) {
+        rHex = raw[0] + raw[0]
+        gHex = raw[1] + raw[1]
+        bHex = raw[2] + raw[2]
+        if (raw.length === 4) aHex = raw[3] + raw[3]
+    } else if (raw.length === 6 || raw.length === 8) {
+        rHex = raw.slice(0, 2)
+        gHex = raw.slice(2, 4)
+        bHex = raw.slice(4, 6)
+        if (raw.length === 8) aHex = raw.slice(6, 8)
+    } else {
+        return null
+    }
+
+    const r = parseInt(rHex, 16)
+    const g = parseInt(gHex, 16)
+    const b = parseInt(bHex, 16)
+    if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return null
+
+    if (aHex) {
+        const a = parseInt(aHex, 16) / 255
+        return { r, g, b, a: Number.isNaN(a) ? 1 : a }
+    }
+    return { r, g, b }
+}
+
+function parseColorToRgb(color: string): ParsedRgb | null {
+    const trimmed = color.trim()
+    if (!trimmed) return null
+    if (trimmed.toLowerCase() === 'transparent') {
+        return { r: 0, g: 0, b: 0, a: 0 }
+    }
+
+    if (trimmed.startsWith('#')) {
+        return parseHexToRgb(trimmed)
+    }
+
+    const rgbMatch = trimmed.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/i)
+    if (rgbMatch) {
+        const r = parseFloat(rgbMatch[1])
+        const g = parseFloat(rgbMatch[2])
+        const b = parseFloat(rgbMatch[3])
+        if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return null
+        let a: number | undefined
+        if (rgbMatch[4] !== undefined) {
+            const rawA = rgbMatch[4]
+            a = rawA.endsWith('%') ? parseFloat(rawA) / 100 : parseFloat(rawA)
+            if (Number.isNaN(a)) a = 1
+        }
+        return { r: clampByte(r), g: clampByte(g), b: clampByte(b), a }
+    }
+
+    const hslMatch = trimmed.match(/^hsla?\(\s*([\d.+-]+)\s*,\s*([\d.]+)%\s*,\s*([\d.]+)%(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/i)
+    if (hslMatch) {
+        const h = parseFloat(hslMatch[1])
+        const s = parseFloat(hslMatch[2])
+        const l = parseFloat(hslMatch[3])
+        if (Number.isNaN(h) || Number.isNaN(s) || Number.isNaN(l)) return null
+        const [r, g, b] = hslToRgb(h, s, l)
+        let a: number | undefined
+        if (hslMatch[4] !== undefined) {
+            const rawA = hslMatch[4]
+            a = rawA.endsWith('%') ? parseFloat(rawA) / 100 : parseFloat(rawA)
+            if (Number.isNaN(a)) a = 1
+        }
+        return { r, g, b, a }
+    }
+
+    return null
+}
+
 // ──────────────────── Color Darkening ────────────────────
 
-/** Darken a color by a given percentage. Supports hex, rgba, rgb, and hsl. */
+/** Darken a color by a given percentage. Supports 3/4/6/8-digit hex, rgba, rgb, hsl/hsla, and 'transparent'. */
 export function darkenColor(color: string, percent: number): string {
-    // Handle HSL colors
-    if (color.startsWith("hsl")) {
-        const match = color.match(/hsl\((\d+),\s*(\d+)%,\s*(\d+)%\)/)
-        if (match) {
-            const [, h, s, l] = match
-            const newL = Math.max(0, Number.parseInt(l) - percent)
+    if (!color || typeof color !== 'string') return '#000000'
+    const trimmed = color.trim()
+    if (!trimmed) return color
+    if (trimmed.toLowerCase() === 'transparent') return 'transparent'
+
+    const safePercent = Number.isFinite(percent) ? percent : 0
+
+    // Handle HSL/HSLA colors
+    const hslMatch = trimmed.match(/^hsla?\(\s*([\d.+-]+)\s*,\s*([\d.]+)%\s*,\s*([\d.]+)%(?:\s*,\s*([\d.]+))?\s*\)$/i)
+    if (hslMatch) {
+        const h = parseFloat(hslMatch[1])
+        const s = parseFloat(hslMatch[2])
+        const l = parseFloat(hslMatch[3])
+        const a = hslMatch[4]
+        if (!Number.isNaN(h) && !Number.isNaN(s) && !Number.isNaN(l)) {
+            const newL = Math.max(0, Math.min(100, Math.round((l - safePercent) * 100) / 100))
+            if (a !== undefined) {
+                return `hsla(${h}, ${s}%, ${newL}%, ${a})`
+            }
             return `hsl(${h}, ${s}%, ${newL}%)`
         }
     }
 
-    // Handle hex colors
-    if (color.startsWith("#")) {
-        const hex = color.replace("#", "")
-        const r = parseInt(hex.substring(0, 2), 16)
-        const g = parseInt(hex.substring(2, 4), 16)
-        const b = parseInt(hex.substring(4, 6), 16)
-
-        const factor = 1 - percent / 100
-        const newR = Math.max(0, Math.round(r * factor))
-        const newG = Math.max(0, Math.round(g * factor))
-        const newB = Math.max(0, Math.round(b * factor))
-
-        return `#${newR.toString(16).padStart(2, '0')}${newG.toString(16).padStart(2, '0')}${newB.toString(16).padStart(2, '0')}`
+    // Handle hex colors (3, 4, 6, 8 digits)
+    if (trimmed.startsWith('#')) {
+        const parsed = parseHexToRgb(trimmed)
+        if (!parsed) return color
+        const factor = Math.max(0, 1 - safePercent / 100)
+        const hex = rgbToHex(parsed.r * factor, parsed.g * factor, parsed.b * factor)
+        const raw = trimmed.slice(1)
+        if (raw.length === 4) {
+            return `${hex}${raw[3]}${raw[3]}`
+        }
+        if (raw.length === 8) {
+            return `${hex}${raw.slice(6, 8)}`
+        }
+        return hex
     }
 
     // Handle rgba/rgb colors
-    if (color.startsWith("rgba") || color.startsWith("rgb")) {
-        const match = color.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/)
-        if (match) {
-            const [, r, g, b, a] = match
-            const factor = 1 - percent / 100
-            const newR = Math.max(0, Math.round(parseInt(r) * factor))
-            const newG = Math.max(0, Math.round(parseInt(g) * factor))
-            const newB = Math.max(0, Math.round(parseInt(b) * factor))
-
+    const rgbMatch = trimmed.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/i)
+    if (rgbMatch) {
+        const r = parseFloat(rgbMatch[1])
+        const g = parseFloat(rgbMatch[2])
+        const b = parseFloat(rgbMatch[3])
+        const a = rgbMatch[4]
+        if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b)) {
+            const factor = Math.max(0, 1 - safePercent / 100)
+            const newR = clampByte(r * factor)
+            const newG = clampByte(g * factor)
+            const newB = clampByte(b * factor)
             if (a !== undefined) {
                 return `rgba(${newR}, ${newG}, ${newB}, ${a})`
             }
@@ -84,45 +217,47 @@ export function darkenColor(color: string, percent: number): string {
 
 // ──────────────────── Color Conversion ────────────────────
 
-/** Convert an RGBA/RGB string to a hex string. Returns input if already hex. */
+/** Convert an RGBA/RGB/HSL/3-digit-hex string to a 6-digit hex string. */
 export function rgbaToHex(rgba: string): string {
-    if (rgba.startsWith('#')) return rgba
-
-    const match = rgba.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*[\d.]+)?\)/)
-    if (match) {
-        const [, r, g, b] = match
-        return `#${[r, g, b].map(x => {
-            const hex = parseInt(x).toString(16)
-            return hex.length === 1 ? '0' + hex : hex
-        }).join('')}`
+    if (!rgba || typeof rgba !== 'string') return '#3b82f6'
+    const trimmed = rgba.trim()
+    if (trimmed.toLowerCase() === 'transparent') return '#000000'
+    const parsed = parseColorToRgb(trimmed)
+    if (parsed) {
+        return rgbToHex(parsed.r, parsed.g, parsed.b)
     }
-
-    return rgba || '#3b82f6'
+    return trimmed || '#3b82f6'
 }
 
-/** Convert a hex color to rgba with a given alpha. */
+/** Convert a hex (3/4/6/8-digit), rgb, hsl, or 'transparent' color to rgba with a given alpha. */
 export function hexToRgba(hex: string, alpha: number): string {
-    const r = parseInt(hex.slice(1, 3), 16)
-    const g = parseInt(hex.slice(3, 5), 16)
-    const b = parseInt(hex.slice(5, 7), 16)
-    return `rgba(${r}, ${g}, ${b}, ${alpha})`
+    const safeAlpha = Number.isFinite(alpha) ? Math.max(0, Math.min(1, alpha)) : 1
+    if (!hex || typeof hex !== 'string') return `rgba(59, 130, 246, ${safeAlpha})`
+
+    const trimmed = hex.trim()
+    if (!trimmed) return `rgba(59, 130, 246, ${safeAlpha})`
+    if (trimmed.toLowerCase() === 'transparent') return 'rgba(0, 0, 0, 0)'
+
+    const parsed = parseColorToRgb(trimmed) || parseHexToRgb(trimmed)
+    if (!parsed) return `rgba(59, 130, 246, ${safeAlpha})`
+
+    return `rgba(${parsed.r}, ${parsed.g}, ${parsed.b}, ${safeAlpha})`
 }
 
 /**
- * Extract the hex color from any color format (rgba → hex, hex → hex).
- * Useful for feeding into `<input type="color">` which only accepts hex.
+ * Extract a valid 6-digit `#rrggbb` hex color from any color format (3/4/6/8-digit hex, rgb/rgba, hsl/hsla, 'transparent').
+ * Safe for `<input type="color">` which strictly requires `#rrggbb`.
  */
 export function getHexFromColor(color: string): string {
-    if (color.startsWith('rgba') || color.startsWith('rgb')) {
-        const match = color.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/)
-        if (match) {
-            const r = parseInt(match[1]).toString(16).padStart(2, '0')
-            const g = parseInt(match[2]).toString(16).padStart(2, '0')
-            const b = parseInt(match[3]).toString(16).padStart(2, '0')
-            return `#${r}${g}${b}`
-        }
+    if (!color || typeof color !== 'string') return '#000000'
+    const trimmed = color.trim()
+    if (!trimmed || trimmed.toLowerCase() === 'transparent') return '#000000'
+
+    const parsed = parseColorToRgb(trimmed)
+    if (parsed) {
+        return rgbToHex(parsed.r, parsed.g, parsed.b)
     }
-    return color
+    return '#000000'
 }
 
 /**
@@ -131,76 +266,28 @@ export function getHexFromColor(color: string): string {
  * Returns true if luminance < 0.5.
  */
 export function isDarkColor(color: string | null | undefined): boolean {
-    if (!color || color === 'transparent') return false
-    const hex = getHexFromColor(color)
-    if (!hex || !hex.startsWith('#')) return false
-    const clean = hex.replace('#', '')
-    if (clean.length === 3) {
-        const r = parseInt(clean[0] + clean[0], 16)
-        const g = parseInt(clean[1] + clean[1], 16)
-        const b = parseInt(clean[2] + clean[2], 16)
-        const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
-        return lum < 0.5
-    }
-    if (clean.length >= 6) {
-        const r = parseInt(clean.substring(0, 2), 16)
-        const g = parseInt(clean.substring(2, 4), 16)
-        const b = parseInt(clean.substring(4, 6), 16)
-        const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
-        return lum < 0.5
-    }
-    return false
+    if (!color || color.trim().toLowerCase() === 'transparent') return false
+    const parsed = parseColorToRgb(color)
+    if (!parsed) return false
+    const lum = (0.2126 * parsed.r + 0.7152 * parsed.g + 0.0722 * parsed.b) / 255
+    return lum < 0.5
 }
 
 // ──────────────────── Opacity ────────────────────
 
-/** Apply opacity to any color format (hex, rgba, rgb, hsl). */
+/** Apply opacity to any color format (hex, rgba, rgb, hsl, 'transparent'). */
 export function applyOpacityToColor(color: string | undefined, opacityPercent: number): string {
-    if (!color) return 'rgba(59, 130, 246, 1)' // Default blue
+    if (!color || typeof color !== 'string') return 'rgba(59, 130, 246, 1)' // Default blue
+    const trimmed = color.trim()
+    if (!trimmed) return 'rgba(59, 130, 246, 1)'
+    if (trimmed.toLowerCase() === 'transparent') return 'transparent'
 
-    const alpha = opacityPercent / 100
+    const safePercent = Number.isFinite(opacityPercent) ? Math.max(0, Math.min(100, opacityPercent)) : 100
+    const alpha = safePercent / 100
 
-    // Handle hex colors
-    if (color.startsWith('#')) {
-        return hexToRgba(color, alpha)
-    }
-
-    // Handle rgba colors - replace the alpha value
-    if (color.startsWith('rgba')) {
-        return color.replace(/rgba?\((\d+),\s*(\d+),\s*(\d+),\s*[\d.]+\)/, `rgba($1, $2, $3, ${alpha})`)
-    }
-
-    // Handle rgb colors - convert to rgba
-    if (color.startsWith('rgb')) {
-        return color.replace(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/, `rgba($1, $2, $3, ${alpha})`)
-    }
-
-    // Handle hsl colors - convert to rgba
-    if (color.startsWith('hsl')) {
-        const match = color.match(/hsl\((\d+),\s*(\d+)%,\s*(\d+)%\)/)
-        if (match) {
-            const h = parseInt(match[1])
-            const s = parseInt(match[2]) / 100
-            const l = parseInt(match[3]) / 100
-
-            const c = (1 - Math.abs(2 * l - 1)) * s
-            const x = c * (1 - Math.abs((h / 60) % 2 - 1))
-            const m = l - c / 2
-
-            let r = 0, g = 0, b = 0
-            if (h < 60) { r = c; g = x; b = 0 }
-            else if (h < 120) { r = x; g = c; b = 0 }
-            else if (h < 180) { r = 0; g = c; b = x }
-            else if (h < 240) { r = 0; g = x; b = c }
-            else if (h < 300) { r = x; g = 0; b = c }
-            else { r = c; g = 0; b = x }
-
-            const red = Math.round((r + m) * 255)
-            const green = Math.round((g + m) * 255)
-            const blue = Math.round((b + m) * 255)
-
-            return `rgba(${red}, ${green}, ${blue}, ${alpha})`
-        }
+    const parsed = parseColorToRgb(trimmed)
+    if (parsed) {
+        return `rgba(${parsed.r}, ${parsed.g}, ${parsed.b}, ${alpha})`
     }
 
     return color

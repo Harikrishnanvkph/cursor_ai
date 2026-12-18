@@ -5,16 +5,13 @@ import { useShallow } from "zustand/react/shallow"
 import {
   Palette,
   Sparkles,
-  Camera,
-  RotateCcw,
   Hand,
   ScanSearch,
   ZoomIn,
-  ZoomOut,
+  ChevronDown,
   RulerDimensionLine,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { Slider } from "@/components/ui/slider"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -28,11 +25,9 @@ import { useTemplateStore } from "@/lib/template-store"
 import { useFormatGalleryStore } from "@/lib/stores/format-gallery-store"
 import { useChartStyleStore } from "@/lib/stores/chart-style-store"
 import { useLoupeStore } from "@/lib/stores/loupe-store"
-import { useSnapStateStore } from "@/lib/stores/snap-state-store"
 import { useUIStore } from "@/lib/stores/ui-store"
 import { parseDimension } from "@/lib/utils/dimension-utils"
 import { isDarkColor } from "@/lib/utils/color-utils"
-import { toast } from "sonner"
 import type { useZoomPan } from "@/lib/hooks/use-zoom-pan"
 
 interface ModernWorkspaceBottomBarProps {
@@ -109,10 +104,6 @@ export const ModernWorkspaceBottomBar = memo(function ModernWorkspaceBottomBar({
       toggleContentBank: s.toggleContentBank,
     }))
   )
-
-  const hasSnap = useSnapStateStore(s => !!s.snapState)
-  const captureCurrentState = useSnapStateStore(s => s.captureCurrentState)
-  const restoreSnapState = useSnapStateStore(s => s.restoreSnapState)
 
   const canvasBgType = useUIStore(s => s.canvasBgType)
   const canvasBgColor = useUIStore(s => s.canvasBgColor)
@@ -197,18 +188,6 @@ export const ModernWorkspaceBottomBar = memo(function ModernWorkspaceBottomBar({
     setLeftSidebarCollapsed(false)
   }
 
-  const handleSnapState = () => {
-    captureCurrentState("manual", null, "Manual Snapshot")
-  }
-
-  const handleResetState = () => {
-    if (!hasSnap) return
-    const success = restoreSnapState()
-    if (!success) {
-      toast.error("Failed to restore snap state.")
-    }
-  }
-
   return (
     <div
       className={cn(
@@ -286,50 +265,18 @@ export const ModernWorkspaceBottomBar = memo(function ModernWorkspaceBottomBar({
         <ChartBgColorPicker
           variant="button"
           tooltipSide="top"
-          innerClassName="w-4 h-4 rounded-[3px]"
+          label="Bg"
+          innerClassName="w-3.5 h-3.5 rounded-full"
           className={cn(
-            "h-7 px-2 rounded-lg border flex items-center justify-center transition-colors cursor-pointer outline-none",
+            "h-7 px-2.5 rounded-lg border text-xs font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer outline-none",
             isDark
-              ? "border-transparent text-white hover:border-white/30 hover:bg-white/10"
-              : "border-transparent text-slate-700 hover:border-slate-300 hover:bg-black/5"
+              ? "border-white/20 bg-white/10 text-white hover:border-white/35 hover:bg-white/20"
+              : "border-slate-200/90 bg-white/90 text-slate-700 hover:border-slate-300 hover:bg-white shadow-2xs"
           )}
         />
-
-        {/* Snap & Reset State */}
-        <button
-          type="button"
-          onClick={handleSnapState}
-          className={cn(
-            "h-7 px-2 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer outline-none",
-            isDark
-              ? "border-transparent text-white/90 hover:border-white/30 hover:bg-white/10 hover:text-white"
-              : "border-transparent text-slate-700 hover:border-slate-300 hover:bg-black/5 hover:text-slate-900"
-          )}
-          title="Saves current state as snapshot baseline"
-        >
-          <Camera className={cn("w-4 h-4 shrink-0", isDark ? "text-indigo-300" : "text-indigo-500")} strokeWidth={1.8} />
-          <span className={effectiveSidebarCollapsed ? "hidden md:inline" : "hidden xl:inline"}>Snap</span>
-        </button>
-
-        {hasSnap && (
-          <button
-            type="button"
-            onClick={handleResetState}
-            className={cn(
-              "h-7 px-2 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer outline-none",
-              isDark
-                ? "border-transparent text-amber-300 hover:border-amber-400/40 hover:bg-amber-500/10 hover:text-amber-200"
-                : "border-transparent text-slate-700 hover:border-amber-300 hover:bg-amber-50 hover:text-amber-700"
-            )}
-            title="Restore saved baseline snapshot"
-          >
-            <RotateCcw className={cn("w-4 h-4 shrink-0", isDark ? "text-amber-400" : "text-amber-500")} strokeWidth={1.8} />
-            <span className={effectiveSidebarCollapsed ? "hidden md:inline" : "hidden xl:inline"}>Reset</span>
-          </button>
-        )}
       </div>
 
-      {/* Right Cluster: Dimensions, Pan, Loupe, Zoom Slider & Percentage */}
+      {/* Right Cluster: Dimensions, Pan, Loupe & Compact Zoom Trigger */}
       <div className="flex items-center gap-1.5 flex-shrink-0">
         {/* Dimensions Badge */}
         <button
@@ -389,89 +336,50 @@ export const ModernWorkspaceBottomBar = memo(function ModernWorkspaceBottomBar({
           </button>
         </div>
 
-        {/* Zoom Out, Slider, Zoom In, Zoom % Menu */}
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={zoomPan.handleZoomOut}
-            className={cn(
-              "h-7 w-7 rounded-lg border flex items-center justify-center transition-colors cursor-pointer outline-none",
-              isDark
-                ? "border-transparent text-white/80 hover:border-white/30 hover:bg-white/10 hover:text-white"
-                : "border-transparent text-slate-700 hover:border-slate-300 hover:bg-black/5 hover:text-slate-900"
-            )}
-            title="Zoom Out"
-            aria-label="Zoom Out"
-          >
-            <ZoomOut className="w-4 h-4" strokeWidth={1.8} />
-          </button>
-
-          <div className={cn(effectiveSidebarCollapsed ? "hidden sm:flex" : "hidden lg:flex", "items-center w-24 lg:w-28 px-1")}>
-            <Slider
-              min={0}
-              max={ZOOM_VALUES.length - 1}
-              step={1}
-              value={[closestIndex]}
-              onValueChange={handleSliderChange}
+        {/* Zoom Icon + Percentage -> Zoom Popup */}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
               className={cn(
-                "cursor-pointer [&>span:first-child]:h-1.5 [&_[role=slider]]:h-4 [&_[role=slider]]:w-4 [&_[role=slider]]:shadow-sm",
+                "h-7 px-2.5 rounded-lg border text-xs font-semibold tabular-nums flex items-center gap-1.5 transition-colors cursor-pointer outline-none",
                 isDark
-                  ? "[&>span:first-child]:bg-white/20 [&>span:first-child>span]:bg-indigo-400 [&_[role=slider]]:border-indigo-400 [&_[role=slider]]:bg-white"
-                  : "[&>span:first-child]:bg-black/10 [&>span:first-child>span]:bg-indigo-600 [&_[role=slider]]:border-indigo-600 [&_[role=slider]]:bg-white"
+                  ? "border-white/15 bg-white/10 text-white hover:border-white/30 hover:bg-white/15"
+                  : "border-slate-200/80 bg-white/80 text-slate-700 hover:border-slate-300 hover:bg-white shadow-2xs"
               )}
-              aria-label="Zoom level"
-            />
-          </div>
-
-          <button
-            type="button"
-            onClick={zoomPan.handleZoomIn}
-            className={cn(
-              "h-7 w-7 rounded-lg border flex items-center justify-center transition-colors cursor-pointer outline-none",
-              isDark
-                ? "border-transparent text-white/80 hover:border-white/30 hover:bg-white/10 hover:text-white"
-                : "border-transparent text-slate-700 hover:border-slate-300 hover:bg-black/5 hover:text-slate-900"
-            )}
-            title="Zoom In"
-            aria-label="Zoom In"
-          >
-            <ZoomIn className="w-4 h-4" strokeWidth={1.8} />
-          </button>
-
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                className={cn(
-                  "h-7 min-w-[50px] px-2 rounded-lg border text-xs font-semibold tabular-nums transition-colors cursor-pointer outline-none text-center",
-                  isDark
-                    ? "border-transparent text-white hover:border-white/30 hover:bg-white/10"
-                    : "border-transparent text-slate-700 hover:border-slate-300 hover:bg-black/5"
-                )}
-                title="Zoom presets"
-              >
-                {currentZoomPct}%
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="end"
-              side="top"
-              className="w-56 p-2 z-[110]"
-              onClick={e => e.stopPropagation()}
+              title={`Zoom (${currentZoomPct}%) · Click to adjust`}
+              aria-label={`Zoom ${currentZoomPct}%`}
             >
-              <ZoomMenuContent
-                currentZoomPct={currentZoomPct}
-                closestIndex={closestIndex}
-                onSliderChange={handleSliderChange}
-                onResetZoom={handleResetZoom}
-                onFullDimension={applyFullDimension}
-                hasFullDimension={!!(activeDims.width && activeDims.height)}
-                onZoomIn={zoomPan.handleZoomIn}
-                onZoomOut={zoomPan.handleZoomOut}
+              <ZoomIn
+                className={cn("w-3.5 h-3.5 shrink-0", isDark ? "text-indigo-300" : "text-indigo-600")}
+                strokeWidth={2}
               />
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
+              <span>{currentZoomPct}%</span>
+              <ChevronDown
+                className={cn("w-3 h-3 shrink-0 opacity-70", isDark ? "text-white/70" : "text-slate-400")}
+                strokeWidth={2}
+              />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="end"
+            side="top"
+            sideOffset={8}
+            className="w-64 p-2.5 z-[110] rounded-xl border border-slate-200 bg-white shadow-xl"
+            onClick={e => e.stopPropagation()}
+          >
+            <ZoomMenuContent
+              currentZoomPct={currentZoomPct}
+              closestIndex={closestIndex}
+              onSliderChange={handleSliderChange}
+              onResetZoom={handleResetZoom}
+              onFullDimension={applyFullDimension}
+              hasFullDimension={!!(activeDims.width && activeDims.height)}
+              onZoomIn={zoomPan.handleZoomIn}
+              onZoomOut={zoomPan.handleZoomOut}
+            />
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
     </div>
   )

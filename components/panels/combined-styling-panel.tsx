@@ -4,13 +4,14 @@ import React, { useState, useEffect } from "react"
 import { useChartStore } from "@/lib/chart-store"
 import { useChartActions } from "@/lib/hooks/use-chart-actions"
 import { setNestedProperty } from "@/lib/utils"
-import { Layers, Type, Activity, Palette, Tag } from "lucide-react"
+import { Layers, Type, Activity, Palette } from "lucide-react"
 
 import { BackgroundTab } from "./design-settings/background-tab"
 import { TitleTab } from "./design-settings/title-tab"
 import { LegendTab } from "./design-settings/legend-tab"
-import { LabelsPanel } from "./labels-panel"
+import { StylingTab } from "./design-settings/styling-tab"
 import { GroupedSettingsFilter } from "./grouped-settings-filter"
+import { useEditorSidebarContext } from "@/components/editor/editor-sidebar-context"
 import { useIsModernPanel, MODERN_PANEL_UI } from "@/components/editor/modern-panel-context"
 import { cn } from "@/lib/utils"
 import { useShallow } from "zustand/react/shallow"
@@ -19,41 +20,74 @@ interface CombinedStylingPanelProps {
     initialTab?: string
 }
 
+const VALID_STYLING_TABS = ["bg", "title", "legend", "styling"] as const
+type StylingSubTab = (typeof VALID_STYLING_TABS)[number]
+
+function isValidStylingTab(tab?: string | null): tab is StylingSubTab {
+    return Boolean(tab && (VALID_STYLING_TABS as readonly string[]).includes(tab))
+}
+
 // Persist the user's active sub-tab across sidebar switches
-let lastActiveTab: string = "bg"
+let lastActiveTab: StylingSubTab = "bg"
 
 export function CombinedStylingPanel({ initialTab }: CombinedStylingPanelProps) {
     const isModern = useIsModernPanel()
-    const { chartConfig, chartType } = useChartStore(useShallow((s) => ({ chartConfig: s.chartConfig, chartType: s.chartType })))
-    const { updateChartConfig } = useChartActions()
-    const [activeTab, setActiveTab] = useState(() => initialTab || lastActiveTab || "bg")
+    const { chartConfig, chartData, chartType } = useChartStore(
+        useShallow((s) => ({ chartConfig: s.chartConfig, chartData: s.chartData, chartType: s.chartType }))
+    )
+    const { updateChartConfig, updateDataset } = useChartActions()
+    const { pendingSubTab, clearPendingSubTab } = useEditorSidebarContext()
+
+    const [activeTab, setActiveTab] = useState<StylingSubTab>(() => {
+        if (pendingSubTab?.tab === "styling" && isValidStylingTab(pendingSubTab.subTab)) {
+            lastActiveTab = pendingSubTab.subTab
+            return pendingSubTab.subTab
+        }
+        if (isValidStylingTab(initialTab)) {
+            lastActiveTab = initialTab
+            return initialTab
+        }
+        if (!isValidStylingTab(lastActiveTab)) {
+            lastActiveTab = "bg"
+        }
+        return lastActiveTab
+    })
     const prevInitialTabRef = React.useRef(initialTab)
 
     // Synchronize ONLY when initialTab prop explicitly changes from parent
     useEffect(() => {
-        if (initialTab && initialTab !== prevInitialTabRef.current) {
+        if (initialTab !== prevInitialTabRef.current) {
             prevInitialTabRef.current = initialTab
-            setActiveTab(initialTab)
-            lastActiveTab = initialTab
+            if (initialTab) {
+                const resolved: StylingSubTab = isValidStylingTab(initialTab) ? initialTab : "bg"
+                setActiveTab(resolved)
+                lastActiveTab = resolved
+            }
         }
     }, [initialTab])
 
+    // Honor pending sub-tab routing requests (e.g., Waterfall "Go to Styling" CTA)
+    useEffect(() => {
+        if (pendingSubTab?.tab === "styling") {
+            if (isValidStylingTab(pendingSubTab.subTab)) {
+                setActiveTab(pendingSubTab.subTab)
+                lastActiveTab = pendingSubTab.subTab
+            }
+            clearPendingSubTab()
+        }
+    }, [pendingSubTab, clearPendingSubTab])
+
     const handleSelectTab = (tabId: string) => {
-        setActiveTab(tabId)
-        lastActiveTab = tabId
+        const resolved: StylingSubTab = isValidStylingTab(tabId) ? tabId : "bg"
+        setActiveTab(resolved)
+        lastActiveTab = resolved
     }
 
-    // Ensure labels tab is reset when switching to timeline series
-    useEffect(() => {
-        if (chartType === 'timeline' && activeTab === 'labels') {
-            handleSelectTab('styling')
-        }
-    }, [chartType, activeTab])
-
     const applyConfigUpdates = (updates: { path: string; value: any }[]) => {
-        let newConfig = { ...chartConfig }
+        const currentConfig = useChartStore.getState().getActiveChartConfig()
+        let newConfig = { ...currentConfig }
         updates.forEach(({ path, value }) => {
-            newConfig = setNestedProperty(newConfig, path, value);
+            newConfig = setNestedProperty(newConfig, path, value)
         })
         updateChartConfig(newConfig)
     }
@@ -62,17 +96,22 @@ export function CombinedStylingPanel({ initialTab }: CombinedStylingPanelProps) 
         applyConfigUpdates([{ path, value }])
     }
 
+    const handleUpdateDataset = (datasetIndex: number, property: string, value: any) => {
+        updateDataset(datasetIndex, { [property]: value })
+    }
+
     const tabs = [
         { id: "bg", label: "Bg", icon: Layers },
         { id: "title", label: "Title", icon: Type },
         { id: "legend", label: "Legend", icon: Activity },
         { id: "styling", label: "Styling", icon: Palette },
-        { id: "labels", label: "Labels", icon: Tag },
-    ].filter(tab => chartType !== 'timeline' || tab.id !== 'labels')
+    ]
+
+    const safeActiveTab: StylingSubTab = isValidStylingTab(activeTab) ? activeTab : "bg"
 
     return (
         <div className={isModern ? "space-y-3.5" : "space-y-4"}>
-            {/* Flat 5-tab bar */}
+            {/* Flat 4-tab bar */}
             <div
                 className={
                     isModern
@@ -82,7 +121,7 @@ export function CombinedStylingPanel({ initialTab }: CombinedStylingPanelProps) 
             >
                 {tabs.map((tab) => {
                     const Icon = tab.icon
-                    const isActive = activeTab === tab.id
+                    const isActive = safeActiveTab === tab.id
                     return (
                         <button
                             key={tab.id}
@@ -116,19 +155,19 @@ export function CombinedStylingPanel({ initialTab }: CombinedStylingPanelProps) 
 
             {/* Tab Panels */}
             <div className={isModern ? "mt-3" : "mt-4 animate-in fade-in duration-200"}>
-                {activeTab === "bg" && (
+                {safeActiveTab === "bg" && (
                     <BackgroundTab
                         chartConfig={chartConfig}
                         handleConfigUpdate={handleConfigUpdate}
                     />
                 )}
-                {activeTab === "title" && (
+                {safeActiveTab === "title" && (
                     <TitleTab
                         chartConfig={chartConfig}
                         handleConfigUpdate={handleConfigUpdate}
                     />
                 )}
-                {activeTab === "legend" && (
+                {safeActiveTab === "legend" && (
                     <LegendTab
                         chartConfig={chartConfig}
                         chartType={chartType}
@@ -136,16 +175,16 @@ export function CombinedStylingPanel({ initialTab }: CombinedStylingPanelProps) 
                         handleConfigUpdate={handleConfigUpdate}
                     />
                 )}
-                {activeTab === "styling" && (
+                {safeActiveTab === "styling" && (
                     <div className="space-y-4">
                         <GroupedSettingsFilter />
-                        <LabelsPanel mode="styling" />
-                    </div>
-                )}
-                {activeTab === "labels" && (
-                    <div className="space-y-4">
-                        <GroupedSettingsFilter />
-                        <LabelsPanel mode="labels" />
+                        <StylingTab
+                            chartData={chartData}
+                            chartConfig={chartConfig}
+                            chartType={chartType as any}
+                            handleUpdateDataset={handleUpdateDataset}
+                            handleConfigUpdate={handleConfigUpdate}
+                        />
                     </div>
                 )}
             </div>

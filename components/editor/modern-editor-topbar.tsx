@@ -17,8 +17,8 @@ import {
   ImageIcon,
   FileCode,
   FileText,
-  BarChart2,
-  Layers,
+  Camera,
+  RotateCcw,
   CloudCheck,
   Trash2,
   Share2,
@@ -47,8 +47,10 @@ import { useChartStore } from "@/lib/chart-store"
 import { useTemplateStore } from "@/lib/template-store"
 import { useFormatGalleryStore, ensureDefaultFormatSelected } from "@/lib/stores/format-gallery-store"
 import { useChartStyleStore } from "@/lib/stores/chart-style-store"
+import { useSnapStateStore } from "@/lib/stores/snap-state-store"
 import { useUIStore } from "@/lib/stores/ui-store"
 import { dataService } from "@/lib/data-service"
+import { toast } from "sonner"
 import type { useZoomPan } from "@/lib/hooks/use-zoom-pan"
 import type { useChartRename } from "@/lib/hooks/use-chart-rename"
 import type { useChartExport } from "@/lib/hooks/use-chart-export"
@@ -120,6 +122,10 @@ export const ModernEditorTopBar = memo(function ModernEditorTopBar({
   const { undo: temporalUndo, redo: temporalRedo, pastStates, futureStates } = useStore(useChartStore.temporal)
   const canUndo = pastStates.length > 0
   const canRedo = futureStates.length > 0
+
+  const hasSnap = useSnapStateStore(s => !!s.snapState)
+  const captureCurrentState = useSnapStateStore(s => s.captureCurrentState)
+  const restoreSnapState = useSnapStateStore(s => s.restoreSnapState)
 
   const [publishDialogOpen, setPublishDialogOpen] = useState(false)
 
@@ -360,7 +366,7 @@ export const ModernEditorTopBar = memo(function ModernEditorTopBar({
           </>
         )}
 
-        {/* Add Dataset / Group (Editor when active) or New Chat (AI Chat always visible) */}
+        {/* Add Chart / Group (Editor when active) or New Chat (AI Chat always visible) */}
         {activeApp === "aichat" ? (
           <button
             type="button"
@@ -375,41 +381,19 @@ export const ModernEditorTopBar = memo(function ModernEditorTopBar({
             <span>New Chat</span>
           </button>
         ) : hasActiveChart ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                disabled={!hasJSON}
-                className="hidden lg:inline-flex h-8 px-2.5 flex-shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-slate-700 font-medium text-xs transition-colors duration-150 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-                title={!hasJSON ? "Create a chart first to add datasets or groups" : "Add Single or Grouped Chart"}
-              >
-                <SquarePen className="w-3.5 h-3.5 text-slate-600 shrink-0" strokeWidth={1.8} />
-                <span>Add</span>
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-52 z-50 bg-white border border-slate-200 shadow-lg rounded-xl p-1.5">
-              <DropdownMenuItem
-                onClick={() => window.dispatchEvent(new CustomEvent("openAddDatasetModal"))}
-                className="flex items-center gap-2.5 px-2.5 py-2 text-xs cursor-pointer font-medium hover:bg-slate-50 rounded-lg text-slate-700"
-              >
-                <BarChart2 className="h-4 w-4 text-indigo-600 shrink-0" strokeWidth={1.8} />
-                <div className="flex flex-col">
-                  <span className="font-semibold text-slate-800">Single Chart</span>
-                  <span className="text-[11px] text-slate-500">Add dataset to chart</span>
-                </div>
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={() => window.dispatchEvent(new CustomEvent("openNewGroupModal"))}
-                className="flex items-center gap-2.5 px-2.5 py-2 text-xs cursor-pointer font-medium hover:bg-slate-50 rounded-lg text-slate-700"
-              >
-                <Layers className="h-4 w-4 text-violet-600 shrink-0" strokeWidth={1.8} />
-                <div className="flex flex-col">
-                  <span className="font-semibold text-slate-800">Grouped Chart</span>
-                  <span className="text-[11px] text-slate-500">Create a new chart group</span>
-                </div>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <button
+            type="button"
+            onClick={() => {
+              const mode = useChartStore.getState().chartMode
+              window.dispatchEvent(new CustomEvent(mode === "grouped" ? "openNewGroupModal" : "openAddDatasetModal"))
+            }}
+            disabled={!hasJSON}
+            className="hidden lg:inline-flex h-8 px-2.5 flex-shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-slate-700 font-medium text-xs transition-colors duration-150 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+            title={!hasJSON ? "Create a chart first to add datasets or groups" : "Add Single or Grouped Chart"}
+          >
+            <SquarePen className="w-3.5 h-3.5 text-slate-600 shrink-0" strokeWidth={1.8} />
+            <span>Add</span>
+          </button>
         ) : null}
 
         {hasActiveChart && (
@@ -665,7 +649,7 @@ export const ModernEditorTopBar = memo(function ModernEditorTopBar({
           </DropdownMenuTrigger>
           <DropdownMenuContent
             align="end"
-            className="w-56 p-1.5 z-[100] rounded-xl bg-white border border-slate-200 shadow-lg"
+            className="w-60 p-1.5 z-[100] rounded-xl bg-white border border-slate-200 shadow-lg"
           >
             {/* Compact-screen Add / New Chat actions (hidden on lg+ where main button is visible) */}
             <div className="lg:hidden">
@@ -683,21 +667,17 @@ export const ModernEditorTopBar = memo(function ModernEditorTopBar({
               ) : (
                 <>
                   <div className="px-2 py-1 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
-                    Add to Workspace
+                    Workspace
                   </div>
                   <DropdownMenuItem
-                    onClick={() => window.dispatchEvent(new CustomEvent("openAddDatasetModal"))}
+                    onClick={() => {
+                      const mode = useChartStore.getState().chartMode
+                      window.dispatchEvent(new CustomEvent(mode === "grouped" ? "openNewGroupModal" : "openAddDatasetModal"))
+                    }}
                     className="flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium cursor-pointer rounded-lg text-slate-700 hover:bg-slate-50"
                   >
-                    <BarChart2 className="h-4 w-4 text-indigo-600 shrink-0" strokeWidth={1.8} />
-                    <span>Add Single Chart</span>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => window.dispatchEvent(new CustomEvent("openNewGroupModal"))}
-                    className="flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium cursor-pointer rounded-lg text-slate-700 hover:bg-slate-50"
-                  >
-                    <Layers className="h-4 w-4 text-violet-600 shrink-0" strokeWidth={1.8} />
-                    <span>Add Grouped Chart</span>
+                    <SquarePen className="h-4 w-4 text-indigo-600 shrink-0" strokeWidth={1.8} />
+                    <span>Add Chart / Group</span>
                   </DropdownMenuItem>
                   <DropdownMenuSeparator className="my-1 bg-slate-100" />
                 </>
@@ -728,6 +708,43 @@ export const ModernEditorTopBar = memo(function ModernEditorTopBar({
             >
               <ExternalLink className="h-3.5 w-3.5 text-slate-500 shrink-0" strokeWidth={1.8} />
               <span>Open Share Link</span>
+            </DropdownMenuItem>
+
+            {/* State Management (Snap / Reset) */}
+            <DropdownMenuSeparator className="my-1 bg-slate-100" />
+            <div className="px-2 py-1 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+              State Management
+            </div>
+            <DropdownMenuItem
+              disabled={!hasData}
+              onClick={() => captureCurrentState("manual", null, "Manual Snapshot")}
+              className="flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium cursor-pointer rounded-lg text-slate-700 hover:bg-slate-50"
+              title="Saves current state as snapshot baseline"
+            >
+              <Camera className="h-3.5 w-3.5 text-indigo-500 shrink-0" strokeWidth={1.8} />
+              <div className="flex flex-col">
+                <span>Snap</span>
+                <span className="text-[10px] text-slate-400 font-normal">Save baseline snapshot</span>
+              </div>
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={!hasData || !hasSnap}
+              onClick={() => {
+                const success = restoreSnapState()
+                if (!success) {
+                  toast.error("Failed to restore snap state.")
+                }
+              }}
+              className="flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium cursor-pointer rounded-lg text-slate-700 hover:bg-amber-50/70"
+              title="Restore saved baseline snapshot"
+            >
+              <RotateCcw className="h-3.5 w-3.5 text-amber-500 shrink-0" strokeWidth={1.8} />
+              <div className="flex flex-col">
+                <span>Reset</span>
+                <span className="text-[10px] text-slate-400 font-normal">
+                  {hasSnap ? "Restore baseline snapshot" : "No baseline snapshot"}
+                </span>
+              </div>
             </DropdownMenuItem>
 
             {/* Admin-only Style Preset publishing */}

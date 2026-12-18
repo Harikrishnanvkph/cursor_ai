@@ -13,10 +13,9 @@ import { useChartStore } from "@/lib/chart-store"
 import { useChartActions } from "@/lib/hooks/use-chart-actions"
 import { Info } from "lucide-react"
 import { PiePanel } from "./pie-panel"
-import { PolarAreaPanel } from "./polar-area-panel"
-import { setNestedProperty } from "@/lib/utils"
-import { useGroupedSettingsTarget, GroupedSettingsFilter } from "./grouped-settings-filter"
-import { SliceSettingsFilter } from "./slice-settings-filter"
+import { setNestedProperty, cn } from "@/lib/utils"
+import { useIsModernPanel, MODERN_PANEL_UI } from "@/components/editor/modern-panel-context"
+import { useGroupedSettingsTarget } from "./grouped-settings-filter"
 import { StylingTab } from "./design-settings/styling-tab"
 import { useUIStore } from "@/lib/stores/ui-store"
 import { FontSettingSection } from "@/components/ui/font-setting-section"
@@ -32,6 +31,7 @@ interface LabelsPanelProps {
 }
 
 export function LabelsPanel({ mode = 'labels' }: LabelsPanelProps) {
+    const isModern = useIsModernPanel()
     const { chartConfig, chartData, chartMode, chartType } = useChartStore(useShallow((s) => ({ chartConfig: s.chartConfig, chartData: s.chartData, chartMode: s.chartMode, chartType: s.chartType })))
     const { updateChartConfig, updateDataset } = useChartActions()
     const { targetIndices, isAllDatasets } = useGroupedSettingsTarget()
@@ -51,18 +51,20 @@ export function LabelsPanel({ mode = 'labels' }: LabelsPanelProps) {
         
         if (isSliceMode) {
             // Per-slice override: store only the changed property in sliceLabelOverrides
-            const dsIndex = targetIndices[0] ?? activeDatasetIndex
-            const ds = chartData.datasets[dsIndex]
-            if (!ds) return
-            const overrides = { ...((ds as any).sliceLabelOverrides || {}) }
-            const sliceOverride = { ...(overrides[settingsSliceIndex] || {}) }
-            sliceOverride[path] = value
-            if (isAnchorUpdate) {
-                delete sliceOverride.x;
-                delete sliceOverride.y;
-            }
-            overrides[settingsSliceIndex] = sliceOverride
-            updateDataset(dsIndex, { sliceLabelOverrides: overrides })
+            const indices = targetIndices.length > 0 ? targetIndices : [activeDatasetIndex]
+            indices.forEach((dsIndex: number) => {
+                const ds = chartData.datasets[dsIndex]
+                if (!ds) return
+                const overrides = { ...((ds as any).sliceLabelOverrides || {}) }
+                const sliceOverride = { ...(overrides[settingsSliceIndex] || {}) }
+                sliceOverride[path] = value
+                if (isAnchorUpdate) {
+                    delete sliceOverride.x;
+                    delete sliceOverride.y;
+                }
+                overrides[settingsSliceIndex] = sliceOverride
+                updateDataset(dsIndex, { sliceLabelOverrides: overrides })
+            })
         } else if (!applyToAll) {
             targetIndices.forEach((index: number) => {
                 const ds = chartData.datasets[index];
@@ -77,7 +79,8 @@ export function LabelsPanel({ mode = 'labels' }: LabelsPanelProps) {
             });
         } else {
             const fullPath = `plugins.customLabelsConfig.${path}`;
-            let newConfig = setNestedProperty(chartConfig, fullPath, value);
+            const currentConfig = useChartStore.getState().getActiveChartConfig();
+            let newConfig = setNestedProperty(currentConfig, fullPath, value);
             if (isAnchorUpdate && newConfig.plugins?.customLabelsConfig) {
                 newConfig.plugins.customLabelsConfig.x = undefined;
                 newConfig.plugins.customLabelsConfig.y = undefined;
@@ -119,7 +122,8 @@ export function LabelsPanel({ mode = 'labels' }: LabelsPanelProps) {
 
     // Helper to update general chartConfig (for Legend settings)
     const handleConfigUpdate = (path: string, value: any) => {
-        const newConfig = setNestedProperty(chartConfig, path, value);
+        const currentConfig = useChartStore.getState().getActiveChartConfig();
+        const newConfig = setNestedProperty(currentConfig, path, value);
         updateChartConfig(newConfig);
     };
 
@@ -129,7 +133,8 @@ export function LabelsPanel({ mode = 'labels' }: LabelsPanelProps) {
 
     // Apply multiple config updates at once
     const applyConfigUpdates = (updates: ConfigPathUpdate[]) => {
-        let newConfig = { ...chartConfig };
+        const currentConfig = useChartStore.getState().getActiveChartConfig();
+        let newConfig = { ...currentConfig };
         for (const { path, value } of updates) {
             newConfig = setNestedProperty(newConfig, path, value);
         }
@@ -152,15 +157,19 @@ export function LabelsPanel({ mode = 'labels' }: LabelsPanelProps) {
 
     // Override with per-slice config if a specific slice is selected
     if (isSliceMode) {
-        const dsIndex = targetIndices[0] ?? activeDatasetIndex
-        const ds = chartData.datasets[dsIndex]
-        if (ds) {
+        const indices = targetIndices.length > 0 ? targetIndices : [activeDatasetIndex]
+        const primaryDs = chartData.datasets[indices[0]]
+        if (primaryDs) {
             // First merge dataset-level overrides
-            if ((ds as any).customLabelsConfig) {
-                customLabelsConfig = { ...customLabelsConfig, ...(ds as any).customLabelsConfig };
+            if ((primaryDs as any).customLabelsConfig) {
+                customLabelsConfig = { ...customLabelsConfig, ...(primaryDs as any).customLabelsConfig };
             }
             // Then merge slice-level overrides (highest priority)
-            const sliceOverride = (ds as any).sliceLabelOverrides?.[settingsSliceIndex]
+            const sliceOverride =
+                (primaryDs as any).sliceLabelOverrides?.[settingsSliceIndex] ??
+                indices
+                    .map((idx: number) => (chartData.datasets[idx] as any)?.sliceLabelOverrides?.[settingsSliceIndex])
+                    .find(Boolean)
             if (sliceOverride) {
                 customLabelsConfig = { ...customLabelsConfig, ...sliceOverride }
             }
@@ -182,16 +191,36 @@ export function LabelsPanel({ mode = 'labels' }: LabelsPanelProps) {
                 /* ==================== LABELS TAB CONTENT ==================== */
                 <>
                     <Tabs defaultValue="data-labels" className="w-full">
-                        <TabsList className="w-full h-auto p-0 bg-transparent border-b border-gray-200 rounded-none justify-start gap-4">
+                        <TabsList
+                            className={
+                                isModern
+                                    ? cn("grid w-full grid-cols-2 gap-1 h-auto", MODERN_PANEL_UI.subSegTrack)
+                                    : "w-full h-auto p-0 bg-transparent border-b border-gray-200 rounded-none justify-start gap-4"
+                            }
+                        >
                             <TabsTrigger
                                 value="data-labels"
-                                className="text-xs px-1 pb-2 pt-0 rounded-none bg-transparent border-b-2 border-transparent data-[state=active]:border-blue-500 data-[state=active]:text-blue-600 data-[state=active]:shadow-none data-[state=active]:bg-transparent"
+                                className={
+                                    isModern
+                                        ? cn(
+                                              MODERN_PANEL_UI.subSegItemBase,
+                                              "data-[state=active]:bg-white data-[state=active]:text-indigo-700 data-[state=active]:font-semibold data-[state=active]:shadow-xs data-[state=active]:ring-1 data-[state=active]:ring-slate-200/70"
+                                          )
+                                        : "text-xs px-1 pb-2 pt-0 rounded-none bg-transparent border-b-2 border-transparent data-[state=active]:border-blue-500 data-[state=active]:text-blue-600 data-[state=active]:shadow-none data-[state=active]:bg-transparent"
+                                }
                             >
                                 Data
                             </TabsTrigger>
                             <TabsTrigger
                                 value="custom"
-                                className="text-xs px-1 pb-2 pt-0 rounded-none bg-transparent border-b-2 border-transparent data-[state=active]:border-blue-500 data-[state=active]:text-blue-600 data-[state=active]:shadow-none data-[state=active]:bg-transparent"
+                                className={
+                                    isModern
+                                        ? cn(
+                                              MODERN_PANEL_UI.subSegItemBase,
+                                              "data-[state=active]:bg-white data-[state=active]:text-indigo-700 data-[state=active]:font-semibold data-[state=active]:shadow-xs data-[state=active]:ring-1 data-[state=active]:ring-slate-200/70"
+                                          )
+                                        : "text-xs px-1 pb-2 pt-0 rounded-none bg-transparent border-b-2 border-transparent data-[state=active]:border-blue-500 data-[state=active]:text-blue-600 data-[state=active]:shadow-none data-[state=active]:bg-transparent"
+                                }
                             >
                                 Custom
                             </TabsTrigger>
@@ -201,8 +230,22 @@ export function LabelsPanel({ mode = 'labels' }: LabelsPanelProps) {
                         <TabsContent value="data-labels" className="space-y-4 mt-4">
 
                             {/* Show Data Labels Toggle */}
-                            <div className="flex items-center justify-between p-3 bg-blue-50 rounded-lg border border-blue-100">
-                                <Label className="text-sm font-medium text-blue-900">Show Data Labels</Label>
+                            <div
+                                className={cn(
+                                    "flex items-center justify-between p-3 border",
+                                    isModern
+                                        ? "bg-slate-50/70 rounded-xl border-slate-200/80"
+                                        : "bg-blue-50 rounded-lg border-blue-100"
+                                )}
+                            >
+                                <Label
+                                    className={cn(
+                                        "text-xs font-semibold",
+                                        isModern ? "text-slate-800" : "text-sm font-medium text-blue-900"
+                                    )}
+                                >
+                                    Show Data Labels
+                                </Label>
                                 <Switch
                                     checked={customLabelsConfig.display === true}
                                     onCheckedChange={(checked) => {
@@ -216,7 +259,7 @@ export function LabelsPanel({ mode = 'labels' }: LabelsPanelProps) {
                                             ]);
                                         }
                                     }}
-                                    className="data-[state=checked]:bg-blue-600"
+                                    className={isModern ? "data-[state=checked]:bg-indigo-600" : "data-[state=checked]:bg-blue-600"}
                                 />
                             </div>
 
@@ -267,8 +310,22 @@ export function LabelsPanel({ mode = 'labels' }: LabelsPanelProps) {
 
                             {/* Callout Arrow Options - Only show when callout is selected */}
                             {customLabelsConfig.anchor === 'callout' && (
-                                <div className="p-3 bg-blue-50 rounded-lg border border-blue-100 space-y-3">
-                                    <p className="text-xs font-semibold text-blue-800">Callout Arrow Settings</p>
+                                <div
+                                    className={cn(
+                                        "p-3 border space-y-3",
+                                        isModern
+                                            ? "bg-slate-50/70 rounded-xl border-slate-200/80"
+                                            : "bg-blue-50 rounded-lg border-blue-100"
+                                    )}
+                                >
+                                    <p
+                                        className={cn(
+                                            "text-xs font-semibold",
+                                            isModern ? "text-slate-700" : "text-blue-800"
+                                        )}
+                                    >
+                                        Callout Arrow Settings
+                                    </p>
 
                                     <div className="grid grid-cols-2 gap-3">
                                         <div className="flex items-center justify-between">
@@ -307,18 +364,19 @@ export function LabelsPanel({ mode = 'labels' }: LabelsPanelProps) {
                                         <div className="space-y-1">
                                             <Label className="text-xs font-medium">Arrow Color</Label>
                                             <div className="flex items-center gap-2">
-                                                <div
-                                                    className="w-6 h-6 rounded-full border-2 border-white shadow-md cursor-pointer hover:scale-110 transition-transform"
-                                                    style={{ backgroundColor: customLabelsConfig.arrowColor || '#333333' }}
-                                                    onClick={() => document.getElementById('arrow-color')?.click()}
-                                                />
-                                                <input
-                                                    id="arrow-color"
-                                                    type="color"
-                                                    value={customLabelsConfig.arrowColor || '#333333'}
-                                                    onChange={(e) => handleCustomLabelConfigUpdate("arrowColor", e.target.value)}
-                                                    className="sr-only"
-                                                />
+                                                <div className="relative w-6 h-6 shrink-0">
+                                                    <div
+                                                        className="w-6 h-6 rounded-full border-2 border-white shadow-md cursor-pointer hover:scale-105 transition-transform"
+                                                        style={{ backgroundColor: customLabelsConfig.arrowColor || '#333333' }}
+                                                    />
+                                                    <input
+                                                        type="color"
+                                                        aria-label="Pick callout arrow color"
+                                                        value={customLabelsConfig.arrowColor || '#333333'}
+                                                        onChange={(e) => handleCustomLabelConfigUpdate("arrowColor", e.target.value)}
+                                                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                                                    />
+                                                </div>
                                                 <Input
                                                     value={customLabelsConfig.arrowColor || '#333333'}
                                                     onChange={(e) => handleCustomLabelConfigUpdate("arrowColor", e.target.value)}
@@ -329,7 +387,14 @@ export function LabelsPanel({ mode = 'labels' }: LabelsPanelProps) {
                                         </div>
                                     </div>
 
-                                    <p className="text-xs text-blue-700">🎯 You can drag labels in the chart to reposition!</p>
+                                    <p
+                                        className={cn(
+                                            "text-[11px]",
+                                            isModern ? "text-slate-600" : "text-blue-700"
+                                        )}
+                                    >
+                                        You can drag labels in the chart to reposition them.
+                                    </p>
                                 </div>
                             )}
 
@@ -663,15 +728,12 @@ export function LabelsPanel({ mode = 'labels' }: LabelsPanelProps) {
                             </div>
                         </TabsContent>
                     </Tabs>
-                </>
-            )}
 
-            {/* Specialized panels for specific chart types */}
-            {(chartType === 'pie' || chartType === 'doughnut') && (
-                <PiePanel />
-            )}
-            {chartType === 'polarArea' && (
-                <PolarAreaPanel />
+                    {/* Specialized panel for pie/doughnut in Labels mode */}
+                    {(chartType === 'pie' || chartType === 'doughnut') && (
+                        <PiePanel />
+                    )}
+                </>
             )}
         </div>
     )

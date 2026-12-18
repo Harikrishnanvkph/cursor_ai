@@ -2,7 +2,7 @@
 
 import React, { useState, useRef, useEffect, useMemo, useCallback } from "react"
 import { useShallow } from "zustand/react/shallow"
-import { ChevronLeft, ArrowLeftRight, Clock, LayoutTemplate } from "lucide-react"
+import { ChevronLeft, ArrowLeftRight, Clock, LayoutTemplate, Database } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { CHART_TABS, getVisibleTemplateTabs } from "@/components/sidebar"
 import { ConfigPanel } from "@/components/config-panel"
@@ -83,8 +83,10 @@ export function ModernLeftSidebar({
 
   const [panelWidth, setPanelWidth] = useState<number>(DEFAULT_PANEL_WIDTH)
   const [isResizing, setIsResizing] = useState(false)
+  const [showRailBottomFade, setShowRailBottomFade] = useState(false)
   const resizeStartXRef = useRef<number>(0)
   const resizeStartWidthRef = useRef<number>(DEFAULT_PANEL_WIDTH)
+  const railNavRef = useRef<HTMLElement>(null)
 
   const datasets = chartData.datasets || []
   const isTemplateMode = editorMode === "template"
@@ -170,24 +172,32 @@ export function ModernLeftSidebar({
     }
   }, [isResizing])
 
-  const hasChartEntities =
-    (chartMode === "single" && datasets.length > 0) ||
-    (chartMode === "grouped" && groups.length > 0)
+  const hasActiveDataset = useMemo(() => {
+    if (datasets.length === 0) return false
+    if (chartMode === "grouped") {
+      return datasets.some(
+        (ds: any) =>
+          ds?.mode === "grouped" &&
+          (ds.groupId === activeGroupId || (!ds.groupId && activeGroupId === "default"))
+      )
+    }
+    return true
+  }, [datasets, chartMode, activeGroupId])
 
   const renderPanelHeader = () => {
-    if (sidebarView === "recents") {
+    if (sidebarView === "recents" || isTemplateMode || activeTab === "datasets_slices") {
       return null
     }
 
-    if (isTemplateMode || !hasChartEntities) {
-      return null
-    }
+    const showDatasetSelect = chartMode === "single" && hasActiveDataset
+    const showGroupSelect =
+      chartMode === "grouped" && groups.length > 0 && (hasActiveDataset || groups.length > 1)
 
     return (
       <div className="flex flex-col flex-shrink-0">
         {/* Contextual Entity / Mode Sub-Bar */}
-        <div className="px-3.5 py-2.5 bg-white border-b border-slate-200">
-          {chartMode === "single" ? (
+        <div className="px-3.5 py-2.5 bg-white border-b border-slate-200 space-y-2">
+          {showDatasetSelect && (
             <div className="flex items-center gap-2.5">
               <span className="text-xs font-semibold text-slate-700 shrink-0">Dataset</span>
               <Select
@@ -206,7 +216,9 @@ export function ModernLeftSidebar({
                 </SelectContent>
               </Select>
             </div>
-          ) : (
+          )}
+
+          {showGroupSelect && (
             <div className="flex items-center gap-2.5">
               <span className="text-xs font-semibold text-slate-700 shrink-0">Group</span>
               <Select value={activeGroupId} onValueChange={setActiveGroupId}>
@@ -223,6 +235,26 @@ export function ModernLeftSidebar({
               </Select>
             </div>
           )}
+
+          {!hasActiveDataset && (
+            <div className="flex items-center justify-between gap-2 h-8 px-2.5 bg-slate-50 border border-slate-200 rounded-lg">
+              <div className="flex items-center gap-2 min-w-0">
+                <Database className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <span className="text-xs font-medium text-slate-600 truncate">
+                  No dataset selected
+                </span>
+              </div>
+              {activeTab !== "datasets_slices" && (
+                <button
+                  type="button"
+                  onClick={() => onTabChange("datasets_slices")}
+                  className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-700 cursor-pointer shrink-0 whitespace-nowrap"
+                >
+                  Go to Data
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
     )
@@ -231,12 +263,27 @@ export function ModernLeftSidebar({
   const isRecentsSelected = sidebarView === "recents"
   const isRecentsOpen = isRecentsSelected && !leftSidebarCollapsed
 
+  const updateRailScrollCue = useCallback(() => {
+    const el = railNavRef.current
+    if (!el) {
+      setShowRailBottomFade(false)
+      return
+    }
+    setShowRailBottomFade(el.scrollHeight - el.scrollTop - el.clientHeight > 4)
+  }, [])
+
+  useEffect(() => {
+    updateRailScrollCue()
+    window.addEventListener("resize", updateRailScrollCue)
+    return () => window.removeEventListener("resize", updateRailScrollCue)
+  }, [updateRailScrollCue, visibleTabs.length, isTemplateMode])
+
   return (
     <>
       {/* 78px Vertical Navigation Rail */}
       <aside
         aria-label="Editor sections"
-        className="w-[78px] flex-shrink-0 h-full bg-white border-r border-slate-200 flex flex-col items-center py-2 select-none z-20 antialiased"
+        className="w-[78px] flex-shrink-0 h-full bg-white border-r border-slate-200 flex flex-col items-center py-1.5 select-none z-20 antialiased"
       >
         {/* Recents Rail Item — unified vertical Icon + Label rhythm */}
         <div className="w-full px-1 flex-shrink-0">
@@ -246,7 +293,7 @@ export function ModernLeftSidebar({
             title="Recent Charts & History"
             aria-current={isRecentsOpen ? "page" : undefined}
             className={cn(
-              "w-full flex flex-col items-center justify-center gap-1.5 py-2 px-1 rounded-xl transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-indigo-500",
+              "w-full flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-xl transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-indigo-500",
               isRecentsOpen
                 ? "bg-indigo-50 text-indigo-700 font-semibold shadow-2xs ring-1 ring-inset ring-indigo-200"
                 : "text-slate-700 hover:bg-slate-100 hover:text-slate-950 font-medium outline-none"
@@ -259,48 +306,60 @@ export function ModernLeftSidebar({
           </button>
         </div>
 
-        <div className="w-8 h-px bg-slate-100 my-1.5 flex-shrink-0" />
+        <div className="w-8 h-px bg-slate-100 my-1 flex-shrink-0" />
 
         {/* Section Tabs */}
-        <nav className="flex-1 w-full flex flex-col items-center gap-1 px-1 overflow-y-auto overflow-x-hidden no-scrollbar">
-          {visibleTabs.map(tab => {
-            const Icon = tab.icon
-            const isSelected = sidebarView === "tools" && activeTab === tab.id
-            const isTabOpen = isSelected && !leftSidebarCollapsed
-            const railLabel = RAIL_SHORT_LABELS[tab.id] || tab.label
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => handleTabClick(tab.id)}
-                title={tab.label}
-                aria-current={isTabOpen ? "page" : undefined}
-                className={cn(
-                  "w-full flex flex-col items-center justify-center gap-1.5 py-2 px-1 rounded-xl transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-indigo-500",
-                  isTabOpen
-                    ? isTemplateMode
-                      ? "bg-amber-100/90 text-amber-900 font-semibold shadow-2xs ring-1 ring-inset ring-amber-300"
-                      : "bg-indigo-50 text-indigo-700 font-semibold shadow-2xs ring-1 ring-inset ring-indigo-200"
-                    : "text-slate-700 hover:bg-slate-100 hover:text-slate-950 font-medium outline-none"
-                )}
-              >
-                <Icon className="w-[18px] h-[18px] shrink-0" strokeWidth={1.8} />
-                <span className="text-xs leading-tight tracking-normal text-center whitespace-nowrap">
-                  {railLabel}
-                </span>
-              </button>
-            )
-          })}
-        </nav>
+        <div className="relative flex-1 w-full min-h-0 flex flex-col">
+          <nav
+            ref={railNavRef}
+            onScroll={updateRailScrollCue}
+            className="flex-1 w-full flex flex-col items-center gap-0.5 px-1 overflow-y-auto overflow-x-hidden no-scrollbar"
+          >
+            {visibleTabs.map(tab => {
+              const Icon = tab.icon
+              const isSelected = sidebarView === "tools" && activeTab === tab.id
+              const isTabOpen = isSelected && !leftSidebarCollapsed
+              const railLabel = RAIL_SHORT_LABELS[tab.id] || tab.label
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => handleTabClick(tab.id)}
+                  title={tab.label}
+                  aria-current={isTabOpen ? "page" : undefined}
+                  className={cn(
+                    "w-full flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-xl transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-indigo-500 shrink-0",
+                    isTabOpen
+                      ? isTemplateMode
+                        ? "bg-amber-100/90 text-amber-900 font-semibold shadow-2xs ring-1 ring-inset ring-amber-300"
+                        : "bg-indigo-50 text-indigo-700 font-semibold shadow-2xs ring-1 ring-inset ring-indigo-200"
+                      : "text-slate-700 hover:bg-slate-100 hover:text-slate-950 font-medium outline-none"
+                  )}
+                >
+                  <Icon className="w-[18px] h-[18px] shrink-0" strokeWidth={1.8} />
+                  <span className="text-xs leading-tight tracking-normal text-center whitespace-nowrap">
+                    {railLabel}
+                  </span>
+                </button>
+              )
+            })}
+          </nav>
+          {showRailBottomFade && (
+            <div
+              aria-hidden
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-5 bg-gradient-to-t from-white via-white/80 to-transparent"
+            />
+          )}
+        </div>
 
         {/* Back to Chart quick button on rail in Template mode */}
         {isTemplateMode && (
-          <div className="pt-1.5 border-t border-slate-100 mt-1.5 w-full px-1 flex-shrink-0">
+          <div className="pt-1.5 border-t border-slate-100 mt-1 w-full px-1 flex-shrink-0">
             <button
               type="button"
               onClick={handleBackToChart}
               title="Back to Chart Editor"
-              className="w-full flex flex-col items-center justify-center gap-1.5 py-2 px-1 rounded-xl text-indigo-700 hover:bg-indigo-50 font-semibold transition-colors cursor-pointer"
+              className="w-full flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-xl text-indigo-700 hover:bg-indigo-50 font-semibold transition-colors cursor-pointer"
             >
               <ArrowLeftRight className="w-[18px] h-[18px] shrink-0" strokeWidth={1.8} />
               <span className="text-xs leading-tight tracking-normal text-center whitespace-nowrap">

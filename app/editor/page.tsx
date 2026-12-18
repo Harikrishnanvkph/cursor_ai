@@ -364,7 +364,7 @@ function EditorPageContent() {
   const { user, sessionReady, signOut } = useAuth()
   const router = useRouter()
   const searchParams = useSearchParams()
-  const { activeTab, setActiveTab, leftSidebarCollapsed, setLeftSidebarCollapsed, sidebarView, setSidebarView } = useEditorSidebarContext()
+  const { activeTab, setActiveTab, leftSidebarCollapsed, setLeftSidebarCollapsed, sidebarView, setSidebarView, requestSubTab } = useEditorSidebarContext()
   const [rightSidebarCollapsed, setRightSidebarCollapsed] = useState(false)
   const chartConfig = useChartConfig()
   const chartType = useChartType()
@@ -639,9 +639,10 @@ function EditorPageContent() {
     datasets?: any[],
     newChartType?: any,
     newUniformityMode?: any,
-    groupName?: string
+    groupName?: string,
+    resolvedDatasetType?: 'single' | 'grouped'
   ) => {
-    const isGrouped = plusModalType === 'grouped';
+    const isGrouped = resolvedDatasetType ? resolvedDatasetType === 'grouped' : plusModalType === 'grouped';
     setPlusModalType(null);
 
     const targetType = (newChartType || 'bar') as SupportedChartType;
@@ -785,10 +786,19 @@ function EditorPageContent() {
   // Respect ?tab= query parameter (e.g., /editor?tab=templates)
   useEffect(() => {
     const tabParam = searchParams.get('tab')
+    const subTabParam = searchParams.get('subTab')
     const presetIdParam = searchParams.get('editPresetId')
 
     if (tabParam) {
-      setActiveTab(tabParam)
+      const normalizedTab = tabParam === 'labels' ? 'points' : tabParam
+      const normalizedSubTab = subTabParam || (tabParam === 'labels' ? 'labels' : undefined)
+      setActiveTab(normalizedTab)
+      if (normalizedSubTab) {
+        requestSubTab(normalizedTab, normalizedSubTab)
+      }
+      if (CHART_TABS.some(t => t.id === normalizedTab && normalizedTab !== 'templates')) {
+        setEditorMode('chart')
+      }
       if (!presetIdParam) {
         // Clean tab query param if not in preset edit mode
         router.replace("/editor")
@@ -799,7 +809,7 @@ function EditorPageContent() {
       setEditPresetId(presetIdParam)
       loadPresetForEditing(presetIdParam)
     }
-  }, [searchParams, router, editPresetId])
+  }, [searchParams, router, editPresetId, setActiveTab, requestSubTab, setEditorMode])
 
   // Auto-sync templates and load conversations from cloud when user logs in
   // Keyed on user?.id + sessionReady so stale JWTs finish single-flight /auth/me refresh first
@@ -821,11 +831,16 @@ function EditorPageContent() {
   // Listen for custom events to change active tab
   useEffect(() => {
     const handleTabChange = (event: CustomEvent) => {
-      const { tab } = event.detail;
-      if (tab.startsWith('tpl_')) {
+      const { tab, subTab } = event.detail || {};
+      if (!tab || typeof tab !== 'string') return;
+
+      const targetTab = tab === 'labels' ? 'points' : tab;
+      const targetSubTab = subTab || (tab === 'labels' ? 'labels' : undefined);
+
+      if (targetTab.startsWith('tpl_')) {
         useTemplateStore.getState().requestTemplateTransition(() => {
-          setActiveTab(tab);
-          setMobilePanel(tab);
+          setActiveTab(targetTab);
+          setMobilePanel(targetTab);
           setSidebarView('tools');
           setLeftSidebarCollapsed(false);
           useTemplateStore.getState().performEditorModeChange('template');
@@ -833,13 +848,16 @@ function EditorPageContent() {
         return;
       }
 
-      setActiveTab(tab);
-      setMobilePanel(tab);
+      setActiveTab(targetTab);
+      setMobilePanel(targetTab);
       setSidebarView('tools');
       setLeftSidebarCollapsed(false);
+      if (targetSubTab) {
+        requestSubTab(targetTab, targetSubTab);
+      }
 
       // Explicitly sync editor mode if a specific tab is targeted
-      if (CHART_TABS.some(t => t.id === tab && tab !== 'templates')) {
+      if (CHART_TABS.some(t => t.id === targetTab && targetTab !== 'templates')) {
         setEditorMode('chart');
       }
     };
@@ -848,7 +866,7 @@ function EditorPageContent() {
     return () => {
       window.removeEventListener('changeActiveTab', handleTabChange as EventListener);
     };
-  }, [setActiveTab, setEditorMode, setSidebarView, setLeftSidebarCollapsed]);
+  }, [setActiveTab, setEditorMode, setSidebarView, setLeftSidebarCollapsed, requestSubTab]);
 
 
 
@@ -1251,7 +1269,14 @@ function EditorPageContent() {
   };
 
   // Handle dimensions confirmed from the setup dialog
-  const handleDimensionsConfirmed = (dims: ChartDimensions) => {
+  const handleDimensionsConfirmed = (
+    dims: ChartDimensions,
+    _initialDatasets?: any[],
+    chartType?: any,
+    _uniformityMode?: 'uniform' | 'mixed',
+    _groupName?: string,
+    resolvedDatasetType?: 'single' | 'grouped'
+  ) => {
     setShowSetupDialog(false)
     setEditPresetId(null)
     setPresetMetadata(null)
@@ -1259,17 +1284,21 @@ function EditorPageContent() {
     // Set editor mode to chart
     setEditorMode('chart')
 
-    // Push the chosen dimensions into the store config
-    useChartStore.getState().initializeChartDimensions(dims.width, dims.height, dims.isResponsive)
-
     // Clear everything just in case
     clearCurrentChart()
     clearMessages()
     startNewConversation()
 
+    if (resolvedDatasetType) {
+      useChartStore.getState().setChartMode(resolvedDatasetType)
+    }
+
+    // Push the chosen dimensions into the store config
+    useChartStore.getState().initializeChartDimensions(dims.width, dims.height, dims.isResponsive)
+
     // Initialize empty chart
     useChartStore.getState().setFullChart({
-      chartType: 'bar', // default type
+      chartType: chartType || 'bar',
       chartData: { labels: [], datasets: [] },
       chartConfig: useChartStore.getState().chartConfig // this now has the dimensions applied
     })
@@ -1773,7 +1802,7 @@ function EditorPageContent() {
                       setMobilePanel(tab.id)
                     }
                   }}
-                  className={`grow shrink-0 flex flex-col items-center justify-center px-2 py-2 min-w-[60px] text-center ${mobilePanel === tab.id ? "text-blue-700" : "text-gray-500"}`}
+                  className={`grow shrink-0 flex flex-col items-center justify-center px-1.5 py-2 min-w-[54px] text-center ${mobilePanel === tab.id ? "text-blue-700" : "text-gray-500"}`}
                 >
                   <Icon className="h-6 w-6 mb-1 mx-auto" />
                   <span className="text-xs font-medium truncate w-full">{tab.label}</span>
@@ -1905,7 +1934,6 @@ function EditorPageContent() {
           startAtStep={1}
           step2Title={plusModalType === 'grouped' ? "Add Data" : "Add Data"}
           initialGroupName={plusModalType === 'grouped' ? `Group ${(useChartStore.getState().groups || []).length + 1}` : `Chart ${(useChartStore.getState().singleModeData?.datasets || []).length + 1}`}
-          confirmButtonText={plusModalType === 'grouped' ? "Create Group" : undefined}
           onConfirm={handlePlusModalConfirm}
         />
 
@@ -2575,8 +2603,8 @@ function EditorPageContent() {
       <ChartSetupDialog
         open={showSetupDialog}
         onClose={() => setShowSetupDialog(false)}
-        onConfirm={(dims) => {
-          handleDimensionsConfirmed(dims);
+        onConfirm={(dims, initialDatasets, chartType, uniformityMode, groupName, resolvedDatasetType) => {
+          handleDimensionsConfirmed(dims, initialDatasets, chartType, uniformityMode, groupName, resolvedDatasetType);
           if (useTemplateStore.getState().editorMode === 'template') {
             useTemplateStore.getState().setEditorMode('chart');
           }
@@ -2593,7 +2621,6 @@ function EditorPageContent() {
         startAtStep={1}
         step2Title={plusModalType === 'grouped' ? "Add Data" : "Add Data"}
         initialGroupName={plusModalType === 'grouped' ? `Group ${(useChartStore.getState().groups || []).length + 1}` : `Chart ${(useChartStore.getState().singleModeData?.datasets || []).length + 1}`}
-        confirmButtonText={plusModalType === 'grouped' ? "Create Group" : undefined}
         onConfirm={handlePlusModalConfirm}
       />
 

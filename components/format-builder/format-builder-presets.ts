@@ -351,7 +351,7 @@ export const PRESET_DEFINITIONS: PresetDefinition[] = [
   {
     id: 'ranked-profile-row',
     name: 'Ranked Profile Row',
-    description: 'Auto-ranked row with avatar/monogram, title, subtitle & stat',
+    description: 'Auto-ranked row with avatar/monogram, title, share & stat',
     category: 'bound',
     isBound: true,
     autoRank: true,
@@ -384,7 +384,7 @@ export const PRESET_DEFINITIONS: PresetDefinition[] = [
           color: t.text,
           lineHeight: 1.2,
         }, { contentMode: 'bound', missingBehavior: 'hide' }),
-        txtZone(`preset-row-sub-${stamp}`, 'subtitle', { x: textX, y: y + 46, width: textW, height: 30 }, `{{rank(${nextRank}).meta.subtitle}}`, {
+        txtZone(`preset-row-sub-${stamp}`, 'subtitle', { x: textX, y: y + 46, width: textW, height: 30 }, `{{rank(${nextRank}).percentage | percent(1) | suffix(" share")}}`, {
           fontSize: 14,
           fontFamily: "'Inter', sans-serif",
           fontWeight: '400',
@@ -410,8 +410,8 @@ export const PRESET_DEFINITIONS: PresetDefinition[] = [
   },
   {
     id: 'flag-stat-card',
-    name: 'Flag / Logo + Stat',
-    description: 'Auto-ranked country flag, entity label, value & share KPI',
+    name: 'Image + Stat Card',
+    description: 'Auto-ranked image, entity label, value & share KPI',
     category: 'bound',
     isBound: true,
     autoRank: true,
@@ -429,8 +429,8 @@ export const PRESET_DEFINITIONS: PresetDefinition[] = [
           id: `preset-flag-img-${stamp}`,
           type: 'image',
           contentMode: 'bound',
-          imageBinding: rankBinding(nextRank, 'flag'),
-          emptyImageBehavior: 'hide',
+          imageBinding: rankBinding(nextRank, 'image'),
+          emptyImageBehavior: 'monogram',
           missingBehavior: 'hide',
           position: { x, y, width: flagW, height: flagH },
           style: { imageFit: 'cover', borderRadius: 6, backgroundColor: 'transparent' },
