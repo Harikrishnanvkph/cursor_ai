@@ -1023,7 +1023,7 @@ export function TemplateChartPreview({
     <div className="flex flex-col h-full w-full">
 
       {/* Combined Mobile Float Toolbar */}
-      {isMobile && !readOnly && (
+      {isMobile && !readOnly && !hideToolbar && (
         <div className="px-3 pb-3 pt-1 flex justify-center flex-shrink-0 w-full select-none" onClick={(e) => e.stopPropagation()}>
           <div className={`flex items-center gap-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-full px-3 py-1 shadow-md max-w-fit mx-auto ${!hasData ? 'opacity-40 pointer-events-none select-none' : ''}`}>
             {/* 1. Pan Mode Toggle */}

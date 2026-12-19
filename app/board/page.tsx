@@ -311,13 +311,8 @@ export default function BoardPage() {
       <div
         className={
           viewMode === "grid"
-            ? "grid gap-4 sm:gap-5"
+            ? "grid grid-cols-1 min-[540px]:grid-cols-2 md:[grid-template-columns:repeat(auto-fill,minmax(300px,1fr))] gap-4 sm:gap-5"
             : "space-y-2.5 max-w-5xl"
-        }
-        style={
-          viewMode === "grid"
-            ? { gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))" }
-            : undefined
         }
       >
         {visibleConversations.map((conv) => (
@@ -414,6 +409,9 @@ export default function BoardPage() {
             activeFiltersCount={activeFiltersCount}
             onOpenMobileAnalytics={() => setIsMobileAnalyticsOpen(true)}
             onOpenMobileFilters={() => setIsFilterSheetOpen(true)}
+            isSyncing={isSyncing || (loading && conversations.length > 0)}
+            syncCooldown={syncCooldown}
+            onSync={() => void handleSync()}
           />
 
           {/* Scrollable Gallery Canvas */}
@@ -478,150 +476,7 @@ export default function BoardPage() {
         </div>
       </div>
 
-      {/* Mobile Navigation Sandwich Drawer (< 450px, matching MobileAiChatView) */}
-      <div
-        className={`fixed inset-0 z-[90] phab:hidden transition-opacity duration-150 ${
-          isMobileMenuOpen
-            ? "opacity-100 pointer-events-auto"
-            : "opacity-0 pointer-events-none"
-        }`}
-      >
-        <div
-          onClick={() => setIsMobileMenuOpen(false)}
-          className="absolute inset-0 bg-slate-900/60"
-          aria-hidden="true"
-        />
-
-        <aside
-          role="dialog"
-          aria-modal="true"
-          aria-label="Navigation Menu"
-          className={`absolute inset-y-0 left-0 w-[85vw] max-w-[340px] bg-white border-r border-slate-200 flex flex-col shadow-2xl transform-gpu transition-transform duration-150 ease-out font-sans ${
-            isMobileMenuOpen ? "translate-x-0" : "-translate-x-full"
-          }`}
-        >
-          <div className="p-4 border-b border-slate-100 flex items-center justify-between shrink-0">
-            <div className="flex items-center gap-2">
-              <img
-                src="/images/aichartor-icon-logo.png"
-                alt="AIChartor"
-                className="w-6 h-6 object-contain shrink-0"
-              />
-              <span className="text-sm font-semibold text-slate-800 tracking-tight">
-                AIChartor
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setIsMobileMenuOpen(false)}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
-              aria-label="Close Navigation Menu"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-
-          <div className="flex-1 overflow-y-auto p-3 space-y-4">
-            <div>
-              <div className="px-2.5 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                Library
-              </div>
-              <div className="space-y-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setViewTab("charts")
-                    setIsMobileMenuOpen(false)
-                  }}
-                  className={cn(
-                    "w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer",
-                    viewTab === "charts"
-                      ? "bg-indigo-50 text-indigo-700"
-                      : "text-slate-700 hover:bg-slate-50"
-                  )}
-                >
-                  <BarChart3
-                    className={cn(
-                      "h-4 w-4 shrink-0",
-                      viewTab === "charts" ? "text-indigo-600" : "text-slate-400"
-                    )}
-                  />
-                  <span className="flex-1 text-left">My Charts</span>
-                  <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded-md bg-slate-100 text-slate-600 tabular-nums">
-                    {conversations.length}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setViewTab("images")
-                    setIsMobileMenuOpen(false)
-                  }}
-                  className={cn(
-                    "w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer",
-                    viewTab === "images"
-                      ? "bg-indigo-50 text-indigo-700"
-                      : "text-slate-700 hover:bg-slate-50"
-                  )}
-                >
-                  <ImageIcon
-                    className={cn(
-                      "h-4 w-4 shrink-0",
-                      viewTab === "images" ? "text-indigo-600" : "text-slate-400"
-                    )}
-                  />
-                  <span className="flex-1 text-left">My Images</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="border-t border-slate-100" />
-
-            <div>
-              <div className="px-2.5 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                Workspaces
-              </div>
-              <div className="space-y-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    router.push("/aichat")
-                    setIsMobileMenuOpen(false)
-                  }}
-                  className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 transition-colors cursor-pointer"
-                >
-                  <Sparkles className="h-4 w-4 text-indigo-600 shrink-0" />
-                  <span className="flex-1 text-left">AI Chart</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    router.push("/editor")
-                    setIsMobileMenuOpen(false)
-                  }}
-                  className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
-                >
-                  <Edit3 className="h-4 w-4 text-slate-500 shrink-0" />
-                  <span className="flex-1 text-left">Advanced Editor</span>
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div className="border-t border-slate-100 p-3.5 bg-slate-50/50 shrink-0">
-            <div className="flex items-center gap-2.5">
-              <SimpleProfileDropdown size="sm" />
-              <span className="text-xs font-medium text-slate-600 truncate">
-                {user?.email || "Signed in"}
-              </span>
-            </div>
-          </div>
-        </aside>
-      </div>
-
-      {/* Mobile (< 450px) Insights Slide-Over Drawer */}
+      {/* Mobile (< 768px) Insights Slide-Over Drawer */}
       <AnalyticsSidebar
         open={isMobileAnalyticsOpen}
         onOpenChange={setIsMobileAnalyticsOpen}

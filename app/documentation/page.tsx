@@ -57,7 +57,7 @@ function BackgroundAndLegendDocs() {
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
       {/* Dynamic Tab Switchers */}
-      <div className="flex bg-slate-100 p-1.5 rounded-lg border border-slate-200/50 w-full max-w-md">
+      <div className="flex bg-slate-100 p-1.5 rounded-lg border border-slate-200/50 w-full max-w-md overflow-x-auto no-scrollbar whitespace-nowrap">
         <button
           onClick={() => {
             setActiveSubTab("background")
@@ -266,7 +266,7 @@ function StylingAndLabelsDocs() {
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
       {/* Sub-navigation Tabs */}
-      <div className="flex bg-slate-100 p-1.5 rounded-lg border border-slate-200/50 w-full max-w-xl">
+      <div className="flex bg-slate-100 p-1.5 rounded-lg border border-slate-200/50 w-full max-w-xl overflow-x-auto no-scrollbar whitespace-nowrap">
         <button
           onClick={() => {
             setActiveSubTab("presets")
@@ -568,7 +568,7 @@ function AxesSettingsDocs() {
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
       {/* Sub-navigation Tabs */}
-      <div className="flex bg-slate-100 p-1.5 rounded-lg border border-slate-200/50 w-full max-w-xl">
+      <div className="flex bg-slate-100 p-1.5 rounded-lg border border-slate-200/50 w-full max-w-xl overflow-x-auto no-scrollbar whitespace-nowrap">
         <button
           onClick={() => {
             setActiveSubTab("cartesian")
@@ -715,7 +715,7 @@ function DecorationsSettingsDocs() {
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
       {/* Sub-navigation Tabs */}
-      <div className="flex bg-slate-100 p-1.5 rounded-lg border border-slate-200/50 w-full max-w-xl">
+      <div className="flex bg-slate-100 p-1.5 rounded-lg border border-slate-200/50 w-full max-w-xl overflow-x-auto no-scrollbar whitespace-nowrap">
         <button
           onClick={() => {
             setActiveSubTab("shapes")
@@ -2178,7 +2178,7 @@ export default function DocumentationPage() {
               <Input
                 type="search"
                 placeholder="Search documentation..."
-                className="h-9 w-full rounded-md bg-slate-100 pl-9 text-sm outline-none focus:bg-white focus:ring-2 focus:ring-indigo-500/20 transition-all"
+                className="mobile-input-no-zoom h-9 w-full rounded-md bg-slate-100 pl-9 text-sm outline-none focus:bg-white focus:ring-2 focus:ring-indigo-500/20 transition-all"
               />
             </div>
             <SimpleProfileDropdown size="sm" />
@@ -2189,7 +2189,7 @@ export default function DocumentationPage() {
       <div className="mx-auto flex w-full max-w-[1400px] flex-1 items-start">
         {/* Left Sidebar - Navigation */}
         <aside className={`
-          fixed inset-y-0 left-0 z-40 w-64 transform border-r bg-white transition-transform duration-300 ease-in-out md:sticky md:top-14 md:h-[calc(100vh-3.5rem)] md:translate-x-0
+          fixed inset-y-0 left-0 z-40 max-md:z-[60] max-md:shadow-2xl max-md:pb-safe w-64 transform border-r bg-white transition-transform duration-300 ease-in-out md:sticky md:top-14 md:h-[calc(100vh-3.5rem)] md:translate-x-0
           ${sidebarOpen ? "translate-x-0" : "-translate-x-full"}
         `}>
           <div className="flex h-full flex-col overflow-y-auto py-6 px-4">
@@ -2276,7 +2276,7 @@ export default function DocumentationPage() {
         {/* Backdrop for mobile */}
         {sidebarOpen && (
           <div
-            className="fixed inset-0 z-30 bg-black/50 md:hidden"
+            className="fixed inset-0 z-[55] bg-black/50 md:hidden"
             onClick={() => setSidebarOpen(false)}
           />
         )}

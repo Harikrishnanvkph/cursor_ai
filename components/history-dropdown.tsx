@@ -680,8 +680,8 @@ export function HistoryDropdown({ variant = 'full', className, onConversationRes
                     <HoverCardContent
                       side="right"
                       align="start"
-                      sideOffset={8}
-                      className="w-64 p-3 bg-white/95 backdrop-blur-md shadow-xl border border-slate-200/90 rounded-xl z-[100]"
+                      sideOffset={18}
+                      className="w-64 p-3 bg-white shadow-xl border border-slate-200/90 rounded-xl z-[100]"
                     >
                       <div className="font-semibold text-xs text-slate-900 leading-snug break-words mb-2">
                         {conversation.title || "Untitled Chart"}

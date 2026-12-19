@@ -434,7 +434,7 @@ function getBlockFormattedContent(block: ContentBankTextBlock, asHtml = true): s
 
   return (
     <div
-      className="fixed inset-y-0 right-0 w-[440px] max-w-[95vw] bg-white shadow-2xl z-[120] border-l border-gray-200 flex flex-col animate-in slide-in-from-right duration-300 font-sans"
+      className="fixed max-md:inset-x-0 max-md:bottom-0 max-md:top-auto max-md:h-[82dvh] max-md:w-full max-md:max-w-full max-md:rounded-t-2xl max-md:border-l-0 max-md:border-t md:inset-y-0 md:right-0 md:w-[440px] md:max-w-[95vw] bg-white shadow-2xl z-[120] border-l border-gray-200 flex flex-col animate-in slide-in-from-right duration-300 font-sans"
       style={{ willChange: "transform" }}
     >
       {/* Header */}
@@ -974,10 +974,11 @@ function getBlockFormattedContent(block: ContentBankTextBlock, asHtml = true): s
       </div>
 
       {/* Footer Info */}
-      <div className="p-3 border-t border-gray-200 bg-white text-[11px] text-gray-500 flex items-center justify-between flex-shrink-0">
+      <div className="p-3 max-md:pb-safe border-t border-gray-200 bg-white text-[11px] text-gray-500 flex items-center justify-between flex-shrink-0">
         <div className="flex items-center gap-1.5">
           <Info className="w-3.5 h-3.5 text-purple-600 shrink-0" />
-          <span>Drag card onto canvas or select zone & click <b>Apply</b></span>
+          <span className="md:hidden">Select Target Zone &amp; tap <b>Apply</b></span>
+          <span className="hidden md:inline">Drag card onto canvas or select zone &amp; click <b>Apply</b></span>
         </div>
         <button
           onClick={closeContentBank}

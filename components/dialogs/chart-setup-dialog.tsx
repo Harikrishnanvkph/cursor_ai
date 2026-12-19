@@ -1387,7 +1387,7 @@ export function ChartSetupDialog({
           disableAnimation={true}
           onOpenAutoFocus={(e) => e.preventDefault()}
           overlayClassName={isPasteOpen ? "!hidden opacity-0 pointer-events-none" : undefined}
-          className={`w-[96vw] sm:w-full max-h-[94vh] flex flex-col overflow-hidden p-0 gap-0 ${
+          className={`w-[96vw] sm:w-full max-h-[90dvh] flex flex-col overflow-hidden p-0 gap-0 ${
             step === 2
               ? 'h-[min(740px,92vh)] max-w-[920px]'
               : isCustom

@@ -763,7 +763,7 @@ export function ChartPreviewModal({
 
         {/* Anchored Bottom Studio HUD Bar (h-10, crisp light surface mirroring ModernWorkspaceBottomBar) */}
         {hasPreviewContent && (
-          <div className="h-10 min-h-[40px] px-3.5 bg-white border-t border-slate-200 flex items-center justify-between gap-2.5 select-none flex-shrink-0 z-20 antialiased text-slate-700">
+          <div className="min-h-[40px] px-3.5 py-1.5 max-md:pb-safe bg-white border-t border-slate-200 flex items-center justify-between gap-2.5 select-none flex-shrink-0 z-20 antialiased text-slate-700">
             {/* Left: Canvas Dimensions + Pan Toggle */}
             <div className="flex items-center gap-2 min-w-0">
               <span className="hidden xs:inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 tabular-nums">

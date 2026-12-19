@@ -380,7 +380,7 @@ export function ChartPreview({ onToggleSidebar, isSidebarCollapsed, onToggleLeft
     <div className="flex min-w-full flex-col overflow-hidden h-full relative">
 
       {/* Combined Mobile Float Toolbar */}
-      {isMobile && rename.chartTitle && (
+      {isMobile && !hideToolbar && rename.chartTitle && (
         <div className="px-3 pb-3 pt-1 flex justify-center flex-shrink-0 w-full select-none" onClick={(e) => e.stopPropagation()}>
           <div className={`flex items-center gap-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-full px-3 py-1 shadow-md max-w-fit mx-auto ${!hasData ? 'opacity-40 pointer-events-none select-none' : ''}`}>
             {/* 1. Pan Mode Toggle */}
@@ -720,7 +720,7 @@ export function ChartPreview({ onToggleSidebar, isSidebarCollapsed, onToggleLeft
       {/* Chart Container */}
       {(() => {
         const cardElement = (
-          <Card className="w-full flex flex-col flex-1 min-h-[300px] rounded-none border-0 bg-card text-card-foreground shadow-none overflow-hidden transition-all duration-200">
+          <Card className="w-full flex flex-col flex-1 min-h-0 md:min-h-[300px] rounded-none border-0 bg-card text-card-foreground shadow-none overflow-hidden transition-all duration-200">
             <CardContent className="p-0 flex-1 flex flex-col h-full w-full relative">
               <div
                 ref={chartContainerRef}

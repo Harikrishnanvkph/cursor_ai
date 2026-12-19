@@ -117,10 +117,10 @@ export function ModernBoardLeftSidebar({
 
   return (
     <>
-      {/* 78px Pure White Vertical Navigation Rail (shown 450px+ / phab+) */}
+      {/* 78px Pure White Vertical Navigation Rail (shown 768px+ / md+) */}
       <aside
         aria-label="Dashboard sections"
-        className="w-[78px] hidden phab:flex flex-shrink-0 h-full bg-white border-r border-slate-100 flex-col items-center py-2.5 select-none z-20 antialiased"
+        className="w-[78px] hidden md:flex flex-shrink-0 h-full bg-white border-r border-slate-100 flex-col items-center py-2.5 select-none z-20 antialiased"
       >
         <nav className="flex-1 w-full flex flex-col items-center gap-1 px-1.5 overflow-y-auto overflow-x-hidden no-scrollbar">
           {navItems.map((item) => {
@@ -196,7 +196,7 @@ export function ModernBoardLeftSidebar({
       {/* Overlay Backdrop (< 1280px) so expanding panel never crushes 3-col cards */}
       {!isWideDesktop && inspectorOpen && (
         <div
-          className="fixed inset-0 top-[52px] left-[78px] bg-black/20 z-20 transition-opacity hidden phab:block"
+          className="fixed inset-0 top-[52px] left-[78px] bg-black/20 z-20 transition-opacity hidden md:block"
           onClick={() => onInspectorOpenChange(false)}
         />
       )}
@@ -206,7 +206,7 @@ export function ModernBoardLeftSidebar({
         <aside
           aria-label="Workspace insights and quotas"
           className={cn(
-            "h-full bg-white flex-col min-h-0 relative hidden phab:flex",
+            "h-full bg-white flex-col min-h-0 relative hidden md:flex",
             !isWideDesktop
               ? "fixed left-[78px] top-[52px] bottom-0 w-80 max-w-[calc(100vw-78px)] z-30 shadow-lg"
               : "flex-shrink-0 z-10 border-r border-slate-200/70"
@@ -265,7 +265,7 @@ export function ModernBoardLeftSidebar({
             onClick={() => onInspectorOpenChange(false)}
             title="Collapse panel"
             aria-label="Collapse panel"
-            className="hidden phab:flex absolute top-1/2 -translate-y-1/2 -right-3.5 w-3.5 h-11 bg-white border border-l-0 border-slate-200/70 rounded-r-md shadow-xs items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer z-30"
+            className="hidden md:flex absolute top-1/2 -translate-y-1/2 -right-3.5 w-3.5 h-11 bg-white border border-l-0 border-slate-200/70 rounded-r-md shadow-xs items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer z-30"
           >
             <ChevronLeft className="w-3 h-3" strokeWidth={1.8} />
           </button>

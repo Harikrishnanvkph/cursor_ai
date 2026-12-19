@@ -99,17 +99,8 @@ export function ModernBoardTopBar({
 
   return (
     <header className="modern-studio-header h-[52px] min-h-[52px] px-3 lg:px-4 flex items-center justify-between gap-2 lg:gap-4 flex-shrink-0 z-30 select-none w-full min-w-0 antialiased text-white">
-      {/* ZONE 1 — LEFT: Mobile Hamburger + App Switcher */}
+      {/* ZONE 1 — LEFT: App Switcher */}
       <div className="flex items-center gap-1.5 flex-shrink-0">
-        <button
-          type="button"
-          onClick={onOpenMobileMenu}
-          className="flex phab:hidden h-8 w-8 text-white/95 hover:bg-white/15 rounded-lg items-center justify-center cursor-pointer shrink-0 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-white/75"
-          aria-label="Open Navigation Menu"
-        >
-          <Menu className="h-[18px] w-[18px]" strokeWidth={1.8} />
-        </button>
-
         <WorkspaceAppSwitcher activeApp="board" labelBreakpoint="phab" />
       </div>
 
@@ -144,12 +135,12 @@ export function ModernBoardTopBar({
 
       {/* ZONE 3 — RIGHT: Sync, Always-Visible Quota Popover, + New Chart CTA, Profile */}
       <div className="flex items-center justify-end gap-1.5 flex-shrink-0">
-        {/* Sync / Refresh */}
+        {/* Sync / Refresh (desktop/tablet md+; mobile has compact sync inside BoardToolbar) */}
         <button
           type="button"
           onClick={onSync}
           disabled={isSyncing || syncCooldown > 0}
-          className="h-8 px-2 lg:px-2.5 rounded-lg bg-white/15 hover:bg-white/25 text-white transition-colors disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer shrink-0 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-white/75"
+          className="hidden md:flex h-8 px-2 lg:px-2.5 rounded-lg bg-white/15 hover:bg-white/25 text-white transition-colors disabled:opacity-50 items-center justify-center gap-1.5 cursor-pointer shrink-0 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-white/75"
           title={syncCooldown > 0 ? "Synced" : "Refresh from cloud"}
           aria-label="Sync library"
         >

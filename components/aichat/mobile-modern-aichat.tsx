@@ -1,0 +1,1413 @@
+"use client"
+
+import React, { useState, useMemo, useRef, useEffect, useCallback } from "react"
+import dynamic from "next/dynamic"
+import { useShallow } from "zustand/react/shallow"
+import { useRouter } from "next/navigation"
+import {
+  Clock,
+  SquarePen,
+  Ellipsis,
+  ChartColumnBig,
+  MessageCircleDashed,
+  ArrowUp,
+  Square,
+  Sparkles,
+  BarChart2,
+  LayoutGrid,
+  Ruler,
+  Zap,
+  Globe,
+  Compass,
+  Check,
+  ImageIcon,
+  Palette,
+  SlidersHorizontal,
+  Download,
+  Pencil,
+  Loader2,
+  Edit3,
+  Trash2,
+  X,
+  ArrowUpRight,
+  ChevronRight,
+  Copy,
+  ExternalLink,
+  Share2,
+} from "lucide-react"
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetDescription,
+} from "@/components/ui/sheet"
+import { WorkspaceAppSwitcher } from "@/components/shared/workspace-app-switcher"
+import { HistoryDropdown } from "@/components/history-dropdown"
+import { ConfigSidebar } from "@/components/config-sidebar"
+import { ChartPreview } from "@/components/chart-preview"
+import { ChatWindow } from "@/components/aichat/chat-window"
+import { SaveChartDialog } from "@/components/ui/save-chart-dialog"
+import { ClearChartDialog } from "@/components/dialogs/clear-chart-dialog"
+import { UpgradeProDialog } from "@/components/dialogs/upgrade-pro-dialog"
+import { ModeChangeConfirmDialog } from "@/components/dialogs/mode-change-confirm-dialog"
+import { MobileStudioSheet } from "@/components/mobile/mobile-studio-sheet"
+import { MobileExportSheet } from "@/components/mobile/mobile-export-sheet"
+import { MobileChartTypeSheet } from "@/components/mobile/mobile-chart-type-sheet"
+import { MobileCanvasMicroHud } from "@/components/mobile/mobile-canvas-micro-hud"
+import { useChartStore } from "@/lib/chart-store"
+import { useChatStore } from "@/lib/chat-store"
+import { useTemplateStore } from "@/lib/template-store"
+import { useTemplateWorkspaceStore } from "@/lib/stores/template-workspace-store"
+import { useFormatGalleryStore } from "@/lib/stores/format-gallery-store"
+import { useChartStyleStore } from "@/lib/stores/chart-style-store"
+import { useUIStore } from "@/lib/stores/ui-store"
+import { PanelErrorBoundary } from "@/components/ui/panel-error-boundary"
+import { useChartRename } from "@/lib/hooks/use-chart-rename"
+import { useChartExport } from "@/lib/hooks/use-chart-export"
+import { useZoomPan } from "@/lib/hooks/use-zoom-pan"
+import { dataService } from "@/lib/data-service"
+import { cn } from "@/lib/utils"
+import { toast } from "sonner"
+import {
+  parseDim,
+  getAspectRatio,
+  getChartTypeName,
+  ChartAreaSkeleton,
+  GenerationProgressView,
+} from "./aichat-helpers"
+import type { MobileAiChatViewProps } from "./mobile-aichat-view"
+import type { ChatModelId } from "./modern-chat-header-bar"
+
+const FormatGallery = dynamic(
+  () => import("@/components/gallery/FormatGallery").then((m) => m.FormatGallery),
+  { ssr: false }
+)
+const ChartStyleGalleryPage = dynamic(
+  () => import("@/components/chart-style-gallery/ChartStyleGalleryPage").then((m) => m.ChartStyleGalleryPage),
+  { ssr: false }
+)
+
+const ASPECT_RATIO_OPTIONS = [
+  { value: "16:9", label: "16:9", sub: "Landscape", width: 1920, height: 1080 },
+  { value: "9:16", label: "9:16", sub: "Story / Reels", width: 1080, height: 1920 },
+  { value: "1:1", label: "1:1", sub: "Square", width: 1080, height: 1080 },
+  { value: "4:5", label: "4:5", sub: "Portrait Feed", width: 1080, height: 1350 },
+  { value: "4:3", label: "4:3", sub: "Presentation", width: 1440, height: 1080 },
+  { value: "3:2", label: "3:2", sub: "Print / Deck", width: 1620, height: 1080 },
+] as const
+
+const MODEL_OPTIONS: Array<{
+  id: ChatModelId
+  shortLabel: string
+  name: string
+  description: string
+  renderIcon: () => React.ReactNode
+}> = [
+  {
+    id: "gemini-search",
+    shortLabel: "Gemini",
+    name: "Gemini Realtime",
+    description: "Google search + real-time data",
+    renderIcon: () => <Sparkles className="w-4 h-4 text-amber-500 shrink-0" />,
+  },
+  {
+    id: "deepseek-search",
+    shortLabel: "DeepSeek RT",
+    name: "Deepseek Realtime",
+    description: "Live web data enrichment",
+    renderIcon: () => <Sparkles className="w-4 h-4 text-blue-500 shrink-0" />,
+  },
+  {
+    id: "deepseek-brave",
+    shortLabel: "Brave",
+    name: "DeepSeek Brave",
+    description: "Brave web search engine",
+    renderIcon: () => <Compass className="w-4 h-4 text-orange-500 shrink-0" />,
+  },
+  {
+    id: "perplexity",
+    shortLabel: "Perplexity",
+    name: "Perplexity Realtime",
+    description: "Citation-grade live search",
+    renderIcon: () => <Globe className="w-4 h-4 text-teal-500 shrink-0" />,
+  },
+  {
+    id: "deepseek",
+    shortLabel: "DeepSeek",
+    name: "Deepseek Web",
+    description: "Fast general chart generation",
+    renderIcon: () => <Globe className="w-4 h-4 text-[#7B4CE8] shrink-0" />,
+  },
+]
+
+export function MobileModernAiChat({
+  storeHydrated,
+  contentReady,
+  hasJSON,
+  chartData,
+  chartType,
+  setChartType,
+  isProcessing,
+  messages,
+  input,
+  setInput,
+  handleSend,
+  handleInputChange,
+  handlePaste,
+  textareaRef,
+  messagesEndRef,
+  isChatDisabled,
+  hasActiveChart,
+  showActiveBanner,
+  setShowActiveBanner,
+  selectedModel,
+  setSelectedModel,
+  includeImages,
+  setIncludeImages,
+  aiCreditsRemaining,
+  aiCreditsLimit,
+  freeAiCreditsRemaining,
+  purchasedAiCredits,
+  isUpgradeOpen,
+  setIsUpgradeOpen,
+  currentChartState,
+  handleNewConversation,
+  handleResetChart,
+  activeConfig,
+  originalCloudDimensions,
+  currentSnapshotId,
+  renderedFormat,
+  showSaveChartDialog,
+  setShowSaveChartDialog,
+  saveChartDialogName,
+  isUpdate,
+  isSaving,
+  handleSaveChart,
+  handleSaveToCloudClick,
+}: MobileAiChatViewProps) {
+  const router = useRouter()
+  const rename = useChartRename()
+  const exports = useChartExport()
+  const zoomPan = useZoomPan()
+  const chartContainerRef = useRef<HTMLDivElement | null>(null)
+  const refineInputRef = useRef<HTMLTextAreaElement | null>(null)
+
+  const [activeView, setActiveView] = useState<"chat" | "chart">("chat")
+  const [tuneSheetOpen, setTuneSheetOpen] = useState(false)
+  const [recentsOpen, setRecentsOpen] = useState(false)
+  const [actionsSheetOpen, setActionsSheetOpen] = useState(false)
+  const [exportSheetOpen, setExportSheetOpen] = useState(false)
+  const [engineSheetOpen, setEngineSheetOpen] = useState(false)
+  const [ratioSheetOpen, setRatioSheetOpen] = useState(false)
+  const [chartTypeSheetOpen, setChartTypeSheetOpen] = useState(false)
+  const [clearDialogOpen, setClearDialogOpen] = useState(false)
+  const [isSharingLink, setIsSharingLink] = useState(false)
+  const [isRefineFocused, setIsRefineFocused] = useState(false)
+  const [selectedRatio, setSelectedRatio] = useState<string | null>(null)
+
+  const canvasBgType = useUIStore((s) => s.canvasBgType)
+  const canvasBgColor = useUIStore((s) => s.canvasBgColor)
+
+  const {
+    editorMode,
+    generateMode,
+    setGenerateMode,
+    currentTemplate,
+    templateInBackground,
+    showModeChangeConfirm,
+    setModeChangeConfirm,
+    confirmModeChange,
+    cancelModeChange,
+  } = useTemplateStore(
+    useShallow((s) => ({
+      editorMode: s.editorMode,
+      generateMode: s.generateMode,
+      setGenerateMode: s.setGenerateMode,
+      currentTemplate: s.currentTemplate,
+      templateInBackground: s.templateInBackground,
+      showModeChangeConfirm: s.showModeChangeConfirm,
+      setModeChangeConfirm: s.setModeChangeConfirm,
+      confirmModeChange: s.confirmModeChange,
+      cancelModeChange: s.cancelModeChange,
+    }))
+  )
+
+  const activeDraft = useTemplateWorkspaceStore((s) =>
+    s.activeDraftId ? s.drafts.find((d) => d.id === s.activeDraftId) || null : null
+  )
+  const isStyleGalleryOpen = useChartStyleStore((s) => s.isGalleryOpen)
+
+  const {
+    isGalleryOpen,
+    formats,
+    userFormats,
+    selectedFormatId,
+    selectedFormatSnapshot,
+    filters,
+    setFilters,
+    openGallery,
+    clearSelection: clearFormatSelection,
+    loadFormats,
+  } = useFormatGalleryStore(
+    useShallow((s) => ({
+      isGalleryOpen: s.isGalleryOpen,
+      formats: s.formats,
+      userFormats: s.userFormats,
+      selectedFormatId: s.selectedFormatId,
+      selectedFormatSnapshot: s.selectedFormatSnapshot,
+      filters: s.filters,
+      setFilters: s.setFilters,
+      openGallery: s.openGallery,
+      clearSelection: s.clearSelection,
+      loadFormats: s.loadFormats,
+    }))
+  )
+
+  const hasVisualContent = Boolean(
+    (chartData?.datasets?.length > 0 && hasJSON) ||
+      (editorMode === "template" && (Boolean(activeDraft) || currentTemplate || templateInBackground))
+  )
+
+  // Keep selected aspect ratio synced with stores
+  useEffect(() => {
+    if (generateMode === "format") {
+      setSelectedRatio(filters.dimension || null)
+    } else {
+      const cfg = useChartStore.getState().chartConfig
+      if (cfg.responsive && !cfg.manualDimensions) {
+        setSelectedRatio(null)
+      } else {
+        const w = parseDim(cfg.width)
+        const h = parseDim(cfg.height)
+        const match = ASPECT_RATIO_OPTIONS.find((r) => r.width === w && r.height === h)
+        setSelectedRatio(match ? match.value : null)
+      }
+    }
+  }, [generateMode, filters.dimension])
+
+  useEffect(() => {
+    if (generateMode === "format") {
+      loadFormats()
+    }
+  }, [generateMode, loadFormats])
+
+  // If workspace becomes empty while on chart view, return cleanly to unified empty chat screen
+  useEffect(() => {
+    if (!hasVisualContent && !isProcessing && activeView === "chart") {
+      setActiveView("chat")
+      setTuneSheetOpen(false)
+    }
+  }, [hasVisualContent, isProcessing, activeView])
+
+  const handleRatioSelect = useCallback(
+    (opt: (typeof ASPECT_RATIO_OPTIONS)[number] | null) => {
+      if (opt === null) {
+        setSelectedRatio(null)
+        setFilters({ dimension: undefined })
+        if (generateMode === "chart") {
+          useChartStore.getState().initializeChartDimensions(1080, 1080, true)
+        }
+      } else {
+        setSelectedRatio(opt.value)
+        setFilters({ dimension: opt.value })
+        if (generateMode === "chart") {
+          useChartStore.getState().initializeChartDimensions(opt.width, opt.height, false)
+        }
+      }
+      setRatioSheetOpen(false)
+    },
+    [generateMode, setFilters]
+  )
+
+  const selectedFormat = useMemo(() => {
+    if (!selectedFormatId) return null
+    return (
+      (selectedFormatSnapshot?.id === selectedFormatId
+        ? selectedFormatSnapshot
+        : [...formats, ...userFormats].find((f) => f.id === selectedFormatId)) || null
+    )
+  }, [selectedFormatId, selectedFormatSnapshot, formats, userFormats])
+
+  const currentModel =
+    MODEL_OPTIONS.find((m) => m.id === selectedModel) || MODEL_OPTIONS[MODEL_OPTIONS.length - 1]
+
+  const chartSummary = useMemo(() => {
+    const cfgW = parseDim(activeConfig?.width)
+    const cfgH = parseDim(activeConfig?.height)
+    let w = 800
+    let h = 600
+    if (editorMode === "template") {
+      if (renderedFormat?.skeleton?.dimensions) {
+        w = renderedFormat.skeleton.dimensions.width || 800
+        h = renderedFormat.skeleton.dimensions.height || 600
+      } else {
+        const tpl = currentTemplate || templateInBackground
+        if (tpl) {
+          w = tpl.width
+          h = tpl.height
+        }
+      }
+    } else {
+      w = cfgW || (originalCloudDimensions ? parseDim(originalCloudDimensions.width) : null) || 800
+      h = cfgH || (originalCloudDimensions ? parseDim(originalCloudDimensions.height) : null) || 600
+    }
+    return {
+      title: rename.chartTitle || "Generated Chart",
+      typeLabel: editorMode === "template" ? "Template" : getChartTypeName(chartType),
+      aspectLabel: getAspectRatio(w, h),
+      dimsText: `${w} × ${h} px`,
+    }
+  }, [activeConfig, editorMode, renderedFormat, currentTemplate, templateInBackground, originalCloudDimensions, rename.chartTitle, chartType])
+
+  const handleCopyShareLink = async () => {
+    if (!currentSnapshotId) {
+      toast.error("Please save your chart to the cloud first to share.")
+      return
+    }
+    try {
+      setIsSharingLink(true)
+      toast.loading("Generating share link...", { id: "share-link" })
+      const response = await dataService.generateShareLink(currentSnapshotId)
+      if (response.error || !response.data) {
+        throw new Error(response.error || "Failed to generate link")
+      }
+      const shareUrl = `${window.location.origin}/share/${response.data.share_id}`
+      await navigator.clipboard.writeText(shareUrl)
+      toast.success("Share link copied to clipboard!", { id: "share-link" })
+    } catch (err: any) {
+      toast.error(err.message || "Failed to generate share link.", { id: "share-link" })
+    } finally {
+      setIsSharingLink(false)
+    }
+  }
+
+  const handleOpenShareLink = async () => {
+    if (!currentSnapshotId) {
+      toast.error("Please save your chart to the cloud first to share.")
+      return
+    }
+    const newWindow = window.open("about:blank", "_blank")
+    if (!newWindow) {
+      toast.error("Pop-up blocked! Please allow popups for this site.")
+      return
+    }
+    try {
+      setIsSharingLink(true)
+      toast.loading("Generating share link...", { id: "share-link" })
+      const response = await dataService.generateShareLink(currentSnapshotId)
+      if (response.error || !response.data) {
+        throw new Error(response.error || "Failed to generate link")
+      }
+      const shareUrl = `${window.location.origin}/share/${response.data.share_id}`
+      newWindow.location.href = shareUrl
+      toast.dismiss("share-link")
+    } catch (err: any) {
+      newWindow.close()
+      toast.error(err.message || "Failed to generate share link.", { id: "share-link" })
+    } finally {
+      setIsSharingLink(false)
+    }
+  }
+
+  const handleToggleMode = () => {
+    if (generateMode === "format") {
+      setGenerateMode("chart")
+      useTemplateStore.getState().setEditorMode("chart")
+    } else {
+      setGenerateMode("format")
+      loadFormats()
+    }
+  }
+
+  const handleSwitchWorkspaceMode = (mode: "chart" | "template") => {
+    if (mode === "chart") {
+      const templateStore = useTemplateStore.getState()
+      templateStore.setGenerateMode("chart")
+      templateStore.setEditorMode("chart")
+    } else {
+      useTemplateStore.getState().requestTemplateTransition(() => {
+        const templateStore = useTemplateStore.getState()
+        templateStore.setGenerateMode("format")
+        templateStore.performEditorModeChange("template")
+        if (!selectedFormatId) {
+          openGallery()
+        }
+      })
+    }
+  }
+
+  const creditPercent =
+    aiCreditsLimit > 0
+      ? Math.max(0, Math.min(100, Math.round((aiCreditsRemaining / aiCreditsLimit) * 100)))
+      : 0
+
+  const isOutOfCredits = aiCreditsRemaining <= 0
+  const isLowCredits = !isOutOfCredits && aiCreditsRemaining <= 2
+
+  const showModeToggle = hasVisualContent || isProcessing
+
+  return (
+    <div className="fixed inset-0 h-dvh-screen w-full bg-white text-slate-900 flex flex-col overflow-hidden font-sans antialiased">
+      {/* ── Minimal 48px Light Studio Header ── */}
+      <header className="h-12 min-h-[48px] px-3 border-b border-slate-200/70 bg-white/95 backdrop-blur-md flex items-center justify-between gap-2 shrink-0 z-30 pt-safe">
+        {/* Left: Workspace App Switcher */}
+        <div className="flex items-center min-w-0 shrink-0">
+          <WorkspaceAppSwitcher
+            activeApp="aichat"
+            variant="light"
+            alwaysShowLabel={!showModeToggle}
+            onOpenRecents={() => setRecentsOpen(true)}
+            showProfile
+          />
+        </div>
+
+        {/* Center: Segmented Chat | Chart pill (ONLY once a chart exists or is generating) */}
+        {showModeToggle && (
+          <div className="flex items-center p-[3px] rounded-full bg-slate-100 border border-slate-200/70 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveView("chat")
+                setTuneSheetOpen(false)
+              }}
+              className={cn(
+                "h-7 px-2.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap",
+                activeView === "chat"
+                  ? "bg-white text-[#7B4CE8] shadow-2xs"
+                  : "text-slate-600 hover:text-slate-900"
+              )}
+            >
+              <MessageCircleDashed className="w-3.5 h-3.5 shrink-0" />
+              <span>Chat</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveView("chart")
+                setShowActiveBanner(false)
+              }}
+              className={cn(
+                "relative h-7 px-2.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap",
+                activeView === "chart"
+                  ? "bg-white text-[#7B4CE8] shadow-2xs"
+                  : "text-slate-600 hover:text-slate-900"
+              )}
+            >
+              <ChartColumnBig className="w-3.5 h-3.5 shrink-0" />
+              <span>Chart</span>
+              {showActiveBanner && activeView === "chat" && (
+                <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-[#7B4CE8] ring-2 ring-slate-100 animate-pulse" />
+              )}
+            </button>
+          </div>
+        )}
+
+        {/* Right: Calm action cluster */}
+        <div className="flex items-center gap-1 shrink-0">
+          {!showModeToggle ? (
+            <button
+              type="button"
+              onClick={() => setRecentsOpen(true)}
+              className="h-8 w-8 rounded-lg flex items-center justify-center text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
+              title="Recent Charts"
+              aria-label="Recent Charts"
+            >
+              <Clock className="w-4 h-4" strokeWidth={1.9} />
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  handleNewConversation()
+                  setActiveView("chat")
+                  setTuneSheetOpen(false)
+                }}
+                className="h-8 w-8 rounded-lg flex items-center justify-center text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
+                title="New Chat"
+                aria-label="New Chat"
+              >
+                <SquarePen className="w-4 h-4" strokeWidth={1.9} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setActionsSheetOpen(true)}
+                className="h-8 w-8 rounded-lg flex items-center justify-center text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
+                title="More Actions"
+                aria-label="More Actions"
+              >
+                <Ellipsis className="w-4 h-4" strokeWidth={1.9} />
+              </button>
+            </>
+          )}
+        </div>
+      </header>
+
+      {/* ── Dual-Layer Workspace (Persistent real-dimension Chart layer prevents 0x0 ResizeObserver & broken exports) ── */}
+      <div className="flex-1 min-h-0 flex flex-col relative overflow-hidden">
+        {/* Layer 1: Live Chart Canvas + Split Tune Sheet + Docked Refine Bar */}
+        {storeHydrated && (hasVisualContent || isProcessing) && (
+          <div
+            className={cn(
+              "flex flex-col min-h-0 overflow-hidden",
+              activeView === "chart"
+                ? "relative flex-1 z-10 opacity-100"
+                : "absolute inset-0 z-0 opacity-0 pointer-events-none invisible"
+            )}
+          >
+            {/* Upper Slot: Live Canvas */}
+            <div
+              className="flex-1 min-h-0 relative flex flex-col overflow-hidden"
+              style={{
+                backgroundColor: canvasBgType === "transparent" ? "transparent" : canvasBgColor,
+                backgroundImage:
+                  canvasBgType === "transparent"
+                    ? "linear-gradient(45deg, #f1f5f9 25%, transparent 25%), linear-gradient(-45deg, #f1f5f9 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #f1f5f9 75%), linear-gradient(-45deg, transparent 75%, #f1f5f9 75%)"
+                    : undefined,
+                backgroundSize: canvasBgType === "transparent" ? "20px 20px" : undefined,
+                backgroundPosition:
+                  canvasBgType === "transparent" ? "0 0, 0 10px, 10px -10px, -10px 0px" : undefined,
+              }}
+            >
+              {!contentReady && hasJSON && (
+                <div className="absolute inset-0 z-20 bg-white">
+                  <ChartAreaSkeleton />
+                </div>
+              )}
+
+              {hasVisualContent ? (
+                <>
+                  {isProcessing && (
+                    <div className="absolute top-2.5 left-1/2 -translate-x-1/2 z-30 bg-white/95 backdrop-blur-md px-3 py-1.5 rounded-full border border-violet-200 shadow-md flex items-center gap-2">
+                      <span className="w-2 h-2 rounded-full bg-[#7B4CE8] animate-ping" />
+                      <span className="text-[11px] font-semibold text-slate-800 whitespace-nowrap">
+                        Updating chart...
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => useChatStore.getState().stopGeneration()}
+                        className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 hover:bg-rose-50 hover:text-rose-600 text-slate-600 font-medium flex items-center gap-1 cursor-pointer"
+                      >
+                        <Square className="w-2 h-2 fill-current text-rose-500" />
+                        <span>Cancel</span>
+                      </button>
+                    </div>
+                  )}
+
+                  <ChartPreview
+                    variant="aichat"
+                    hideToolbar={true}
+                    externalZoomPan={zoomPan}
+                    externalContainerRef={chartContainerRef}
+                  />
+
+                  <MobileCanvasMicroHud
+                    chartContainerRef={chartContainerRef}
+                    zoomPan={zoomPan}
+                    hidden={isRefineFocused || tuneSheetOpen}
+                    hideStyles={true}
+                  />
+                </>
+              ) : isProcessing ? (
+                <GenerationProgressView />
+              ) : null}
+            </div>
+
+            {/* Middle Slot: Non-modal Split/Peek Customize Sheet */}
+            <MobileStudioSheet
+              open={activeView === "chart" && tuneSheetOpen}
+              onClose={() => setTuneSheetOpen(false)}
+              title="Customize Chart"
+              icon={SlidersHorizontal}
+            >
+              <ConfigSidebar variant="modern" />
+            </MobileStudioSheet>
+
+            {/* Bottom Slot: Docked Refine Bar (AI Prompt + Styles + Tune + Export) */}
+            {!tuneSheetOpen && (
+              <div className="px-2.5 py-2 pb-safe bg-white border-t border-slate-200/80 flex items-center gap-1.5 shrink-0 z-20">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    if (!input.trim() || isProcessing || isChatDisabled) return
+                    handleSend(e)
+                    refineInputRef.current?.blur()
+                  }}
+                  className="flex-1 min-w-0 flex items-center gap-1.5 bg-slate-100/90 focus-within:bg-white border border-slate-200/80 focus-within:border-[#7B4CE8] focus-within:ring-2 focus-within:ring-[#7B4CE8]/15 rounded-full pl-3 pr-1 py-1 transition-colors"
+                >
+                  <textarea
+                    ref={refineInputRef}
+                    value={input}
+                    onChange={(e) => {
+                      handleInputChange(e)
+                    }}
+                    onFocus={() => setIsRefineFocused(true)}
+                    onBlur={() => setIsRefineFocused(false)}
+                    rows={1}
+                    placeholder="Ask AI to modify..."
+                    disabled={isProcessing || isChatDisabled}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault()
+                        if (!isChatDisabled && input.trim()) {
+                          handleSend(e)
+                          refineInputRef.current?.blur()
+                        }
+                      }
+                    }}
+                    className="mobile-input-no-zoom flex-1 min-w-0 bg-transparent text-slate-800 placeholder-slate-400 resize-none max-h-[64px] leading-snug py-0.5 focus:outline-none disabled:opacity-50"
+                    style={{ height: "24px" }}
+                  />
+                  {isProcessing ? (
+                    <button
+                      type="button"
+                      onClick={() => useChatStore.getState().stopGeneration()}
+                      className="w-7 h-7 rounded-full bg-rose-500 text-white flex items-center justify-center shrink-0 cursor-pointer"
+                      aria-label="Stop generation"
+                    >
+                      <Square className="w-3 h-3 fill-current" />
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      disabled={!input.trim() || isChatDisabled}
+                      className={cn(
+                        "w-7 h-7 rounded-full flex items-center justify-center shrink-0 transition-colors",
+                        input.trim() && !isChatDisabled
+                          ? "bg-[#7B4CE8] text-white cursor-pointer"
+                          : "bg-slate-200/80 text-slate-400 cursor-not-allowed"
+                      )}
+                      aria-label="Send refinement"
+                    >
+                      <ArrowUp className="w-3.5 h-3.5" strokeWidth={2.5} />
+                    </button>
+                  )}
+                </form>
+
+                {!isRefineFocused && (
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (editorMode === "template") {
+                          openGallery()
+                        } else {
+                          useChartStyleStore.getState().toggleGallery()
+                        }
+                      }}
+                      className="h-9 w-9 rounded-full bg-slate-100 hover:bg-violet-50 text-slate-700 hover:text-[#7B4CE8] flex items-center justify-center transition-colors cursor-pointer"
+                      title={editorMode === "template" ? "Templates" : "Chart Styles"}
+                      aria-label={editorMode === "template" ? "Templates" : "Chart Styles"}
+                    >
+                      {editorMode === "template" ? (
+                        <LayoutGrid className="w-4 h-4" />
+                      ) : (
+                        <Palette className="w-4 h-4" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTuneSheetOpen(true)}
+                      className="h-9 w-9 rounded-full bg-violet-50 hover:bg-violet-100 text-[#7B4CE8] flex items-center justify-center transition-colors cursor-pointer"
+                      title="Tune chart settings"
+                      aria-label="Tune chart settings"
+                    >
+                      <SlidersHorizontal className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setExportSheetOpen(true)}
+                      className="h-9 w-9 rounded-full bg-[#7B4CE8] hover:bg-[#6A3CD8] text-white flex items-center justify-center shadow-sm transition-colors cursor-pointer"
+                      title="Save, Share & Export"
+                      aria-label="Save, Share & Export"
+                    >
+                      <Download className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Layer 2: Calm Conversational Chat View + Docked Smart Composer */}
+        {activeView === "chat" && (
+          <div className="flex-1 min-h-0 flex flex-col bg-white z-20 overflow-hidden">
+            <div className="flex-1 min-h-0 relative overflow-hidden">
+              <ChatWindow
+                messages={messages}
+                input={input}
+                setInput={setInput}
+                onSend={handleSend}
+                isProcessing={isProcessing}
+                hasActiveChart={hasActiveChart}
+                showActiveBanner={showActiveBanner}
+                setShowActiveBanner={setShowActiveBanner}
+                isChatDisabled={isChatDisabled}
+                disabledMessage="Select a template or switch to Standard Chart to start."
+                messagesEndRef={messagesEndRef}
+                textareaRef={textareaRef}
+                currentChartState={currentChartState}
+                bottomPaddingClass="pb-4"
+                activeChartSummary={hasVisualContent ? chartSummary : null}
+                onViewChart={() => {
+                  setActiveView("chart")
+                  setShowActiveBanner(false)
+                }}
+                onQuickTune={() => {
+                  setActiveView("chart")
+                  setShowActiveBanner(false)
+                  setTuneSheetOpen(true)
+                }}
+              />
+            </div>
+
+            {/* In-Flow Docked Smart Composer with 3 Lightweight Context Chips */}
+            <div className="px-3 pt-2 pb-safe bg-white border-t border-slate-100 shrink-0">
+              {/* Context Chips Strip */}
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-2">
+                {/* Chip 1: Output Mode */}
+                <button
+                  type="button"
+                  onClick={handleToggleMode}
+                  className={cn(
+                    "h-7 px-2.5 rounded-full border text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer",
+                    generateMode === "format"
+                      ? "bg-violet-50 border-violet-300 text-[#5E35B8]"
+                      : "bg-slate-50 border-slate-200/80 text-slate-700 hover:bg-slate-100"
+                  )}
+                  title="Tap to switch between Standard Chart and Infographic Template"
+                >
+                  {generateMode === "format" ? (
+                    <>
+                      <Sparkles className="w-3 h-3 text-[#7B4CE8]" />
+                      <span>Infographic · 2cr</span>
+                    </>
+                  ) : (
+                    <>
+                      <BarChart2 className="w-3 h-3 text-[#7B4CE8]" />
+                      <span>Chart · 1cr</span>
+                    </>
+                  )}
+                </button>
+
+                {/* Chip 1b: Optional Template Blueprint (only in Infographic mode) */}
+                {generateMode === "format" && (
+                  selectedFormat ? (
+                    <div className="h-7 pl-2.5 pr-1 rounded-full bg-violet-50 border border-violet-200 text-[#5E35B8] text-[11px] font-semibold flex items-center gap-1 shrink-0 max-w-[160px]">
+                      <button
+                        type="button"
+                        onClick={() => openGallery()}
+                        className="truncate cursor-pointer"
+                      >
+                        {selectedFormat.name}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => clearFormatSelection()}
+                        className="p-0.5 rounded-full hover:bg-violet-200/60 cursor-pointer"
+                        aria-label="Clear template"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => openGallery()}
+                      className="h-7 px-2.5 rounded-full border border-dashed border-violet-300 bg-violet-50/40 text-[#7B4CE8] text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <LayoutGrid className="w-3 h-3" />
+                      <span>Templates</span>
+                    </button>
+                  )
+                )}
+
+                {/* Chip 2: Aspect Ratio */}
+                {(!hasActiveChart || generateMode === "format") && (
+                  <button
+                    type="button"
+                    onClick={() => setRatioSheetOpen(true)}
+                    className={cn(
+                      "h-7 px-2.5 rounded-full border text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer",
+                      selectedRatio
+                        ? "bg-violet-50 border-violet-200 text-[#5E35B8]"
+                        : "bg-slate-50 border-slate-200/80 text-slate-700 hover:bg-slate-100"
+                    )}
+                  >
+                    <Ruler className="w-3 h-3 text-slate-500" />
+                    <span>{selectedRatio || "Auto"}</span>
+                  </button>
+                )}
+
+                {/* Chip 3: AI Engine & Remaining Credits */}
+                <button
+                  type="button"
+                  onClick={() => setEngineSheetOpen(true)}
+                  className={cn(
+                    "h-7 px-2.5 rounded-full border text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ml-auto",
+                    isOutOfCredits
+                      ? "bg-rose-50 border-rose-200 text-rose-600"
+                      : isLowCredits
+                        ? "bg-amber-50 border-amber-200 text-amber-700"
+                        : "bg-slate-50 border-slate-200/80 text-slate-700 hover:bg-slate-100"
+                  )}
+                >
+                  {currentModel.renderIcon()}
+                  <span className="truncate max-w-[78px]">{currentModel.shortLabel}</span>
+                  <span className="w-px h-3 bg-slate-300/80" />
+                  <span className="inline-flex items-center gap-0.5 tabular-nums">
+                    <Zap className="w-3 h-3 fill-current" />
+                    {aiCreditsRemaining}
+                  </span>
+                </button>
+              </div>
+
+              {/* Rounded Smart Composer Form */}
+              <form
+                onSubmit={handleSend}
+                className="flex items-end gap-2 rounded-2xl border border-slate-200/90 focus-within:border-[#7B4CE8] focus-within:ring-2 focus-within:ring-[#7B4CE8]/15 bg-slate-50/70 focus-within:bg-white px-3 py-1.5 shadow-2xs transition-colors"
+              >
+                <textarea
+                  ref={textareaRef}
+                  value={input}
+                  onChange={handleInputChange}
+                  onPaste={handlePaste}
+                  rows={1}
+                  placeholder={
+                    hasActiveChart
+                      ? "Modify colors, title, data..."
+                      : generateMode === "format"
+                        ? "Describe your infographic..."
+                        : "Ask AI to create a chart..."
+                  }
+                  disabled={isProcessing || isChatDisabled}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      e.preventDefault()
+                      if (!isChatDisabled && input.trim()) {
+                        handleSend(e)
+                      }
+                    }
+                  }}
+                  className="mobile-input-no-zoom flex-1 min-w-0 bg-transparent py-1.5 text-slate-800 placeholder-slate-400 resize-none max-h-[108px] min-h-[34px] leading-snug focus:outline-none disabled:opacity-50"
+                />
+
+                {isProcessing ? (
+                  <button
+                    type="button"
+                    onClick={() => useChatStore.getState().stopGeneration()}
+                    className="w-9 h-9 rounded-xl bg-rose-500 hover:bg-rose-600 text-white flex items-center justify-center shrink-0 mb-0.5 shadow-2xs cursor-pointer"
+                    aria-label="Stop generation"
+                  >
+                    <Square className="w-3.5 h-3.5 fill-current" />
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    disabled={!input.trim() || isChatDisabled}
+                    className={cn(
+                      "w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mb-0.5 transition-colors",
+                      input.trim() && !isChatDisabled
+                        ? "bg-[#7B4CE8] hover:bg-[#6A3CD8] text-white shadow-sm cursor-pointer"
+                        : "bg-slate-200/80 text-slate-400 cursor-not-allowed"
+                    )}
+                    aria-label="Send message"
+                  >
+                    <ArrowUp className="w-4 h-4" strokeWidth={2.5} />
+                  </button>
+                )}
+              </form>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* ── Bottom Sheets ── */}
+
+      {/* 1. Recents / History Sheet */}
+      <Sheet open={recentsOpen} onOpenChange={setRecentsOpen}>
+        <SheetContent
+          side="bottom"
+          className="rounded-t-2xl h-[80dvh] flex flex-col p-0 pb-safe bg-white border-t border-slate-200 z-[110] font-sans w-full max-w-2xl mx-auto"
+        >
+          <SheetHeader className="text-left px-4 pt-4 pb-2 border-b border-slate-100 shrink-0">
+            <SheetTitle className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+              <Clock className="w-4 h-4 text-[#7B4CE8]" />
+              <span>Recent Charts &amp; Chats</span>
+            </SheetTitle>
+            <SheetDescription className="sr-only">
+              Restore a previous chart or conversation
+            </SheetDescription>
+          </SheetHeader>
+          <div className="flex-1 min-h-0 overflow-hidden">
+            <HistoryDropdown
+              variant="sidebar"
+              onConversationRestored={() => {
+                setRecentsOpen(false)
+                setActiveView("chart")
+              }}
+            />
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      {/* 2. AI Engine, Web Images & Credits Sheet */}
+      <Sheet open={engineSheetOpen} onOpenChange={setEngineSheetOpen}>
+        <SheetContent
+          side="bottom"
+          className="rounded-t-2xl max-h-[85dvh] overflow-y-auto p-4 pb-safe bg-white border-t border-slate-200 z-[110] font-sans w-full max-w-2xl mx-auto"
+        >
+          <SheetHeader className="text-left pb-3 border-b border-slate-100">
+            <SheetTitle className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-[#7B4CE8]" />
+              <span>AI Engine &amp; Credits</span>
+            </SheetTitle>
+            <SheetDescription className="sr-only">
+              Choose AI engine, toggle web image enrichment, and inspect AI credits
+            </SheetDescription>
+          </SheetHeader>
+
+          <div className="pt-4 space-y-4">
+            {/* Credits Card */}
+            <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <div className="w-7 h-7 rounded-lg bg-violet-100 text-[#7B4CE8] flex items-center justify-center">
+                    <Zap className="w-3.5 h-3.5 fill-current" />
+                  </div>
+                  <div>
+                    <div className="text-xs font-semibold text-slate-900">Credits Remaining</div>
+                    <div className="text-[11px] text-slate-500">
+                      {purchasedAiCredits && purchasedAiCredits > 0
+                        ? `${freeAiCreditsRemaining ?? 0} free + ${purchasedAiCredits} paid`
+                        : "1 cr / chart · 2 cr / infographic"}
+                    </div>
+                  </div>
+                </div>
+                <span className="text-sm font-bold text-[#7B4CE8] tabular-nums">
+                  {aiCreditsRemaining}/{aiCreditsLimit}
+                </span>
+              </div>
+              <div className="h-1.5 w-full rounded-full bg-slate-200/70 overflow-hidden">
+                <div
+                  className={cn(
+                    "h-full rounded-full transition-all",
+                    isOutOfCredits ? "bg-rose-500" : isLowCredits ? "bg-amber-500" : "bg-[#7B4CE8]"
+                  )}
+                  style={{ width: `${creditPercent}%` }}
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setEngineSheetOpen(false)
+                  setIsUpgradeOpen(true)
+                }}
+                className="w-full h-9 rounded-xl bg-[#7B4CE8] hover:bg-[#6A3CD8] text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <span>{isOutOfCredits ? "Get More Credits" : "View Plans & Top Ups"}</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {/* Web Images Toggle */}
+            <button
+              type="button"
+              onClick={() => setIncludeImages(!includeImages)}
+              className="w-full flex items-center justify-between gap-3 p-3 rounded-xl border border-slate-200/80 bg-white hover:bg-slate-50 text-left cursor-pointer"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-violet-50 text-[#7B4CE8] flex items-center justify-center shrink-0">
+                  <ImageIcon className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-slate-900">Include Web Images</div>
+                  <div className="text-[11px] text-slate-500 truncate">
+                    Auto-enrich charts with logos &amp; photos
+                  </div>
+                </div>
+              </div>
+              <span
+                className={cn(
+                  "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors",
+                  includeImages ? "bg-[#7B4CE8]" : "bg-slate-300"
+                )}
+              >
+                <span
+                  className={cn(
+                    "inline-block h-4 w-4 rounded-full bg-white shadow-sm transition-transform",
+                    includeImages ? "translate-x-4" : "translate-x-0.5"
+                  )}
+                />
+              </span>
+            </button>
+
+            {/* Model Selection List */}
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 px-0.5">
+                AI Model Engine
+              </div>
+              <div className="space-y-1">
+                {MODEL_OPTIONS.map((model) => {
+                  const active = selectedModel === model.id
+                  return (
+                    <button
+                      key={model.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedModel(model.id)
+                        setEngineSheetOpen(false)
+                      }}
+                      className={cn(
+                        "w-full flex items-center justify-between gap-2.5 p-2.5 rounded-xl border text-left transition-colors cursor-pointer",
+                        active
+                          ? "bg-violet-50 border-violet-300"
+                          : "bg-white border-slate-200/70 hover:bg-slate-50"
+                      )}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-8 h-8 rounded-lg bg-slate-50 border border-slate-200/60 flex items-center justify-center shrink-0">
+                          {model.renderIcon()}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-slate-900 truncate">
+                            {model.name}
+                          </div>
+                          <div className="text-[11px] text-slate-500 truncate">
+                            {model.description}
+                          </div>
+                        </div>
+                      </div>
+                      {active && <Check className="w-4 h-4 text-[#7B4CE8] shrink-0" />}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      {/* 3. Aspect Ratio Sheet */}
+      <Sheet open={ratioSheetOpen} onOpenChange={setRatioSheetOpen}>
+        <SheetContent
+          side="bottom"
+          className="rounded-t-2xl max-h-[75dvh] overflow-y-auto p-4 pb-safe bg-white border-t border-slate-200 z-[110] font-sans w-full max-w-2xl mx-auto"
+        >
+          <SheetHeader className="text-left pb-3 border-b border-slate-100">
+            <SheetTitle className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+              <Ruler className="w-4 h-4 text-[#7B4CE8]" />
+              <span>Canvas Aspect Ratio</span>
+            </SheetTitle>
+            <SheetDescription className="sr-only">
+              Select a target canvas aspect ratio for chart generation
+            </SheetDescription>
+          </SheetHeader>
+          <div className="pt-4 space-y-2.5">
+            <button
+              type="button"
+              onClick={() => handleRatioSelect(null)}
+              className={cn(
+                "w-full min-h-[44px] px-3 py-2 rounded-xl border flex items-center justify-between text-xs font-semibold transition-colors cursor-pointer",
+                selectedRatio === null
+                  ? "bg-violet-50 border-violet-300 text-[#5E35B8]"
+                  : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
+              )}
+            >
+              <span>All Ratios (Auto-fit)</span>
+              {selectedRatio === null && <Check className="w-4 h-4 text-[#7B4CE8]" />}
+            </button>
+            <div className="grid grid-cols-2 gap-2">
+              {ASPECT_RATIO_OPTIONS.map((opt) => {
+                const active = selectedRatio === opt.value
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => handleRatioSelect(active ? null : opt)}
+                    className={cn(
+                      "min-h-[48px] px-3 py-2 rounded-xl border flex items-center justify-between text-left transition-colors cursor-pointer",
+                      active
+                        ? "bg-violet-50 border-violet-300 text-[#5E35B8]"
+                        : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
+                    )}
+                  >
+                    <div>
+                      <div className="text-xs font-bold">{opt.label}</div>
+                      <div className="text-[10px] text-slate-500">
+                        {opt.sub} · {opt.width}×{opt.height}
+                      </div>
+                    </div>
+                    {active && <Check className="w-4 h-4 text-[#7B4CE8] shrink-0" />}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      {/* 4. Document Actions Sheet (···) */}
+      <Sheet open={actionsSheetOpen} onOpenChange={setActionsSheetOpen}>
+        <SheetContent
+          side="bottom"
+          onOpenAutoFocus={(e) => e.preventDefault()}
+          className="rounded-t-2xl max-h-[85dvh] overflow-y-auto overflow-x-hidden p-4 pb-safe bg-white border-t border-slate-200 z-[110] font-sans w-full max-w-2xl mx-auto"
+        >
+          <SheetHeader className="text-left pr-8 pb-3 border-b border-slate-100">
+            <SheetTitle className="text-sm font-semibold text-slate-900 truncate">
+              {chartSummary.title}
+            </SheetTitle>
+            <SheetDescription className="text-xs text-slate-500">
+              {chartSummary.typeLabel} · {chartSummary.aspectLabel} · {chartSummary.dimsText}
+            </SheetDescription>
+          </SheetHeader>
+
+          <div className="pt-4 space-y-3">
+            {/* Inline Rename (unified container prevents mobile overflow) */}
+            {rename.canEditTitle && (
+              <div className="flex items-center gap-1.5 h-10 w-full rounded-xl border border-slate-200/90 bg-slate-50/70 focus-within:bg-white focus-within:border-[#7B4CE8] focus-within:ring-2 focus-within:ring-[#7B4CE8]/15 px-3 pr-1.5 transition-colors overflow-hidden">
+                <input
+                  type="text"
+                  value={rename.isRenaming ? rename.renameValue : rename.chartTitle}
+                  onFocus={() => {
+                    if (!rename.isRenaming) rename.handleStartRename()
+                  }}
+                  onChange={(e) => rename.setRenameValue(e.target.value)}
+                  onKeyDown={rename.handleRenameKeyDown}
+                  className="mobile-input-no-zoom flex-1 min-w-0 w-full bg-transparent text-slate-900 font-medium placeholder:text-slate-400 focus:outline-none truncate"
+                  placeholder="Chart title..."
+                  disabled={rename.isSavingRename}
+                />
+                {rename.isRenaming && (
+                  <button
+                    type="button"
+                    onClick={rename.handleSaveRename}
+                    disabled={rename.isSavingRename}
+                    className="shrink-0 h-7 px-2.5 rounded-lg bg-[#7B4CE8] hover:bg-[#6A3CD8] text-white text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    {rename.isSavingRename ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <Check className="w-3 h-3" strokeWidth={2.4} />
+                    )}
+                    <span>Save</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Chart / Template Mode Toggle */}
+            <div className="grid grid-cols-2 p-1 rounded-xl bg-slate-100 border border-slate-200/60">
+              <button
+                type="button"
+                onClick={() => handleSwitchWorkspaceMode("chart")}
+                className={cn(
+                  "h-9 rounded-lg text-xs font-semibold transition-colors cursor-pointer",
+                  editorMode === "chart"
+                    ? "bg-white text-[#7B4CE8] shadow-2xs"
+                    : "text-slate-600"
+                )}
+              >
+                Chart Mode
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchWorkspaceMode("template")}
+                className={cn(
+                  "h-9 rounded-lg text-xs font-semibold transition-colors cursor-pointer",
+                  editorMode === "template"
+                    ? "bg-white text-[#7B4CE8] shadow-2xs"
+                    : "text-slate-600"
+                )}
+              >
+                Template Mode
+              </button>
+            </div>
+
+            {/* Action Rows */}
+            <div className="space-y-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setActionsSheetOpen(false)
+                  setChartTypeSheetOpen(true)
+                }}
+                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-slate-50 text-xs font-medium text-slate-800 cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5">
+                  <BarChart2 className="w-4 h-4 text-[#7B4CE8]" />
+                  <span>Change Chart Type</span>
+                </span>
+                <span className="text-[11px] text-slate-500 flex items-center gap-1">
+                  {getChartTypeName(chartType)}
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActionsSheetOpen(false)
+                  setRecentsOpen(true)
+                }}
+                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-slate-50 text-xs font-medium text-slate-800 cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Clock className="w-4 h-4 text-slate-500" />
+                  <span>Recent Charts &amp; History</span>
+                </span>
+                <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActionsSheetOpen(false)
+                  router.push("/editor")
+                }}
+                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-slate-50 text-xs font-medium text-slate-800 cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Edit3 className="w-4 h-4 text-slate-500" />
+                  <span>Open in Advanced Editor</span>
+                </span>
+                <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+              </button>
+
+              {/* Share Link Actions */}
+              <div className="pt-2 space-y-1.5">
+                <div className="flex items-center justify-between px-1">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                    <Share2 className="w-3 h-3" />
+                    <span>Share Link</span>
+                  </span>
+                  {!currentSnapshotId && (
+                    <span className="text-[11px] text-slate-400">Save to cloud first</span>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={!currentSnapshotId || isSharingLink}
+                    onClick={() => {
+                      setActionsSheetOpen(false)
+                      handleCopyShareLink()
+                    }}
+                    className="h-10 rounded-xl border border-slate-200/80 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 flex items-center justify-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    {isSharingLink ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5 text-slate-500" />
+                    )}
+                    <span>Copy Link</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!currentSnapshotId || isSharingLink}
+                    onClick={() => {
+                      setActionsSheetOpen(false)
+                      handleOpenShareLink()
+                    }}
+                    className="h-10 rounded-xl border border-slate-200/80 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 flex items-center justify-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 text-slate-500" />
+                    <span>Open Share</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="my-1 border-t border-slate-100" />
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActionsSheetOpen(false)
+                  setClearDialogOpen(true)
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl hover:bg-rose-50 text-xs font-semibold text-rose-600 cursor-pointer"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>Clear Workspace</span>
+              </button>
+            </div>
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      {/* 5. Export & Share Sheet */}
+      <MobileExportSheet
+        open={exportSheetOpen}
+        onOpenChange={setExportSheetOpen}
+        hasData={hasVisualContent}
+        editorMode={editorMode}
+        isSaving={isSaving}
+        isSharingLink={isSharingLink}
+        currentSnapshotId={currentSnapshotId}
+        onSaveClick={handleSaveToCloudClick}
+        onCopyShareLink={handleCopyShareLink}
+        onOpenShareLink={handleOpenShareLink}
+        exports={exports}
+      />
+
+      {/* 6. Touch Chart Type Picker Sheet */}
+      <MobileChartTypeSheet
+        open={chartTypeSheetOpen}
+        onOpenChange={setChartTypeSheetOpen}
+        value={chartType}
+        onChange={(val) => setChartType(val as any)}
+      />
+
+      {/* Dialogs */}
+      <ClearChartDialog
+        open={clearDialogOpen}
+        onOpenChange={setClearDialogOpen}
+        onSuccess={() => {
+          handleResetChart()
+          setActiveView("chat")
+          setTuneSheetOpen(false)
+        }}
+      />
+
+      <SaveChartDialog
+        open={showSaveChartDialog}
+        defaultName={saveChartDialogName}
+        isUpdate={isUpdate}
+        isSaving={isSaving}
+        onSave={handleSaveChart}
+        onCancel={() => setShowSaveChartDialog(false)}
+      />
+
+      <ModeChangeConfirmDialog
+        open={showModeChangeConfirm}
+        onOpenChange={setModeChangeConfirm}
+        onConfirm={confirmModeChange}
+        onCancel={cancelModeChange}
+      />
+
+      <UpgradeProDialog
+        open={isUpgradeOpen}
+        onOpenChange={setIsUpgradeOpen}
+        featureHighlight="ai"
+        title="Need More AI Credits?"
+        description={`You have ${aiCreditsRemaining} AI credits remaining of your monthly ${aiCreditsLimit} limit. Choose a top-up pack to keep generating charts.`}
+      />
+
+      {isGalleryOpen && (
+        <div className="fixed inset-0 z-[105] bg-white flex flex-col overflow-hidden pb-safe">
+          <FormatGallery />
+        </div>
+      )}
+      {isStyleGalleryOpen && (
+        <div className="fixed inset-0 z-[105] bg-white flex flex-col overflow-hidden pb-safe">
+          <PanelErrorBoundary panelName="Chart Style Gallery">
+            <ChartStyleGalleryPage />
+          </PanelErrorBoundary>
+        </div>
+      )}
+    </div>
+  )
+}

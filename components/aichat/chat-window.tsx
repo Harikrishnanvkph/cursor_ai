@@ -1,7 +1,7 @@
 "use client"
 
 import React, { useRef, useCallback, useEffect } from "react"
-import { Send, MessageSquare, Edit3, Sparkles, X, Brain, BarChart2, LineChart, PieChart, ArrowRight, Cpu, Globe, ExternalLink } from "lucide-react"
+import { Send, MessageSquare, Edit3, Sparkles, X, Brain, BarChart2, LineChart, PieChart, ArrowRight, Cpu, Globe, ExternalLink, SlidersHorizontal } from "lucide-react"
 import { useAuth } from "@/components/auth/AuthProvider"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { useChatStore } from "@/lib/chat-store"
@@ -45,6 +45,10 @@ interface ChatWindowProps {
   compact?: boolean
   isChatDisabled?: boolean
   disabledMessage?: string
+  onViewChart?: () => void
+  onQuickTune?: () => void
+  activeChartSummary?: { title: string; typeLabel: string; aspectLabel?: string } | null
+  bottomPaddingClass?: string
 }
 
 export function ChatWindow({
@@ -63,7 +67,11 @@ export function ChatWindow({
   className = "",
   currentChartState,
   isChatDisabled = false,
-  disabledMessage = "Please attach a template to start the conversation."
+  disabledMessage = "Please attach a template to start the conversation.",
+  onViewChart,
+  onQuickTune,
+  activeChartSummary,
+  bottomPaddingClass,
 }: ChatWindowProps) {
   const { user } = useAuth()
   const userGreetingName = React.useMemo(() => {
@@ -105,7 +113,7 @@ export function ChatWindow({
   return (
     <div className={`flex flex-col h-full ${className}`}>
       {/* Messages or Gemini Hero Empty State */}
-      <div className="flex-1 overflow-y-auto overflow-x-hidden px-3.5 pt-3.5 pb-24 space-y-3 bg-transparent font-sans flex flex-col min-w-0">
+      <div className={`flex-1 overflow-y-auto overflow-x-hidden px-3.5 pt-3.5 ${bottomPaddingClass || "pb-24"} space-y-3 bg-transparent font-sans flex flex-col min-w-0`}>
         {isConversationEmpty ? (
           <div className="flex-1 flex flex-col items-center justify-center text-center px-4 py-8 animate-in fade-in duration-300 select-none">
             {/* 4-pointed Gemini Star (mobile screen size only) */}
@@ -288,6 +296,62 @@ export function ChatWindow({
                       <div className="break-words min-w-0 leading-relaxed text-xs sm:text-sm text-slate-800 dark:text-slate-100" style={{ overflowWrap: 'anywhere' }}>
                         {msg.content}
                       </div>
+
+                      {/* Optional Inline Chart Ready Result Card (mobile /aichat) */}
+                      {onViewChart && (() => {
+                        const visibleAssistantMsgs = messages.filter(m => m.role === 'assistant' && !(
+                          m.content.includes('Hi! Describe the chart') ||
+                          m.content.includes('Please attach a template') ||
+                          m.content.includes('Select a template from the options') ||
+                          m.content.includes('Describe your chart content') ||
+                          m.content.includes('Please select a format')
+                        ))
+                        const isLatestAssistant = visibleAssistantMsgs[visibleAssistantMsgs.length - 1] === msg
+                        const showCard = Boolean(msg.chartSnapshot) || (isLatestAssistant && hasActiveChart && !isProcessing)
+                        if (!showCard) return null
+                        const snapTitle = msg.chartSnapshot?.chartConfig?.plugins?.title?.text
+                        const cardTitle = (Array.isArray(snapTitle) ? snapTitle.join(' ') : snapTitle) || activeChartSummary?.title || "Generated Chart"
+                        const cardType = msg.chartSnapshot?.chartType || activeChartSummary?.typeLabel || "Chart"
+                        const statusLabel = msg.action === 'modify' || msg.action === 'update' ? 'Updated' : 'Ready to view'
+                        return (
+                          <div className="mt-2 rounded-xl bg-white border border-violet-200/80 p-2.5 shadow-2xs flex items-center justify-between gap-2.5">
+                            <div className="flex items-center gap-2 min-w-0 flex-1">
+                              <div className="w-8 h-8 rounded-lg bg-violet-50 border border-violet-200/70 text-[#7B4CE8] flex items-center justify-center shrink-0">
+                                <BarChart2 className="w-4 h-4" />
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <div className="text-xs font-semibold text-slate-900 truncate">
+                                  {String(cardTitle)}
+                                </div>
+                                <div className="text-[11px] text-slate-500 truncate capitalize">
+                                  {cardType}{activeChartSummary?.aspectLabel ? ` · ${activeChartSummary.aspectLabel}` : ""} · {statusLabel}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {onQuickTune && (
+                                <button
+                                  type="button"
+                                  onClick={onQuickTune}
+                                  className="h-8 w-8 rounded-lg border border-slate-200 bg-slate-50 hover:bg-violet-50 hover:border-violet-200 text-slate-600 hover:text-[#7B4CE8] flex items-center justify-center transition-colors cursor-pointer"
+                                  title="Quick tune chart"
+                                  aria-label="Quick tune chart"
+                                >
+                                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={onViewChart}
+                                className="h-8 px-3 rounded-lg bg-[#7B4CE8] hover:bg-[#6A3CD8] text-white text-xs font-semibold inline-flex items-center gap-1 shadow-2xs transition-colors cursor-pointer whitespace-nowrap"
+                              >
+                                <span>View</span>
+                                <ArrowRight className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+                        )
+                      })()}
 
                       {/* Token usage and model footer - full width */}
                       {(Boolean(msg.tokensUsed) || Boolean(msg.usage?.total)) && (

@@ -347,7 +347,7 @@ export function HomeNewNavbar() {
 
         {/* ── MOBILE SLIDE-DOWN DRAWER ── */}
         {mobileMenuOpen && (
-          <div className="md:hidden border-b border-neutral-200 dark:border-white/[0.08] bg-white dark:bg-slate-950 shadow-lg px-4 py-5">
+          <div className="md:hidden border-b border-neutral-200 dark:border-white/[0.08] bg-white dark:bg-slate-950 shadow-lg px-4 py-5 max-h-[calc(100dvh-56px)] overflow-y-auto pb-safe">
             {/* Quick search input button inside mobile menu */}
             <button
               onClick={() => {
@@ -464,7 +464,7 @@ export function HomeNewNavbar() {
 
       {/* ── QUICK SEARCH COMMAND PALETTE (CMD+K / CTRL+K) ── */}
       <CommandDialog open={searchOpen} onOpenChange={setSearchOpen}>
-        <CommandInput placeholder="Type to search chart types, tools, or shortcuts..." />
+        <CommandInput placeholder="Type to search chart types, tools, or shortcuts..." className="mobile-input-no-zoom" />
         <CommandList className="max-h-[350px]">
           <CommandEmpty>No matching charts or features found.</CommandEmpty>
 

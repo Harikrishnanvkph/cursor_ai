@@ -1,7 +1,9 @@
 "use client"
 
-import React, { memo } from "react"
+import React, { memo, useState } from "react"
 import { cn } from "@/lib/utils"
+import { useIsMobile } from "@/lib/hooks/use-screen-dimensions"
+import { MobileChartTypeSheet } from "@/components/mobile/mobile-chart-type-sheet"
 import {
   CATEGORIZED_CHART_TYPES,
   getChartLabel,
@@ -54,7 +56,55 @@ export const ChartTypeSelector = memo(function ChartTypeSelector({
   isLeftSidebarCollapsed
 }: ChartTypeSelectorProps) {
   const isCompactDesktop = useIsCompactDesktop();
+  const isMobileViewport = useIsMobile();
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const sidebarContext = useEditorSidebarContext();
+
+  if (isMobileViewport) {
+    const isModernVariant = variant === "modern";
+    const mobileTriggerClass =
+      variant === "sidebar"
+        ? cn(
+            "h-9 w-full px-3 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-800 flex items-center justify-between gap-2 transition-colors disabled:opacity-50",
+            className
+          )
+        : isModernVariant
+          ? cn(
+              "h-8 px-2.5 gap-1.5 rounded-lg border-0 bg-white/15 hover:bg-white/25 text-white text-xs flex items-center flex-shrink-0",
+              className
+            )
+          : cn(
+              "h-8 px-2.5 gap-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 text-xs font-medium flex items-center flex-shrink-0",
+              className
+            );
+
+    return (
+      <>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => setMobileSheetOpen(true)}
+          className={mobileTriggerClass}
+          title={`Chart Type: ${getChartLabel(value)}`}
+        >
+          <span className="flex items-center gap-1.5 min-w-0 truncate">
+            {variant !== "sidebar" && (
+              <ChartColumn className={cn("w-3.5 h-3.5 shrink-0", isModernVariant ? "text-white/90" : "text-slate-600")} />
+            )}
+            <span className="truncate">{getChartLabel(value)}</span>
+          </span>
+          <ChevronDown className={cn("w-3.5 h-3.5 shrink-0 opacity-70", isModernVariant ? "text-white/80" : "text-slate-400")} />
+        </button>
+        <MobileChartTypeSheet
+          open={mobileSheetOpen}
+          onOpenChange={setMobileSheetOpen}
+          value={value}
+          onChange={onChange}
+          disabled={disabled}
+        />
+      </>
+    );
+  }
 
   if (variant === "sidebar") {
     return (

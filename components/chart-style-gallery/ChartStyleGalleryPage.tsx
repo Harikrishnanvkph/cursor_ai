@@ -419,7 +419,7 @@ export function ChartStyleGalleryPage() {
   return (
     <div className="flex flex-col flex-1 h-full bg-gradient-to-br from-gray-50 to-white w-full overflow-hidden">
       {/* Header — mirrors FormatGallery header */}
-      <div className="flex flex-shrink-0 items-center justify-between px-5 py-3 border-b border-gray-200 bg-white z-10">
+      <div className="flex flex-shrink-0 items-center justify-between max-md:flex-wrap px-5 max-md:px-3 py-3 max-md:py-2.5 max-md:gap-2 border-b border-gray-200 bg-white z-10">
         <div className="flex items-center gap-4">
           <div className="flex items-center gap-3">
             <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-violet-500 to-fuchsia-500 flex items-center justify-center shadow-inner">
@@ -450,16 +450,16 @@ export function ChartStyleGalleryPage() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 max-md:w-full max-md:justify-between">
           {/* Search */}
-          <div className="relative">
+          <div className="relative max-md:flex-1">
             <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
             <input
               type="text"
               placeholder="Search styles..."
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              className="pl-8 pr-3 py-1.5 text-xs border border-gray-200 rounded-lg bg-gray-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-violet-300 focus:border-transparent w-40 transition-all"
+              className="mobile-input-no-zoom pl-8 pr-3 py-1.5 text-xs border border-gray-200 rounded-lg bg-gray-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-violet-300 focus:border-transparent w-40 max-md:w-full transition-all"
             />
           </div>
 

@@ -47,6 +47,31 @@ kbd {
     -ms-overflow-style: none !important;
     scrollbar-width: none !important;
   }
+
+  /* Safe-area & dynamic viewport helpers for mobile studio */
+  .pb-safe {
+    padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
+  }
+  .pb-safe-0 {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .pt-safe {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+  .h-dvh-screen {
+    height: 100vh;
+    height: 100dvh;
+  }
+}
+
+@media (max-width: 767px) {
+  .modern-tools-scope [role="slider"] {
+    width: 1.125rem !important;
+    height: 1.125rem !important;
+  }
+  .mobile-input-no-zoom {
+    font-size: 16px !important;
+  }
 }
 
 @layer base {

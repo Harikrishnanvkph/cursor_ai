@@ -49,8 +49,8 @@ const TabletAiChatView = dynamic(
   () => import("@/components/aichat/tablet-aichat-view").then(m => m.TabletAiChatView),
   { ssr: false, loading: () => <ChartAreaSkeleton /> }
 )
-const MobileAiChatView = dynamic(
-  () => import("@/components/aichat/mobile-aichat-view").then(m => m.MobileAiChatView),
+const MobileModernAiChat = dynamic(
+  () => import("@/components/aichat/mobile-modern-aichat").then(m => m.MobileModernAiChat),
   { ssr: false, loading: () => <ChartAreaSkeleton /> }
 )
 
@@ -807,8 +807,8 @@ function AiChatPageContent() {
     )
   }
 
-  // Universal Gallery views (accessible across Desktop, Tablet, and Mobile)
-  if (isGalleryOpen) {
+  // Universal Gallery views (Desktop & Tablet full-page; Mobile renders as overlays inside MobileModernAiChat)
+  if (!isMobile && isGalleryOpen) {
     return (
       <FormatGallery
         leftSidebarOpen={leftSidebarOpen}
@@ -817,7 +817,7 @@ function AiChatPageContent() {
     )
   }
 
-  if (isStyleGalleryOpen) {
+  if (!isMobile && isStyleGalleryOpen) {
     return (
       <PanelErrorBoundary panelName="Chart Style Gallery">
         <ChartStyleGalleryPage />
@@ -874,10 +874,10 @@ function AiChatPageContent() {
     )
   }
 
-  // Mobile Layout (< 768px)
+  // Mobile Layout (< 768px) — Always renders Modern Mobile Studio UI
   if (isMobile) {
     return (
-      <MobileAiChatView
+      <MobileModernAiChat
         user={user}
         storeHydrated={storeHydrated}
         contentReady={contentReady}

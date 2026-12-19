@@ -1545,7 +1545,7 @@ export default function SharedChartPage() {
 
           {dimensionMode !== "responsive" && (
             <div
-              className={`fixed bottom-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 px-1.5 py-1 rounded-full border backdrop-blur-xl transition-colors ${
+              className={`fixed bottom-[max(1rem,env(safe-area-inset-bottom,1rem))] left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 px-1.5 py-1 rounded-full border backdrop-blur-xl transition-colors ${
                 isDark
                   ? "bg-zinc-900/85 border-zinc-800 text-zinc-200 shadow-[0_8px_30px_rgba(0,0,0,0.5)]"
                   : "bg-white/85 border-zinc-200/90 text-zinc-700 shadow-[0_8px_30px_rgba(15,23,42,0.08)]"

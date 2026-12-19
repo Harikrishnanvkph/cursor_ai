@@ -527,7 +527,7 @@ export function FormatBuilderToolbar() {
         </div>
       )}
 
-      <div className="flex items-center justify-between px-4 py-2 border-b border-gray-800 bg-gray-950 shrink-0 gap-3">
+      <div className="flex items-center justify-between px-2.5 md:px-4 py-2 border-b border-gray-800 bg-gray-950 shrink-0 gap-2 md:gap-3 max-md:overflow-x-auto max-md:no-scrollbar">
         {/* ─── LEFT: Back + File Menu (Canva-style) + File Name ─── */}
         <div className="flex items-center gap-2 min-w-0">
           <button

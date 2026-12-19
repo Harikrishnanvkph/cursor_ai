@@ -51,6 +51,7 @@ import { useZoomPan } from "@/lib/hooks/use-zoom-pan"
 import { ModernEditorTopBar } from "@/components/editor/modern-editor-topbar"
 import { ModernLeftSidebar } from "@/components/editor/modern-left-sidebar"
 import { ModernWorkspaceBottomBar } from "@/components/editor/modern-workspace-bottombar"
+import { MobileModernEditor } from "@/components/editor/mobile-modern-editor"
 
 const ConfirmDialog = dynamic(() => import("@/components/ui/confirm-dialog").then(m => m.ConfirmDialog), { ssr: false })
 const SaveChartDialog = dynamic(() => import("@/components/ui/save-chart-dialog").then(m => m.SaveChartDialog), { ssr: false })
@@ -1078,538 +1079,49 @@ function EditorPageContent() {
     return renderCenterAreaLoader();
   }
 
-  // Mobile layout for <=576px
+  // Mobile layout for <=767px — Always renders Modern Mobile Studio UI
   if (isMobile) {
     return (
-      <div className="fixed inset-0 w-full h-full bg-gray-50 flex flex-col overflow-hidden">
-        {/* Header */}
-        <div className="flex items-center justify-between p-2 border-b bg-white flex-shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
-            <button 
-              onClick={() => setSandwichOpen(true)}
-              className="p-1.5 hover:bg-slate-100 rounded-lg transition-all active:scale-90 flex-shrink-0"
-              title="Open Menu"
-            >
-              <Menu className="w-5.5 h-5.5 text-slate-700" />
-            </button>
-          </div>
-          <div className="flex items-center gap-2">
-            {/* Mobile New / Add Dropdown */}
-            {hasJSON && (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    type="button"
-                    className="p-1.5 h-8 w-8 flex-shrink-0 flex items-center justify-center rounded-lg text-blue-600 hover:text-blue-700 hover:bg-blue-50 dark:text-blue-500 dark:hover:text-blue-400 dark:hover:bg-blue-950/40 transition-colors cursor-pointer outline-none"
-                    title="Add Single or Grouped Chart"
-                  >
-                    <SquarePen className="w-4 h-4 text-blue-600 dark:text-blue-500" />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-44 z-[100] bg-white border border-slate-200 shadow-md rounded-md p-1">
-                  <DropdownMenuItem
-                    onClick={() => {
-                      window.dispatchEvent(new CustomEvent('openAddDatasetModal'));
-                    }}
-                    className="flex items-center gap-2 px-2.5 py-2 text-xs cursor-pointer font-medium hover:bg-slate-100 rounded-md text-slate-700"
-                  >
-                    <BarChart2 className="h-4 w-4 text-blue-600" />
-                    <div className="flex flex-col">
-                      <span className="font-semibold">Single Chart</span>
-                      <span className="text-[10px] text-slate-400">Add dataset to chart</span>
-                    </div>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => {
-                      window.dispatchEvent(new CustomEvent('openNewGroupModal'));
-                    }}
-                    className="flex items-center gap-2 px-2.5 py-2 text-xs cursor-pointer font-medium hover:bg-slate-100 rounded-md text-slate-700"
-                  >
-                    <Layers className="h-4 w-4 text-purple-600" />
-                    <div className="flex flex-col">
-                      <span className="font-semibold">Grouped Chart</span>
-                      <span className="text-[10px] text-slate-400">Create a new group</span>
-                    </div>
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
-
-            {hasJSON && (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button 
-                    className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-all active:scale-90"
-                    title="More Options"
-                  >
-                    <Grip className="w-5.5 h-5.5 text-slate-700 dark:text-slate-300" />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-[270px] max-h-[calc(100dvh-70px)] overflow-y-auto overscroll-contain p-1.5 z-[100] bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl shadow-xl space-y-1">
-                {/* File Name & Metadata Section */}
-                <div className="px-2.5 py-2 border-b border-slate-100 dark:border-slate-800/60 mb-1 space-y-0.5 animate-none" onClick={(e) => e.stopPropagation()}>
-                  {rename.isRenaming && rename.canEditTitle ? (
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        ref={rename.renameInputRef as any}
-                        type="text"
-                        value={rename.renameValue}
-                        onChange={(e) => rename.setRenameValue(e.target.value)}
-                        onKeyDown={rename.handleRenameKeyDown}
-                        onBlur={() => rename.setIsRenaming(false)}
-                        className="flex-1 min-w-0 font-bold text-slate-800 dark:text-slate-100 text-xs.5 bg-transparent border-b border-indigo-500 outline-none w-full px-0 pb-0.5 focus:border-indigo-600"
-                        autoFocus
-                        disabled={rename.isSavingRename}
-                      />
-                      <button
-                        onClick={rename.handleSaveRename}
-                        disabled={rename.isSavingRename}
-                        className="p-1 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 rounded text-emerald-600 dark:text-emerald-400 flex-shrink-0 flex items-center justify-center h-6 w-6"
-                        title="Save"
-                      >
-                        {rename.isSavingRename ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="flex items-center justify-between gap-1.5 min-w-0">
-                      <span className="font-bold text-slate-800 dark:text-slate-100 text-xs.5 truncate flex-1" title={rename.chartTitle}>
-                        {rename.chartTitle}
-                      </span>
-                      {rename.canEditTitle && (
-                        <button 
-                          onClick={() => rename.handleStartRename()} 
-                          className="p-1 hover:bg-slate-100 dark:hover:bg-slate-800 rounded text-slate-400 hover:text-slate-650 transition-colors flex-shrink-0" 
-                          title="Rename"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  )}
-                  <div className="flex items-center justify-between gap-2 text-[9.5px] text-slate-400 dark:text-slate-500 font-medium select-none leading-normal w-full">
-                    {(() => {
-                      const cfgW = parseDim(activeConfig?.width);
-                      const cfgH = parseDim(activeConfig?.height);
-                      
-                      let w = 800;
-                      let h = 600;
-                      
-                      if (editorMode === 'template') {
-                        if (renderedFormat) {
-                          w = renderedFormat.skeleton?.dimensions?.width || 800;
-                          h = renderedFormat.skeleton?.dimensions?.height || 600;
-                        } else {
-                          const template = currentTemplate || useTemplateStore.getState().templateInBackground;
-                          if (template) {
-                            w = template.width;
-                            h = template.height;
-                          }
-                        }
-                      } else {
-                        w = cfgW || (originalCloudDimensions ? parseDim(originalCloudDimensions.width) : null) || 800;
-                        h = cfgH || (originalCloudDimensions ? parseDim(originalCloudDimensions.height) : null) || 600;
-                      }
-                      
-                      const aspect = getAspectRatio(w, h);
-                      
-                      const leftLabel = (editorMode === 'template' && currentTemplate)
-                        ? `Template - ${currentTemplate.name || "Template"}`
-                        : `Chart - ${getChartTypeName(chartType)}`;
-                        
-                      return (
-                        <>
-                          <span className="truncate flex-1 min-w-0 text-left" title={leftLabel}>
-                            {leftLabel}
-                          </span>
-                          <span className="flex-shrink-0 text-right font-semibold tabular-nums text-slate-450 dark:text-slate-405">
-                            {aspect} | {w}px × {h}px
-                          </span>
-                        </>
-                      );
-                    })()}
-                  </div>
-                </div>
-
-                {/* 1. Segmented Mode Toggle */}
-                <div className={`px-2.5 py-0.5 flex justify-center mb-0.5 ${!hasData ? 'opacity-50 pointer-events-none' : ''}`}>
-                  <div className="flex w-full bg-slate-100 dark:bg-slate-800 p-0.5 rounded-full border border-slate-200/60 dark:border-slate-700/60 shadow-inner">
-                    <button 
-                      disabled={!hasData}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        const templateStore = useTemplateStore.getState();
-                        templateStore.setGenerateMode('chart');
-                        templateStore.setEditorMode('chart');
-                      }} 
-                      className={`flex-1 py-1 text-[11px] font-semibold rounded-full transition-colors text-center antialiased subpixel-antialiased ${
-                        editorMode === 'chart' 
-                          ? 'bg-indigo-600 text-white shadow-sm' 
-                          : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
-                      }`}
-                    >
-                      Chart
-                    </button>
-                    <button 
-                      disabled={!hasData}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        const templateStore = useTemplateStore.getState();
-                        templateStore.setGenerateMode('format');
-                        templateStore.performEditorModeChange('template');
-                      }} 
-                      className={`flex-1 py-1 text-[11px] font-semibold rounded-full transition-colors text-center antialiased subpixel-antialiased ${
-                        editorMode === 'template' 
-                          ? 'bg-indigo-600 text-white shadow-sm' 
-                          : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
-                      }`}
-                    >
-                      Template
-                    </button>
-                  </div>
-                </div>
-
-                <DropdownMenuSeparator className="bg-slate-100 dark:bg-slate-800/80" />
-
-                {/* 2. Select Dropdown for Chart Types */}
-                <div className="px-2.5 py-1">
-                  <Select 
-                    value={chartType} 
-                    onValueChange={(val) => {
-                      setChartType(val as any);
-                    }}
-                    disabled={!hasData}
-                  >
-                    <SelectTrigger className="h-9 w-full text-xs font-semibold border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-lg flex items-center justify-between px-3 shadow-xs transition-all active:scale-95 antialiased">
-                      <div className="truncate text-slate-700 dark:text-slate-300">
-                        <SelectValue placeholder="Select Chart Type" />
-                      </div>
-                    </SelectTrigger>
-                    <SelectContent className="z-[110]">
-                      {STANDARD_CHART_TYPES.map((type) => (
-                        <SelectItem key={type.value} value={type.value} className="text-xs py-1.5">{type.label}</SelectItem>
-                      ))}
-                      <SelectSeparator />
-                      {THREE_D_CHART_TYPES.map((type) => (
-                        <SelectItem key={type.value} value={type.value} className="text-xs py-1.5 font-medium text-blue-600 dark:text-blue-400">{type.label}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                {/* 3. Dynamic Chart Gallery Trigger (in Chart mode) */}
-                {editorMode !== 'template' && (
-                  <DropdownMenuItem 
-                    disabled={!hasData}
-                    onClick={() => {
-                      setMobilePanel('styling');
-                    }}
-                    className="flex items-center gap-2 px-2.5 py-2 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg text-xs font-medium cursor-pointer text-slate-700 dark:text-slate-300"
-                  >
-                    <Palette className="w-4 h-4 text-slate-500 dark:text-slate-400" />
-                    <span>Chart Gallery</span>
-                  </DropdownMenuItem>
-                )}
-
-                {/* 4. Save Chart/Template to Cloud */}
-                <DropdownMenuItem 
-                  disabled={!hasData}
-                  onSelect={handleSaveClick}
-                  className="flex items-center gap-2 px-2.5 py-2 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg text-xs font-medium cursor-pointer text-slate-700 dark:text-slate-300"
-                >
-                  <Cloud className="w-4 h-4 text-slate-500 dark:text-slate-400" />
-                  <span>Save to Cloud</span>
-                </DropdownMenuItem>
-
-                {/* 4.5 Share Collapsible Accordion */}
-                <DropdownMenuItem 
-                  disabled={!hasData}
-                  onSelect={(e) => {
-                    e.preventDefault();
-                    if (!currentSnapshotId) {
-                      toast.error("Please save your chart to the cloud first to share.");
-                      return;
-                    }
-                    setShareExpanded(!shareExpanded);
-                  }}
-                  className="flex items-center justify-between w-full px-2.5 py-2 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg text-xs font-semibold cursor-pointer text-slate-700 dark:text-slate-300 select-none active:scale-98 transition-all"
-                >
-                  <div className="flex items-center gap-2">
-                    <Share2 className="w-4 h-4 text-slate-500 dark:text-slate-400" />
-                    <span>Share</span>
-                  </div>
-                  <ChevronDown className={`w-3.5 h-3.5 text-slate-400 dark:text-slate-500 transition-transform duration-200 ${shareExpanded ? "transform rotate-180" : ""}`} />
-                </DropdownMenuItem>
-
-                {shareExpanded && currentSnapshotId && (
-                  <div className="pl-4 pr-1 py-1 space-y-0.5 bg-slate-50 dark:bg-slate-900/50 rounded-lg animate-in fade-in slide-in-from-top-1 duration-200">
-                    <DropdownMenuItem 
-                      disabled={!hasData}
-                      onClick={handleCopyShareLink}
-                      className="flex items-center gap-2 px-2 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md text-xs font-medium cursor-pointer text-slate-755 dark:text-slate-355"
-                    >
-                      <Copy className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-                      <span>Copy Link</span>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem 
-                      disabled={!hasData}
-                      onClick={handleOpenShareLink}
-                      className="flex items-center gap-2 px-2 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md text-xs font-medium cursor-pointer text-slate-755 dark:text-slate-355"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-                      <span>Open Link</span>
-                    </DropdownMenuItem>
-                  </div>
-                )}
-
-                {/* 5. Export Collapsible Accordion */}
-                <DropdownMenuItem 
-                  disabled={!hasData}
-                  onSelect={(e) => {
-                    e.preventDefault();
-                    setExportExpanded(!exportExpanded);
-                  }}
-                  className="flex items-center justify-between w-full px-2.5 py-2 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg text-xs font-semibold cursor-pointer text-slate-700 dark:text-slate-300 select-none active:scale-98 transition-all"
-                >
-                  <div className="flex items-center gap-2">
-                    <Download className="w-4 h-4 text-slate-500 dark:text-slate-400" />
-                    <span>Export</span>
-                  </div>
-                  <ChevronDown className={`w-3.5 h-3.5 text-slate-400 dark:text-slate-500 transition-transform duration-200 ${exportExpanded ? "transform rotate-180" : ""}`} />
-                </DropdownMenuItem>
-
-                {exportExpanded && (
-                  <div className="pl-3 pr-1 py-1.5 space-y-2 bg-slate-50 dark:bg-slate-900/50 rounded-lg animate-in fade-in slide-in-from-top-1 duration-200">
-                    {/* 1. Image Section */}
-                    <div>
-                      <div className="px-1 pb-1 text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">
-                        Image
-                      </div>
-                      <div className="p-2 bg-white dark:bg-slate-800 rounded-lg border border-slate-200/80 dark:border-slate-800 space-y-2 select-none" onClick={(e) => e.stopPropagation()}>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-medium text-slate-600 dark:text-slate-300 shrink-0">Quality:</span>
-                          <select
-                            value={headerExportQuality}
-                            onChange={(e) => setHeaderExportQuality(Number(e.target.value))}
-                            className="flex-1 min-w-0 max-w-[155px] text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md px-2 py-1 text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer shadow-sm truncate"
-                          >
-                            <option value={4}>4x (UHD 4K)</option>
-                            <option value={3}>3x (3K HD)</option>
-                            <option value={2}>2x (2K QHD)</option>
-                            <option value={1}>1x (Standard)</option>
-                          </select>
-                        </div>
-
-                        <div className="flex items-center gap-2 pt-0.5">
-                          <button
-                            type="button"
-                            disabled={!hasData}
-                            onClick={() => {
-                              if (editorMode === 'template') {
-                                window.dispatchEvent(new CustomEvent('triggerTemplateExport', { detail: { format: 'png', scale: headerExportQuality } }))
-                              } else {
-                                exports.handleExport(headerExportQuality)
-                              }
-                            }}
-                            className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2.5 bg-slate-50 dark:bg-slate-900 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 font-semibold text-xs rounded-lg border border-indigo-200 dark:border-indigo-800 shadow-sm transition-all active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
-                          >
-                            <FileImage className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                            <span>PNG ({headerExportQuality}x)</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={!hasData}
-                            onClick={() => {
-                              if (editorMode === 'template') {
-                                window.dispatchEvent(new CustomEvent('triggerTemplateExport', { detail: { format: 'jpeg', scale: headerExportQuality } }))
-                              } else {
-                                exports.handleExportJPEG(headerExportQuality)
-                              }
-                            }}
-                            className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2.5 bg-slate-50 dark:bg-slate-900 hover:bg-amber-50 dark:hover:bg-amber-950/40 text-amber-700 dark:text-amber-300 font-semibold text-xs rounded-lg border border-amber-200 dark:border-amber-800 shadow-sm transition-all active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
-                          >
-                            <ImageIcon className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
-                            <span>JPEG ({headerExportQuality}x)</span>
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* 2. HTML Section */}
-                    <div>
-                      <div className="px-1 pb-1 text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">
-                        HTML
-                      </div>
-                      <DropdownMenuItem 
-                        disabled={!hasData}
-                        onClick={() => {
-                          if (editorMode === 'template') {
-                            window.dispatchEvent(new CustomEvent('triggerTemplateExport', { detail: { format: 'html' } }))
-                          } else {
-                            exports.handleExportHTML()
-                          }
-                        }}
-                        className="flex items-center justify-between px-2.5 py-2 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 rounded-lg text-xs font-medium cursor-pointer text-slate-700 dark:text-slate-200"
-                      >
-                        <div className="flex items-center gap-2">
-                          <FileCode className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                          <span>Interactive HTML</span>
-                        </div>
-                        <span className="text-[10px] text-slate-400 font-normal">Standalone</span>
-                      </DropdownMenuItem>
-                    </div>
-
-                    {/* 3. File Section */}
-                    <div>
-                      <div className="px-1 pb-1 text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">
-                        File
-                      </div>
-                      <DropdownMenuItem 
-                        disabled={!hasData}
-                        onClick={() => {
-                          if (editorMode === 'template') {
-                            window.dispatchEvent(new CustomEvent('triggerTemplateExportCSV'))
-                          } else {
-                            exports.handleExportCSV()
-                          }
-                        }}
-                        className="flex items-center justify-between px-2.5 py-2 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg text-xs font-medium cursor-pointer text-slate-700 dark:text-slate-200"
-                      >
-                        <div className="flex items-center gap-2">
-                          <FileText className="w-4 h-4 text-slate-600 dark:text-slate-400" />
-                          <span>CSV Data</span>
-                        </div>
-                        <span className="text-[10px] text-slate-400 font-normal">Spreadsheet</span>
-                      </DropdownMenuItem>
-                    </div>
-                  </div>
-                )}
-
-                {/* 6. Reset / Clear Chart */}
-                <DropdownMenuItem 
-                  onSelect={handleCancel}
-                  className="flex items-center gap-2 px-2.5 py-2 hover:bg-red-50 dark:hover:bg-red-950/20 text-red-650 dark:text-red-450 rounded-lg text-xs font-medium cursor-pointer"
-                >
-                  <Trash2 className="w-4 h-4 text-red-600 dark:text-red-450" />
-                  <span>Clear Workspace</span>
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-            )}
-            <SimpleProfileDropdown size="sm" />
-          </div>
-        </div>
-        {/* Chart Preview / Welcome Area */}
-        <div className={`flex-1 w-full flex flex-col items-center justify-center pb-16 ${hasWorkspaceContent ? 'p-0 overflow-hidden' : 'p-2 overflow-y-auto'}`}>
-          {!storeHydrated ? (
-            renderCenterAreaLoader()
-          ) : hasWorkspaceContent ? (
-            <div className="w-full max-w-full flex-1 flex flex-col justify-center items-center" style={{ maxHeight: 'calc(100vh - 120px)', height: '100%' }}>
-              <PanelErrorBoundary panelName="Chart Preview">
-                <ChartPreview
-                  activeTab={mobilePanel || activeTab}
-                  onTabChange={(tab) => {
-                    setMobilePanel(tab);
-                    setActiveTab(tab);
-                  }}
-                  onNewChart={handleNewChart}
-                />
-              </PanelErrorBoundary>
-            </div>
-          ) : editorMode === 'template' ? (
-            <TemplateWelcomeScreen />
-          ) : (
-            <EditorWelcomeScreen
-              onDatasetClick={() => setMobilePanel('datasets_slices')}
-              size="compact"
-            />
-          )}
-        </div>
-        {/* Bottom Navigation - horizontally scrollable, tiles never squish */}
-        {/* fixed right-0 left-0 bottom-0 top-0 */}
-        <nav className="fixed right-0 left-0 bottom-0 w-full bg-white border-t z-50 overflow-x-auto whitespace-nowrap flex-shrink-0">
-          <div className="flex flex-row min-w-full">
-            {editorMode === 'template' && templateSidebarView === 'chart' && (
-              <button
-                onClick={() => {
-                  exitTemplateChartInspector('tpl_templates')
-                  setMobilePanel('tpl_templates')
-                }}
-                className="shrink-0 flex flex-col items-center justify-center px-2.5 py-2 min-w-[60px] text-center text-amber-700 bg-amber-50/70 border-r border-amber-200/80"
-                title="Back to Template Tools"
-              >
-                <ArrowLeft className="h-5 w-5 mb-1 mx-auto" />
-                <span className="text-[11px] font-semibold truncate w-full">Template</span>
-              </button>
-            )}
-            {TABS.map((tab) => {
-              const Icon = tab.icon
-              return (
-                <button
-                  key={tab.id}
-                  onClick={() => {
-                    if (tab.id === 'templates') {
-                      const templateStore = useTemplateStore.getState()
-                      templateStore.setGenerateMode('format')
-                      templateStore.performEditorModeChange('template')
-                      exitTemplateChartInspector('tpl_templates')
-                      setMobilePanel('tpl_templates')
-                    } else if (tab.id === 'tpl_chart_zone') {
-                      openTemplateChartInspector('tpl_chart_data')
-                      setMobilePanel('tpl_chart_data')
-                    } else {
-                      setMobilePanel(tab.id)
-                      setActiveTab(tab.id)
-                    }
-                  }}
-                  className={`grow shrink-0 flex flex-col items-center justify-center px-1.5 py-2 min-w-[54px] text-center ${mobilePanel === tab.id ? "text-blue-700" : "text-gray-500"}`}
-                >
-                  <Icon className="h-6 w-6 mb-1 mx-auto" />
-                  <span className="text-xs font-medium truncate w-full">{tab.label}</span>
-                </button>
-              )
-            })}
-          </div>
-        </nav>
-        {/* Backdrop for mobile drawer */}
-        {mobilePanel && (
-          <div 
-            className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-[55] transition-opacity duration-200"
-            onClick={() => setMobilePanel(null)}
-          />
-        )}
-
-        {/* Bottom Sheet/Drawer for Active Panel */}
-        {mobilePanel && (
-          <div className="fixed bottom-0 left-0 w-full mx-auto bg-white rounded-t-2xl shadow-2xl z-[60] animate-slide-up flex flex-col" style={{ height: '80vh' }}>
-            <div className="w-12 h-1 bg-slate-300 rounded-full mx-auto my-2 flex-shrink-0 cursor-pointer hover:bg-slate-400 transition-colors" onClick={() => setMobilePanel(null)} />
-            <div className="flex items-center justify-between px-4 pb-1.5 border-b">
-              <div className="flex items-center gap-2">
-                {(() => {
-                  const Icon = TABS.find(t => t.id === mobilePanel)?.icon
-                  return Icon ? <Icon className="h-4 w-4 text-blue-600" /> : null
-                })()}
-                <span className="font-semibold text-sm">{TABS.find(t => t.id === mobilePanel)?.label}</span>
-              </div>
-              <button onClick={() => setMobilePanel(null)} className="text-gray-400 hover:text-gray-700 p-1 rounded-lg hover:bg-gray-100 transition-colors">
-                <svg width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <line x1="18" y1="6" x2="6" y2="18" />
-                  <line x1="6" y1="6" x2="18" y2="18" />
-                </svg>
-              </button>
-            </div>
-            <div className="flex-1 overflow-y-auto p-1">
-              <PanelErrorBoundary panelName="Configuration Panel">
-                <ConfigPanel
-                  activeTab={mobilePanel}
-                  onToggleSidebar={() => setMobilePanel(null)}
-                  isSidebarCollapsed={false}
-                  onTabChange={setMobilePanel}
-                  onSaveClick={handleSaveClick}
-                />
-              </PanelErrorBoundary>
-            </div>
-          </div>
-        )}
+      <>
+        <MobileModernEditor
+          TABS={TABS}
+          activeTab={activeTab}
+          setActiveTab={setActiveTab}
+          mobilePanel={mobilePanel}
+          setMobilePanel={setMobilePanel}
+          templateSidebarView={templateSidebarView}
+          openTemplateChartInspector={openTemplateChartInspector}
+          exitTemplateChartInspector={exitTemplateChartInspector}
+          storeHydrated={storeHydrated}
+          hasWorkspaceContent={hasWorkspaceContent}
+          hasJSON={hasJSON}
+          hasData={hasData}
+          editorMode={editorMode}
+          chartType={chartType}
+          setChartType={setChartType}
+          activeConfig={activeConfig}
+          renderedFormat={renderedFormat}
+          currentTemplate={currentTemplate}
+          originalCloudDimensions={originalCloudDimensions}
+          currentSnapshotId={currentSnapshotId}
+          isSaving={isSaving}
+          isSharingLink={isSharingLink}
+          rename={rename}
+          zoomPan={zoomPan}
+          exports={exports}
+          chartContainerRef={chartContainerRef}
+          editPresetId={editPresetId}
+          isBuiltInPreset={isBuiltInPreset}
+          presetMetadata={presetMetadata}
+          onOpenUpdatePresetDialog={() => setShowUpdatePresetDialog(true)}
+          onExitPresetEditMode={exitPresetEditMode}
+          onSaveClick={handleSaveClick}
+          onClearClick={handleCancel}
+          onNewChart={handleNewChart}
+          onCopyShareLink={handleCopyShareLink}
+          onOpenShareLink={handleOpenShareLink}
+          renderCenterAreaLoader={renderCenterAreaLoader}
+        />
 
         {/* Save Chart Dialog with Name Input */}
         <SaveChartDialog
@@ -1638,9 +1150,7 @@ function EditorPageContent() {
         <ClearChartDialog
           open={showClearDialog}
           onOpenChange={setShowClearDialog}
-          onSuccess={() => {
-            // Additional success logic if needed
-          }}
+          onSuccess={() => {}}
         />
 
         {/* Setup Dialog for New Charts */}
@@ -1658,7 +1168,7 @@ function EditorPageContent() {
           datasetType={plusModalType === 'grouped' ? 'grouped' : 'single'}
           isCustom={true}
           startAtStep={1}
-          step2Title={plusModalType === 'grouped' ? "Add Data" : "Add Data"}
+          step2Title="Add Data"
           initialGroupName={plusModalType === 'grouped' ? `Group ${(useChartStore.getState().groups || []).length + 1}` : `Chart ${(useChartStore.getState().singleModeData?.datasets || []).length + 1}`}
           onConfirm={handlePlusModalConfirm}
         />
@@ -1674,76 +1184,7 @@ function EditorPageContent() {
             onSuccess={handlePresetUpdateSuccess}
           />
         )}
-        {/* Sandwich Backdrop overlay */}
-        {sandwichOpen && (
-          <div 
-            className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs transition-opacity duration-300 animate-in fade-in"
-            style={{ zIndex: 90 }}
-            onClick={() => setSandwichOpen(false)}
-          />
-        )}
-
-        {/* Sandwich Drawer Window */}
-        <div 
-          className={`fixed top-0 bottom-0 left-0 bg-white border-r border-slate-200 flex flex-col shadow-2xl transition-transform duration-300 ease-out transform ${
-            sandwichOpen ? 'translate-x-0' : '-translate-x-full'
-          }`}
-          style={{ zIndex: 100, width: '280px' }}
-        >
-          {/* Drawer Header */}
-          <div className="flex items-center justify-between pl-[18px] pr-3 py-2.5 border-b border-slate-100 flex-shrink-0">
-            <div className="flex items-center gap-2">
-              <img src="/svg/aichartor-icon-top-rounded.svg" alt="AIChartor" className="h-6 w-6 object-contain" />
-              <span className="text-sm font-bold text-slate-700">AIChartor</span>
-            </div>
-            <button 
-              onClick={() => setSandwichOpen(false)}
-              className="p-1.5 hover:bg-slate-100 rounded-lg transition-colors"
-            >
-              <X className="w-5 h-5 text-slate-500" />
-            </button>
-          </div>
-
-          {/* Drawer Content - Scrollable */}
-          <div className="flex-1 flex flex-col min-h-0 overflow-hidden px-0 py-2">
-            <div className="flex items-center gap-2 mx-2 mb-2">
-              {/* Board Button */}
-              <button
-                onClick={() => {
-                  router.push('/board');
-                  setSandwichOpen(false);
-                }}
-                className="flex-1 h-9 flex items-center justify-center gap-2 px-3 hover:bg-slate-50 border border-slate-200/60 rounded-lg transition-all active:scale-95 shadow-sm text-slate-700 font-semibold text-sm"
-                title="Board"
-              >
-                <LayoutDashboard className="w-4 h-4 text-slate-500" />
-                <span>Board</span>
-              </button>
-
-              {/* AI Button */}
-              <button
-                onClick={() => {
-                  router.push('/aichat');
-                  setSandwichOpen(false);
-                }}
-                className="flex-1 h-9 flex items-center justify-center gap-2 px-3 hover:bg-slate-50 border border-slate-200/60 rounded-lg transition-all active:scale-95 shadow-sm text-slate-700 font-semibold text-sm"
-                title="AI Chat"
-              >
-                <Sparkles className="w-4 h-4 text-slate-500" />
-                <span>AI Chat</span>
-              </button>
-            </div>
-
-            {/* Divider */}
-            <div className="w-full h-px bg-slate-100 mb-2" />
-
-            {/* History Section - remaining space */}
-            <div className="flex-1 min-h-0 overflow-hidden">
-              <HistoryDropdown variant="sidebar" onConversationRestored={() => setSandwichOpen(false)} />
-            </div>
-          </div>
-        </div>
-      </div>
+      </>
     )
   }
 

@@ -60,7 +60,9 @@ function ChartStyleGalleryContent() {
   // ── Progressive loading state ──────────────────────
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
   const [syncCooldown, setSyncCooldown] = useState(0)
-  const [showFilters, setShowFilters] = useState(true)
+  const [showFilters, setShowFilters] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : true
+  )
   const [previewPreset, setPreviewPreset] = useState<ChartStylePreset | null>(null)
 
   // Compute chart aspect ratio from dimensions for preview cards

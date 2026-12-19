@@ -354,8 +354,8 @@ export function FormatGallery({ leftSidebarOpen, setLeftSidebarOpen }: FormatGal
 
   return (
     <div className="flex flex-col flex-1 h-full bg-slate-50/40 w-full overflow-hidden antialiased">
-      {/* Single-Row Unified Header (aligned symmetrically with ModernChatHeaderBar) */}
-      <div className="flex flex-shrink-0 items-center justify-between gap-2 px-4 py-2 bg-slate-50/80 border-b border-slate-200/70 z-10">
+      {/* Single-Row Unified Header (wraps gracefully on <= 767px) */}
+      <div className="flex flex-shrink-0 items-center justify-between gap-2 max-md:flex-wrap px-3 md:px-4 py-2 bg-slate-50/80 border-b border-slate-200/70 z-10">
         <div className="flex items-center gap-2 shrink-0">
           <div className="w-7 h-7 rounded-lg bg-indigo-50/80 border border-indigo-200/80 shadow-sm flex items-center justify-center shrink-0">
             <LayoutGrid className="w-3.5 h-3.5 text-indigo-600" />

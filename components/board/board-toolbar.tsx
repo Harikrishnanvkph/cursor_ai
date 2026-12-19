@@ -26,6 +26,7 @@ import {
   Layers,
   LayoutTemplate,
   List,
+  RefreshCw,
   Search,
   Settings2,
   SlidersHorizontal,
@@ -56,6 +57,9 @@ interface BoardToolbarProps {
   activeFiltersCount: number
   onOpenMobileAnalytics: () => void
   onOpenMobileFilters: () => void
+  isSyncing?: boolean
+  syncCooldown?: number
+  onSync?: () => void
 }
 
 /**
@@ -84,6 +88,9 @@ export function BoardToolbar({
   activeFiltersCount,
   onOpenMobileAnalytics,
   onOpenMobileFilters,
+  isSyncing = false,
+  syncCooldown = 0,
+  onSync,
 }: BoardToolbarProps) {
   const sectionTitle =
     viewTab === "images"
@@ -115,8 +122,8 @@ export function BoardToolbar({
         {/* Right: Controls (Charts View) */}
         {viewTab === "charts" && (
           <div className="modern-tools-scope flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {/* Chart Type Filter (Icon-only, border visible on hover) */}
-            <div className="hidden sm:flex items-center gap-1">
+            {/* Chart Type Filter (Icon-only, desktop/tablet md+) */}
+            <div className="hidden md:flex items-center gap-1">
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <button
@@ -299,8 +306,8 @@ export function BoardToolbar({
               </div>
             </div>
 
-            {/* Mobile (< 640px) Filter Sheet + Mobile (< 450px) Insights Buttons */}
-            <div className="flex sm:hidden items-center gap-1.5">
+            {/* Mobile (< 768px) Filter Sheet + Insights Buttons */}
+            <div className="flex md:hidden items-center gap-1.5">
               <button
                 type="button"
                 onClick={onOpenMobileFilters}
@@ -324,7 +331,7 @@ export function BoardToolbar({
               <button
                 type="button"
                 onClick={onOpenMobileAnalytics}
-                className="flex phab:hidden h-8 w-8 rounded-lg border border-slate-200 bg-white text-indigo-600 hover:bg-indigo-50 items-center justify-center cursor-pointer"
+                className="flex md:hidden h-8 w-8 rounded-lg border border-slate-200 bg-white text-indigo-600 hover:bg-indigo-50 items-center justify-center cursor-pointer"
                 aria-label="Open Workspace Insights"
                 title="Insights"
               >
@@ -336,38 +343,58 @@ export function BoardToolbar({
       </div>
 
       {/* Mobile & Compact Tablet Search Row (< 768px) */}
-      <div className="md:hidden relative w-full">
-        <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
-        <input
-          type="text"
-          value={searchQuery}
-          onChange={(e) => onSearchChange(e.target.value)}
-          placeholder={
-            viewTab === "images"
-              ? "Search uploaded images..."
-              : "Search saved charts & templates..."
-          }
-          className="h-8 w-full pl-8 pr-7 text-xs text-slate-800 placeholder-slate-400 bg-slate-50/80 border border-slate-200/80 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 transition-colors"
-        />
-        {searchQuery && (
+      <div className="md:hidden flex items-center gap-1.5 w-full">
+        <div className="relative flex-1 min-w-0">
+          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => onSearchChange(e.target.value)}
+            placeholder={
+              viewTab === "images"
+                ? "Search uploaded images..."
+                : "Search saved charts & templates..."
+            }
+            className="mobile-input-no-zoom h-9 w-full pl-8 pr-7 text-xs text-slate-800 placeholder-slate-400 bg-slate-50/80 border border-slate-200/80 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 transition-colors"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => onSearchChange("")}
+              className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-slate-400 hover:text-slate-700 cursor-pointer"
+              aria-label="Clear search"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          )}
+        </div>
+        {onSync && (
           <button
             type="button"
-            onClick={() => onSearchChange("")}
-            className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-slate-400 hover:text-slate-700 cursor-pointer"
-            aria-label="Clear search"
+            onClick={onSync}
+            disabled={isSyncing || syncCooldown > 0}
+            className="h-9 w-9 rounded-lg border border-slate-200/80 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-50 flex items-center justify-center shrink-0 cursor-pointer"
+            title={syncCooldown > 0 ? "Synced" : "Sync library"}
+            aria-label="Sync library"
           >
-            <X className="w-3 h-3" />
+            {isSyncing ? (
+              <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#7B4CE8]" />
+            ) : syncCooldown > 0 ? (
+              <Check className="w-3.5 h-3.5 text-emerald-600" />
+            ) : (
+              <RefreshCw className="w-3.5 h-3.5" />
+            )}
           </button>
         )}
       </div>
 
-      {/* Mobile (< 450px) Quick Category Tabs Strip (replaces hidden 78px rail) */}
+      {/* Mobile (< 768px) Quick Category Tabs Strip (replaces hidden 78px rail) */}
       <div
         role="tablist"
         aria-label="Mobile dashboard sections"
         className={cn(
           MODERN_PANEL_UI.segTrack,
-          "flex phab:hidden items-center gap-0.5 overflow-x-auto no-scrollbar"
+          "flex md:hidden items-center gap-0.5 overflow-x-auto no-scrollbar"
         )}
       >
         {(
