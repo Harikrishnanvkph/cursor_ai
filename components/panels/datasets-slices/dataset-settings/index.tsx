@@ -284,7 +284,7 @@ export function DatasetSettings({ className, showAppearanceTabs = false }: Datas
                                             activeTab === tab.id && MODERN_PANEL_UI.subSegItemActive
                                         )
                                         : `px-2 py-1.5 text-[11px] font-medium rounded-lg transition-all cursor-pointer ${activeTab === tab.id
-                                            ? 'bg-white text-blue-600 shadow-xs ring-1 ring-slate-200/70'
+                                            ? 'bg-white text-[#7B4CE8] shadow-2xs'
                                             : 'text-slate-500 hover:text-slate-800 hover:bg-white/50'
                                             }`
                                 }

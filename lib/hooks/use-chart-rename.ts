@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useCallback, useMemo } from "react"
 import { useChartStore } from "@/lib/chart-store"
 import { useChatStore } from "@/lib/chat-store"
 import { useTemplateStore } from "@/lib/template-store"
+import { useTemplateWorkspaceStore } from "@/lib/stores/template-workspace-store"
 import { useHistoryStore } from "@/lib/history-store"
 import { dataService } from "@/lib/data-service"
 import { toast } from "sonner"
@@ -22,6 +23,11 @@ export function resolveActiveCloudConversationId(
     chartState: ReturnType<typeof useChartStore.getState> = useChartStore.getState(),
     backendConversationId: string | null = useChatStore.getState().backendConversationId
 ): string | null {
+    const editorMode = useTemplateStore.getState().editorMode;
+    if (editorMode === 'template') {
+        const activeDraft = useTemplateWorkspaceStore.getState().getActiveDraft();
+        return activeDraft?.cloudConversationId || null;
+    }
     if (chartState.chartMode === 'single' && chartState.chartData.datasets.length > 0) {
         const activeDs = chartState.chartData.datasets[chartState.activeDatasetIndex];
         return activeDs?.sourceId || null;
@@ -36,10 +42,15 @@ export function resolveActiveCloudConversationId(
 }
 
 /**
- * Resolves the local (non-cloud) display title strictly from the active dataset or group.
+ * Resolves the local (non-cloud) display title strictly from the active dataset, group, or template draft.
  * Never falls back to global chartTitle when an active entity exists (prevents cross-chart leakage).
  */
 function resolveLocalEntityTitle(s: ReturnType<typeof useChartStore.getState>): string {
+    const editorMode = useTemplateStore.getState().editorMode;
+    if (editorMode === 'template') {
+        const activeDraft = useTemplateWorkspaceStore.getState().getActiveDraft();
+        return activeDraft?.title || "Untitled Template";
+    }
     if (s.chartMode === 'grouped' && s.activeGroupId && s.groups) {
         const activeGroup = s.groups.find(g => g.id === s.activeGroupId);
         if (activeGroup) {
@@ -83,6 +94,7 @@ export async function saveChartTitle(newTitle: string, options?: { silent?: bool
     if (!trimmed) return false;
 
     const state = useChartStore.getState();
+    const editorMode = useTemplateStore.getState().editorMode;
     const backendConversationId = useChatStore.getState().backendConversationId;
     const saveTargetId = resolveActiveCloudConversationId(state, backendConversationId);
 
@@ -92,10 +104,14 @@ export async function saveChartTitle(newTitle: string, options?: { silent?: bool
         ? useHistoryStore.getState().conversations.find(c => c.id === saveTargetId)?.title
         : undefined;
 
-    // 1. Update live Zustand store
-    useChartStore.getState().setChartTitle(trimmed);
+    // 1. Update live Zustand store (scoped strictly to active workspace)
+    if (editorMode === 'template') {
+        useTemplateWorkspaceStore.getState().updateActiveDraftTitle(trimmed);
+    } else {
+        useChartStore.getState().setChartTitle(trimmed);
+    }
 
-    // 2. If it's a cloud-saved chart, update history store and backend
+    // 2. If it's a cloud-saved chart/template, update history store and backend
     if (saveTargetId) {
         useHistoryStore.getState().updateConversation(saveTargetId, { title: trimmed });
         try {
@@ -108,7 +124,11 @@ export async function saveChartTitle(newTitle: string, options?: { silent?: bool
         } catch (error) {
             console.error("Rename error:", error);
             // Roll back optimistic local updates so UI stays consistent with backend
-            useChartStore.getState().setChartTitle(prevStoreTitle);
+            if (editorMode === 'template') {
+                useTemplateWorkspaceStore.getState().updateActiveDraftTitle(prevStoreTitle);
+            } else {
+                useChartStore.getState().setChartTitle(prevStoreTitle);
+            }
             if (prevConvTitle !== undefined) {
                 useHistoryStore.getState().updateConversation(saveTargetId, { title: prevConvTitle });
             }
@@ -134,10 +154,17 @@ export function useChartRename() {
     const activeGroupId = useActiveGroupId();
     const groups = useChartGroups();
 
+    const editorMode = useTemplateStore(s => s.editorMode);
+    const activeDraft = useTemplateWorkspaceStore(s =>
+        s.activeDraftId ? s.drafts.find(d => d.id === s.activeDraftId) || null : null
+    );
     const backendConversationId = useChatStore(s => s.backendConversationId);
 
     // Resolve active cloud ID using the exact same priority as saveChartTitle
     const activeCloudId = useMemo(() => {
+        if (editorMode === 'template') {
+            return activeDraft?.cloudConversationId || null;
+        }
         if (chartMode === 'single' && chartData.datasets.length > 0) {
             return chartData.datasets[activeDatasetIndex]?.sourceId || null;
         }
@@ -146,7 +173,7 @@ export function useChartRename() {
             if (activeGroup) return activeGroup.sourceId || null;
         }
         return backendConversationId || null;
-    }, [chartMode, chartData.datasets, activeDatasetIndex, activeGroupId, groups, backendConversationId]);
+    }, [editorMode, activeDraft?.cloudConversationId, chartMode, chartData.datasets, activeDatasetIndex, activeGroupId, groups, backendConversationId]);
 
     // Subscribe to active conversation title in history store as primary source of truth
     const activeConversationTitle = useHistoryStore(s => {
@@ -157,10 +184,12 @@ export function useChartRename() {
 
     const storeChartTitle = useChartStore(s => resolveLocalEntityTitle(s));
 
-    const chartTitle = chartData.datasets.length === 0 ? "No Chart Available" : (activeConversationTitle || storeChartTitle);
+    const chartTitle = editorMode === 'template'
+        ? (activeDraft ? (activeConversationTitle || activeDraft.title || "Untitled Template") : "No Template Draft")
+        : (chartData.datasets.length === 0 ? "No Chart Available" : (activeConversationTitle || storeChartTitle));
 
-    // Allow renaming for any chart with datasets loaded, whether local or cloud
-    const canEditTitle = chartData.datasets.length > 0;
+    // Allow renaming for any active chart or template draft, whether local or cloud
+    const canEditTitle = editorMode === 'template' ? Boolean(activeDraft) : chartData.datasets.length > 0;
 
     // Focus input when entering rename mode
     useEffect(() => {

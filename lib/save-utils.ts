@@ -15,6 +15,7 @@ import { toast } from 'sonner';
 import { DatasetService } from './services/dataset-service';
 import { GroupService } from './services/group-service';
 import { useFormatGalleryStore, stripUnsavedFormatPrefix, findFormatInCatalog } from './stores/format-gallery-store';
+import { useTemplateWorkspaceStore } from './stores/template-workspace-store';
 import { useDecorationStore } from './stores/decoration-store';
 import { decorationFileRegistry } from './stores/decoration-file-registry';
 import { resolveActiveCloudConversationId } from './hooks/use-chart-rename';
@@ -97,9 +98,26 @@ export async function saveChartToCloud(options: SaveChartOptions): Promise<SaveC
         return result;
     }
 
+    const editorMode = useTemplateStore.getState().editorMode;
+    if (editorMode === 'template') {
+        useTemplateWorkspaceStore.getState().flushLiveCanvasToActiveDraft();
+    }
+
     const store = useChartStore.getState();
     const { hasJSON, chartType, chartData, chartMode, activeDatasetIndex, activeGroupId, groups } = store;
     const activeConfig = store.getActiveChartConfig();
+    const activeDraft = editorMode === 'template' ? useTemplateWorkspaceStore.getState().getActiveDraft() : null;
+
+    if (editorMode === 'template' && !activeDraft) {
+        const result: SaveChartResult = {
+            success: false,
+            isUpdate: false,
+            error: 'No template draft to save'
+        };
+        toast.error(result.error);
+        onSaveComplete?.(result);
+        return result;
+    }
 
     if (!hasJSON) {
         const result: SaveChartResult = {
@@ -116,7 +134,10 @@ export async function saveChartToCloud(options: SaveChartOptions): Promise<SaveC
 
     try {
         const chatMessages = useChatStore.getState().messages;
-        const existingBackendId = resolveActiveCloudConversationId(store, useChatStore.getState().backendConversationId);
+        const existingBackendId =
+            editorMode === 'template'
+                ? (activeDraft?.cloudConversationId || null)
+                : resolveActiveCloudConversationId(store, useChatStore.getState().backendConversationId);
 
         let conversationId: string;
         let isUpdate = false;
@@ -178,7 +199,6 @@ export async function saveChartToCloud(options: SaveChartOptions): Promise<SaveC
         // Normalize config using the active configuration (dataset/group specific)
         const normalizedConfig = normalizeChartConfig(activeConfig);
 
-        const editorMode = useTemplateStore.getState().editorMode;
         const decoState = useDecorationStore.getState();
 
         // Process and upload any decoration images loaded via blob/data URLs in parallel
@@ -343,7 +363,8 @@ export async function saveChartToCloud(options: SaveChartOptions): Promise<SaveC
         const { currentSnapshotId, setCurrentSnapshotId } = useChartStore.getState();
 
         // Fetch snapshot ID if updating but don't have it in memory
-        let snapshotIdForUpdate: string | undefined = currentSnapshotId || undefined;
+        let snapshotIdForUpdate: string | undefined =
+            (editorMode === 'template' ? activeDraft?.cloudSnapshotId : currentSnapshotId) || undefined;
         if (!snapshotIdForUpdate && isUpdate) {
             try {
                 const currentSnapshot = await dataService.getCurrentChartSnapshot(conversationId);
@@ -470,61 +491,57 @@ export async function saveChartToCloud(options: SaveChartOptions): Promise<SaveC
         // Update backend conversation ID
         useChatStore.getState().setBackendConversationId(conversationId);
 
-        // If in template mode, mark template as saved to cloud
+        // If in template mode, mark template as saved to cloud and update active draft metadata only
         if (editorMode === 'template') {
             useTemplateStore.getState().setTemplateSavedToCloud(true);
-        }
+            useTemplateWorkspaceStore.getState().updateActiveDraftCloudMeta(conversationId, snapshotId || null);
+            useTemplateWorkspaceStore.getState().updateActiveDraftTitle(savedTitle);
+            useTemplateWorkspaceStore.getState().flushLiveCanvasToActiveDraft();
+        } else {
+            // Chart Mode: Update active dataset's or group's source metadata
+            const currentState = useChartStore.getState();
 
-        // Update active dataset's or group's source metadata
-        // Use Services directly since actions are not available in non-component context
+            if (chartMode === 'single') {
+                if (currentState.chartData.datasets[activeDatasetIndex]) {
+                    const updates = {
+                        sourceId: currentState.chartData.datasets[activeDatasetIndex]?.sourceId || conversationId,
+                        sourceSnapshotId: snapshotId || currentState.chartData.datasets[activeDatasetIndex]?.sourceSnapshotId,
+                        sourceTitle: savedTitle
+                    };
 
+                    const newState = DatasetService.updateDataset(activeDatasetIndex, updates, {
+                        chartType: currentState.chartType,
+                        chartData: currentState.chartData,
+                        chartConfig: currentState.chartConfig,
+                        chartMode: currentState.chartMode,
+                        hasJSON: currentState.hasJSON,
+                        singleModeData: currentState.singleModeData,
+                        groupedModeData: currentState.groupedModeData
+                    });
 
-        // Update active dataset's or group's source metadata
-        // Use Services directly since actions are not available in non-component context
-        const currentState = useChartStore.getState();
+                    if (newState) {
+                        useChartStore.setState(newState);
+                    }
+                }
+            } else if (chartMode === 'grouped' && activeGroupId && groups) {
+                const activeGroup = groups.find(g => g.id === activeGroupId);
+                if (activeGroup) {
+                    const currentState = useChartStore.getState();
+                    const updates = {
+                        name: savedTitle,
+                        sourceId: activeGroup.sourceId || conversationId,
+                        sourceSnapshotId: snapshotId || activeGroup.sourceSnapshotId,
+                        sourceTitle: savedTitle
+                    };
 
-        if (chartMode === 'single') {
-            if (currentState.chartData.datasets[activeDatasetIndex]) {
-                // Manually replicate updateDataset action logic using Service + setState
-                const updates = {
-                    sourceId: currentState.chartData.datasets[activeDatasetIndex]?.sourceId || conversationId,
-                    sourceSnapshotId: snapshotId || currentState.chartData.datasets[activeDatasetIndex]?.sourceSnapshotId,
-                    sourceTitle: savedTitle
-                };
-
-                const newState = DatasetService.updateDataset(activeDatasetIndex, updates, {
-                    chartType: currentState.chartType,
-                    chartData: currentState.chartData,
-                    chartConfig: currentState.chartConfig,
-                    chartMode: currentState.chartMode,
-                    hasJSON: currentState.hasJSON,
-                    singleModeData: currentState.singleModeData,
-                    groupedModeData: currentState.groupedModeData
-                });
-
-                if (newState) {
+                    const newState = GroupService.updateGroup(activeGroupId, updates, { groups: currentState.groups });
                     useChartStore.setState(newState);
                 }
             }
-        } else if (chartMode === 'grouped' && activeGroupId && groups) {
-            const activeGroup = groups.find(g => g.id === activeGroupId);
-            if (activeGroup) {
-                // Manually replicate updateGroup action logic using Service + setState
-                const currentState = useChartStore.getState();
-                const updates = {
-                    name: savedTitle,
-                    sourceId: activeGroup.sourceId || conversationId,
-                    sourceSnapshotId: snapshotId || activeGroup.sourceSnapshotId,
-                    sourceTitle: savedTitle
-                };
 
-                const newState = GroupService.updateGroup(activeGroupId, updates, { groups: currentState.groups });
-                useChartStore.setState(newState);
-            }
+            // Keep chartTitle in sync in Chart Mode
+            useChartStore.getState().setChartTitle(savedTitle);
         }
-
-        // Keep chartTitle in sync in the store
-        useChartStore.getState().setChartTitle(savedTitle);
 
         // Update history store conversation + snapshotCache immediately so Board/Recents reflect the save without blocking
         const historyStore = useHistoryStore.getState();

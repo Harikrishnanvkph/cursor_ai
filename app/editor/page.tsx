@@ -32,7 +32,8 @@ import { useHistoryStore } from "@/lib/history-store"
 import { useRouter, useSearchParams } from "next/navigation"
 import { toast } from "sonner"
 import { clearCurrentChart } from "@/lib/storage-utils"
-import { useFormatGalleryStore, ensureDefaultFormatSelected } from "@/lib/stores/format-gallery-store"
+import { useFormatGalleryStore } from "@/lib/stores/format-gallery-store"
+import { useTemplateWorkspaceStore } from "@/lib/stores/template-workspace-store"
 import { useDecorationStore, collectDecorationBlobUrls } from "@/lib/stores/decoration-store"
 import { cleanupUnreferencedDecorationFiles } from "@/lib/stores/decoration-file-registry"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -55,10 +56,8 @@ const ConfirmDialog = dynamic(() => import("@/components/ui/confirm-dialog").the
 const SaveChartDialog = dynamic(() => import("@/components/ui/save-chart-dialog").then(m => m.SaveChartDialog), { ssr: false })
 const ClearChartDialog = dynamic(() => import("@/components/dialogs/clear-chart-dialog").then(m => m.ClearChartDialog), { ssr: false })
 const EditorWelcomeScreen = dynamic(() => import("@/components/editor-welcome-screen").then(m => m.EditorWelcomeScreen), { ssr: false })
-const DimensionMismatchDialog = dynamic(() => import("@/components/dialogs/dimension-mismatch-dialog").then(m => m.DimensionMismatchDialog), { ssr: false })
-const SaveModeConflictDialog = dynamic(() => import("@/components/dialogs/save-mode-conflict-dialog").then(m => m.SaveModeConflictDialog), { ssr: false })
+const TemplateWelcomeScreen = dynamic(() => import("@/components/template-welcome-screen").then(m => m.TemplateWelcomeScreen), { ssr: false })
 const ChartSetupDialog = dynamic(() => import("@/components/dialogs/chart-setup-dialog").then(m => m.ChartSetupDialog), { ssr: false })
-const ModeChangeConfirmDialog = dynamic(() => import("@/components/dialogs/mode-change-confirm-dialog").then(m => m.ModeChangeConfirmDialog), { ssr: false })
 const UpdatePresetDialog = dynamic(() => import("@/components/chart-style-gallery/update-preset-dialog").then(m => m.UpdatePresetDialog), { ssr: false })
 
 import {
@@ -318,6 +317,8 @@ function EditorPageContent() {
         applyDimensions: !!parsedPreset.dimensions,
       })
 
+      // Always edit presets inside isolated Chart Mode
+      useTemplateStore.getState().performEditorModeChange('chart')
       clearCurrentChart()
       clearMessages()
       startNewConversation()
@@ -364,7 +365,19 @@ function EditorPageContent() {
   const { user, sessionReady, signOut } = useAuth()
   const router = useRouter()
   const searchParams = useSearchParams()
-  const { activeTab, setActiveTab, leftSidebarCollapsed, setLeftSidebarCollapsed, sidebarView, setSidebarView, requestSubTab } = useEditorSidebarContext()
+  const {
+    activeTab,
+    setActiveTab,
+    leftSidebarCollapsed,
+    setLeftSidebarCollapsed,
+    sidebarView,
+    setSidebarView,
+    templateSidebarView,
+    setTemplateSidebarView,
+    openTemplateChartInspector,
+    exitTemplateChartInspector,
+    requestSubTab,
+  } = useEditorSidebarContext()
   const [rightSidebarCollapsed, setRightSidebarCollapsed] = useState(false)
   const chartConfig = useChartConfig()
   const chartType = useChartType()
@@ -373,23 +386,48 @@ function EditorPageContent() {
   const hasJSON = useHasJSON()
   const currentSnapshotId = useCurrentSnapshotId()
 
-  // Track whether the chart store has finished IDB hydration.
+  const activeDraft = useTemplateWorkspaceStore((s) =>
+    s.activeDraftId ? s.drafts.find((d) => d.id === s.activeDraftId) || null : null
+  )
+
+  // Track whether both chart store and template workspace store have finished IDB hydration.
   const [storeHydrated, setStoreHydrated] = useState(() =>
-    !!(useChartStore.persist as any)?.hasHydrated?.()
+    Boolean(
+      (useChartStore.persist as any)?.hasHydrated?.() &&
+      (useTemplateWorkspaceStore.persist as any)?.hasHydrated?.()
+    )
   )
 
   useEffect(() => {
-    if (storeHydrated) return
-    // Check synchronously first — hydration may have completed between render and effect
-    if ((useChartStore.persist as any)?.hasHydrated?.()) {
+    const checkHydrated = () =>
+      Boolean(
+        (useChartStore.persist as any)?.hasHydrated?.() &&
+        (useTemplateWorkspaceStore.persist as any)?.hasHydrated?.()
+      )
+
+    if (checkHydrated()) {
       setStoreHydrated(true)
+      useTemplateWorkspaceStore.getState().reconcileWorkspaceOnHydration()
       return
     }
-    const unsub = (useChartStore.persist as any)?.onFinishHydration?.(() => {
+    const onDone = () => {
+      if (checkHydrated()) {
+        setStoreHydrated(true)
+        useTemplateWorkspaceStore.getState().reconcileWorkspaceOnHydration()
+      }
+    }
+    const unsubChart = (useChartStore.persist as any)?.onFinishHydration?.(onDone)
+    const unsubTplWs = (useTemplateWorkspaceStore.persist as any)?.onFinishHydration?.(onDone)
+    const fallback = setTimeout(() => {
       setStoreHydrated(true)
-    })
-    return () => { unsub?.() }
-  }, [storeHydrated])
+      useTemplateWorkspaceStore.getState().reconcileWorkspaceOnHydration()
+    }, 300)
+    return () => {
+      clearTimeout(fallback)
+      unsubChart?.()
+      unsubTplWs?.()
+    }
+  }, [])
 
   // Actions (stable functions, safe to pick from store)
   const resetChart = useChartStore(s => s.resetChart)
@@ -402,22 +440,17 @@ function EditorPageContent() {
     currentTemplate, 
     editorMode, 
     syncTemplatesFromCloud, 
-    templateInBackground,
-    showModeChangeConfirm,
-    setModeChangeConfirm,
-    confirmModeChange,
-    cancelModeChange
   } = useTemplateStore(useShallow(s => ({
     setEditorMode: s.setEditorMode,
     currentTemplate: s.currentTemplate,
     editorMode: s.editorMode,
     syncTemplatesFromCloud: s.syncTemplatesFromCloud,
-    templateInBackground: s.templateInBackground,
-    showModeChangeConfirm: s.showModeChangeConfirm,
-    setModeChangeConfirm: s.setModeChangeConfirm,
-    confirmModeChange: s.confirmModeChange,
-    cancelModeChange: s.cancelModeChange,
   })))
+
+  const hasWorkspaceContent =
+    editorMode === 'template'
+      ? Boolean(activeDraft || currentTemplate || hasJSON)
+      : hasJSON
 
   // Keep decoration store isolated correctly based on active editor mode (reactive subscription)
   useEffect(() => {
@@ -457,12 +490,15 @@ function EditorPageContent() {
       if (activeTab.startsWith('tpl_')) {
         setActiveTab('types_toggles')
       }
+      if (templateSidebarView !== 'template') {
+        setTemplateSidebarView('template')
+      }
     } else if (editorMode === 'template') {
       if (!activeTab.startsWith('tpl_')) {
         setActiveTab('tpl_templates')
       }
     }
-  }, [editorMode, activeTab, setActiveTab])
+  }, [editorMode, activeTab, setActiveTab, templateSidebarView, setTemplateSidebarView])
 
   const activeConfig = useChartStore(s => {
     if (s.chartMode === 'single') {
@@ -536,7 +572,6 @@ function EditorPageContent() {
   const [plusModalType, setPlusModalType] = useState<'single' | 'grouped' | null>(null)
   const [showSaveChartDialog, setShowSaveChartDialog] = useState(false)
   const [showClearDialog, setShowClearDialog] = useState(false)
-  const [showModeConflictDialog, setShowModeConflictDialog] = useState(false)
   const [currentChartName, setCurrentChartName] = useState<string>("")
 
   useEffect(() => {
@@ -609,22 +644,15 @@ function EditorPageContent() {
   // Computed TABS based on editor mode — used for mobile/tablet bottom nav
   const TABS = useMemo(() => {
     if (editorMode === 'template') {
-      return getVisibleTemplateTabs(selectedFormatId)
+      return getVisibleTemplateTabs(selectedFormatId, templateSidebarView)
     }
     return CHART_TABS
-  }, [editorMode, selectedFormatId])
+  }, [editorMode, selectedFormatId, templateSidebarView])
 
   // --- Remove independent hook for auto-switching to prevent loop ---
 
   // Sandwich menu state
   const [sandwichOpen, setSandwichOpen] = useState(false)
-
-  // Dimension mismatch dialog state
-  const [showDimensionDialog, setShowDimensionDialog] = useState(false)
-  const [dimensionMismatchInfo, setDimensionMismatchInfo] = useState<{
-    templateDimensions: { width: number; height: number }
-    currentDimensions: { width: number; height: number }
-  } | null>(null)
   const isMobile = useIsMobile576();
   const isTablet = useIsTablet();
   const { width: screenWidth, height: screenHeight } = useScreenDimensions();
@@ -837,14 +865,21 @@ function EditorPageContent() {
       const targetTab = tab === 'labels' ? 'points' : tab;
       const targetSubTab = subTab || (tab === 'labels' ? 'labels' : undefined);
 
-      if (targetTab.startsWith('tpl_')) {
-        useTemplateStore.getState().requestTemplateTransition(() => {
-          setActiveTab(targetTab);
-          setMobilePanel(targetTab);
-          setSidebarView('tools');
-          setLeftSidebarCollapsed(false);
+      if (targetTab.startsWith('tpl_chart_')) {
+        if (useTemplateStore.getState().editorMode !== 'template') {
           useTemplateStore.getState().performEditorModeChange('template');
-        });
+        }
+        openTemplateChartInspector(targetTab);
+        setMobilePanel(targetTab);
+        return;
+      }
+
+      if (targetTab.startsWith('tpl_')) {
+        if (useTemplateStore.getState().editorMode !== 'template') {
+          useTemplateStore.getState().performEditorModeChange('template');
+        }
+        exitTemplateChartInspector(targetTab);
+        setMobilePanel(targetTab);
         return;
       }
 
@@ -866,188 +901,11 @@ function EditorPageContent() {
     return () => {
       window.removeEventListener('changeActiveTab', handleTabChange as EventListener);
     };
-  }, [setActiveTab, setEditorMode, setSidebarView, setLeftSidebarCollapsed, requestSubTab]);
+  }, [setActiveTab, setEditorMode, setSidebarView, setLeftSidebarCollapsed, requestSubTab, openTemplateChartInspector, exitTemplateChartInspector]);
 
 
 
-  // Check if there's a dimension mismatch between chart and template
-  const checkDimensionMismatch = (): boolean => {
-    const templateToCheck = currentTemplate || useTemplateStore.getState().templateInBackground
-    const templateSavedToCloud = useTemplateStore.getState().templateSavedToCloud
-
-    // No template = no mismatch check needed
-    if (!templateToCheck || !templateToCheck.chartArea) return false
-
-    // Template not saved to cloud = no mismatch check needed (user just browsed templates)
-    if (!templateSavedToCloud) return false
-
-    // In template mode = no mismatch (dimensions are locked to template)
-    if (editorMode === 'template') return false
-
-    // In chart mode with template - check dimensions
-    const templateWidth = templateToCheck.chartArea.width
-    const templateHeight = templateToCheck.chartArea.height
-    const currentWidth = parseDimension(chartConfig.width)
-    const currentHeight = parseDimension(chartConfig.height)
-
-    // If responsive mode is active, it means the chart will NOT use fixed dimensions
-    // This is a mismatch because template requires specific dimensions
-    const isResponsiveMode = chartConfig.responsive === true && !chartConfig.manualDimensions && !chartConfig.templateDimensions
-
-    // Check if dimensions differ OR if responsive mode is on (which means flexible sizing)
-    if (isResponsiveMode || templateWidth !== currentWidth || templateHeight !== currentHeight) {
-      setDimensionMismatchInfo({
-        templateDimensions: { width: templateWidth, height: templateHeight },
-        currentDimensions: isResponsiveMode
-          ? { width: 0, height: 0 } // Responsive = unknown/variable dimensions
-          : { width: currentWidth, height: currentHeight }
-      })
-      return true
-    }
-
-    return false
-  }
-
-  // Handle "Go to Template Mode" from dialog
-  const handleGoToTemplateMode = () => {
-    setShowDimensionDialog(false)
-    setDimensionMismatchInfo(null)
-    useTemplateStore.getState().requestTemplateTransition(() => {
-      useTemplateStore.getState().performEditorModeChange('template')
-      setActiveTab('tpl_templates')
-    })
-  }
-
-  // Helper to sync the active dataset/group's cloud metadata when saving a standalone copy
-  // Prevents dataset-settings/index.tsx from reverting backendConversationId back to the original sourceId
-  const syncActiveEntityToNewCloudCopy = (newConversationId: string, newSnapshotId: string | null, title: string) => {
-    const store = useChartStore.getState()
-    if (store.chartMode === 'single') {
-      if (store.chartData.datasets[store.activeDatasetIndex]) {
-        const newState = DatasetService.updateDataset(store.activeDatasetIndex, {
-          sourceId: newConversationId,
-          sourceSnapshotId: newSnapshotId || undefined,
-          sourceTitle: title
-        }, {
-          chartType: store.chartType,
-          chartData: store.chartData,
-          chartConfig: store.chartConfig,
-          chartMode: store.chartMode,
-          hasJSON: store.hasJSON,
-          singleModeData: store.singleModeData,
-          groupedModeData: store.groupedModeData
-        })
-        if (newState) {
-          useChartStore.setState({ ...newState, chartTitle: title })
-        }
-      }
-    } else if (store.chartMode === 'grouped' && store.activeGroupId && store.groups) {
-      const newState = GroupService.updateGroup(store.activeGroupId, {
-        name: title,
-        sourceId: newConversationId,
-        sourceSnapshotId: newSnapshotId || undefined,
-        sourceTitle: title
-      }, { groups: store.groups })
-      useChartStore.setState({ ...newState, chartTitle: title })
-    }
-  }
-
-  // Handle "Save as Chart Only" - creates NEW standalone chart copy
-  const handleSaveAsChartOnly = async () => {
-    if (!user) {
-      toast.error("Please sign in to save charts")
-      return
-    }
-
-    setIsSaving(true)
-    try {
-      // Create NEW conversation (chart only)
-      const baseTitle = getEffectiveChartTitle()
-      const conversationTitle = (baseTitle && baseTitle !== "No Chart Available" && baseTitle !== "Untitled Chart")
-        ? `${baseTitle} (Copy)`
-        : `Chart copy - ${new Date().toLocaleDateString()}`
-      const response = await dataService.createConversation(
-        conversationTitle,
-        'Standalone chart copy (no template)'
-      )
-
-      if (response.error || !response.data) {
-        toast.error("Failed to create chart copy")
-        return
-      }
-
-      const newConversationId = response.data.id
-
-      // Save ONLY the active chart snapshot WITHOUT template (prevents other workspace datasets & old sourceIds from leaking)
-      const liveStore = useChartStore.getState()
-      const chartShapes = JSON.parse(JSON.stringify(useDecorationStore.getState().chartShapes || []))
-      const rawChartData = prepareChartDataForSave(
-        liveStore.chartData,
-        liveStore.chartMode,
-        liveStore.activeDatasetIndex,
-        liveStore.activeGroupId,
-        conversationTitle,
-        newConversationId,
-        true
-      )
-      const chartDataToSave = {
-        ...rawChartData,
-        datasets: Array.isArray(rawChartData?.datasets)
-          ? rawChartData.datasets.map((ds: any) => ({
-              ...ds,
-              chartConfig: { ...(ds.chartConfig || {}), decorationShapes: chartShapes }
-            }))
-          : rawChartData?.datasets
-      }
-      const configToSave = {
-        ...JSON.parse(JSON.stringify(liveStore.getActiveChartConfig() || {})),
-        decorationShapes: chartShapes
-      }
-      const snapshotResult = await dataService.saveChartSnapshot(
-        newConversationId,
-        liveStore.chartType,
-        chartDataToSave,
-        configToSave,
-        null,  // NO template structure
-        null   // NO template content
-      )
-
-      if (snapshotResult.error) {
-        toast.error("Failed to save chart snapshot")
-        return
-      }
-
-      // Clear local template state
-      useTemplateStore.getState().clearAllTemplateState()
-
-      // Update local state AND active entity metadata to point to new entry
-      const newSnapshotId = snapshotResult.data?.id || null
-      syncActiveEntityToNewCloudCopy(newConversationId, newSnapshotId, conversationTitle)
-      setBackendConversationId(newConversationId)
-      if (newSnapshotId) {
-        setCurrentSnapshotId(newSnapshotId)
-      }
-
-      // Refresh history store immediately so newly saved chart appears in Recents / History
-      try {
-        await loadConversationsFromBackend(true)
-      } catch (e) {}
-
-      // Close dialog
-      setShowDimensionDialog(false)
-      setDimensionMismatchInfo(null)
-
-      toast.success("Chart saved as standalone copy!")
-
-    } catch (error) {
-      console.error('Save as chart only failed:', error)
-      toast.error("Failed to save chart copy")
-    } finally {
-      setIsSaving(false)
-    }
-  }
-
-  // Proceed to save dialog (called after dimension check passes or user bypasses mismatch)
+  // Proceed to save dialog
   const proceedToSaveDialog = () => {
     // Resolve the active chart entity's cloud ID (never a stale global backendConversationId)
     const existingBackendId = resolveActiveCloudConversationId()
@@ -1063,130 +921,18 @@ function EditorPageContent() {
     setShowSaveChartDialog(true)
   }
 
-  // Open save dialog instead of saving directly
-  // Check if there's a mode conflict (template chart being saved from chart mode)
-  const checkModeConflict = (): boolean => {
-    const { editorMode, templateSavedToCloud, currentTemplate, templateInBackground } = useTemplateStore.getState()
-    const hasTemplate = !!(currentTemplate || templateInBackground)
-    // Conflict: in chart mode, but this chart was originally a template chart from cloud
-    return editorMode === 'chart' && templateSavedToCloud && hasTemplate
-  }
-
-  // Handle "Save Chart & Discard Template" — strips template, saves as chart-only
-  const handleSaveChartDiscardTemplate = async () => {
-    setShowModeConflictDialog(false)
-    // Clear template state so extractTemplateData() returns null
-    useTemplateStore.getState().clearAllTemplateState()
-    // Proceed to save dialog (will now save without template)
-    proceedToSaveDialog()
-  }
-
-  // Handle "Save as Separate Chart" — creates new conversation without template
-  const handleSaveAsSeparateChart = async () => {
-    setShowModeConflictDialog(false)
-    if (!user) {
-      toast.error("Please sign in to save charts")
-      return
-    }
-    setIsSaving(true)
-    try {
-      const baseTitle = getEffectiveChartTitle()
-      const conversationTitle = (baseTitle && baseTitle !== "No Chart Available" && baseTitle !== "Untitled Chart")
-        ? `${baseTitle} (Copy)`
-        : `Chart copy - ${new Date().toLocaleDateString()}`
-      const response = await dataService.createConversation(
-        conversationTitle,
-        'Standalone chart copy (no template)'
-      )
-      if (response.error || !response.data) {
-        toast.error("Failed to create chart copy")
-        return
-      }
-      const newConversationId = response.data.id
-      const liveStore = useChartStore.getState()
-      const chartShapes = JSON.parse(JSON.stringify(useDecorationStore.getState().chartShapes || []))
-      const rawChartData = prepareChartDataForSave(
-        liveStore.chartData,
-        liveStore.chartMode,
-        liveStore.activeDatasetIndex,
-        liveStore.activeGroupId,
-        conversationTitle,
-        newConversationId,
-        true
-      )
-      const chartDataToSave = {
-        ...rawChartData,
-        datasets: Array.isArray(rawChartData?.datasets)
-          ? rawChartData.datasets.map((ds: any) => ({
-              ...ds,
-              chartConfig: { ...(ds.chartConfig || {}), decorationShapes: chartShapes }
-            }))
-          : rawChartData?.datasets
-      }
-      const configToSave = {
-        ...JSON.parse(JSON.stringify(liveStore.getActiveChartConfig() || {})),
-        decorationShapes: chartShapes
-      }
-      const snapshotResult = await dataService.saveChartSnapshot(
-        newConversationId,
-        liveStore.chartType,
-        chartDataToSave,
-        configToSave,
-        null,  // NO template
-        null
-      )
-      if (snapshotResult.error) {
-        toast.error("Failed to save chart snapshot")
-        return
-      }
-      // Don't touch the original template chart - update local state AND active entity metadata to new entry
-      const newSnapshotId = snapshotResult.data?.id || null
-      syncActiveEntityToNewCloudCopy(newConversationId, newSnapshotId, conversationTitle)
-      setBackendConversationId(newConversationId)
-      if (newSnapshotId) {
-        setCurrentSnapshotId(newSnapshotId)
-      }
-      // Clear template state locally
-      useTemplateStore.getState().clearAllTemplateState()
-
-      // Refresh history store immediately so newly saved chart appears in Recents / History
-      try {
-        await loadConversationsFromBackend(true)
-      } catch (e) {}
-
-      toast.success("Chart saved as separate copy!")
-    } catch (error) {
-      console.error('Save as separate chart failed:', error)
-      toast.error("Failed to save chart copy")
-    } finally {
-      setIsSaving(false)
-    }
-  }
-
   const handleSaveClick = () => {
     if (editPresetId) {
       setShowUpdatePresetDialog(true)
       return
     }
 
-    if (!hasJSON || !user) {
+    if (!hasWorkspaceContent || !user) {
       toast.error("No chart to save or user not authenticated");
       return;
     }
 
-    // Check for mode conflict FIRST (template chart being saved from chart mode)
-    if (checkModeConflict()) {
-      setShowModeConflictDialog(true)
-      return
-    }
-
-    // Check for dimension mismatch
-    if (checkDimensionMismatch()) {
-      setShowDimensionDialog(true)
-      return // Don't proceed with save dialog, show mismatch dialog instead
-    }
-
-    // No conflicts - proceed to save dialog
+    // Separate workspaces have zero cross-mode save conflicts or dimension mismatches
     proceedToSaveDialog()
   };
 
@@ -1247,17 +993,17 @@ function EditorPageContent() {
 
   const handleJustClear = () => {
     setShowSaveConfirmDialog(false)
-    // Clear everything
+    // Switch cleanly into standalone Chart Mode and reset only Chart Mode workspace
+    useTemplateStore.getState().performEditorModeChange('chart')
     clearCurrentChart()
     clearMessages()
     startNewConversation()
     resetChart()
 
-    // Clear all decoration shapes
+    // Clear standalone Chart Mode decoration shapes without touching Template Drafts
     useDecorationStore.getState().clearShapes()
     setHasJSON(false)
     setBackendConversationId(null)
-    // Clear all template state to prevent data cascading to new charts
     useTemplateStore.getState().clearAllTemplateState()
     
     // Clear editPresetId state
@@ -1453,7 +1199,7 @@ function EditorPageContent() {
                           w = renderedFormat.skeleton?.dimensions?.width || 800;
                           h = renderedFormat.skeleton?.dimensions?.height || 600;
                         } else {
-                          const template = currentTemplate || templateInBackground;
+                          const template = currentTemplate || useTemplateStore.getState().templateInBackground;
                           if (template) {
                             w = template.width;
                             h = template.height;
@@ -1507,12 +1253,9 @@ function EditorPageContent() {
                       disabled={!hasData}
                       onClick={(e) => {
                         e.stopPropagation();
-                        useTemplateStore.getState().requestTemplateTransition(() => {
-                          const templateStore = useTemplateStore.getState();
-                          ensureDefaultFormatSelected(useChartStore.getState().chartType || 'bar');
-                          templateStore.setGenerateMode('format');
-                          templateStore.performEditorModeChange('template');
-                        });
+                        const templateStore = useTemplateStore.getState();
+                        templateStore.setGenerateMode('format');
+                        templateStore.performEditorModeChange('template');
                       }} 
                       className={`flex-1 py-1 text-[11px] font-semibold rounded-full transition-colors text-center antialiased subpixel-antialiased ${
                         editorMode === 'template' 
@@ -1756,10 +1499,10 @@ function EditorPageContent() {
           </div>
         </div>
         {/* Chart Preview / Welcome Area */}
-        <div className={`flex-1 w-full flex flex-col items-center justify-center pb-16 ${hasJSON ? 'p-0 overflow-hidden' : 'p-2 overflow-y-auto'}`}>
+        <div className={`flex-1 w-full flex flex-col items-center justify-center pb-16 ${hasWorkspaceContent ? 'p-0 overflow-hidden' : 'p-2 overflow-y-auto'}`}>
           {!storeHydrated ? (
             renderCenterAreaLoader()
-          ) : hasJSON ? (
+          ) : hasWorkspaceContent ? (
             <div className="w-full max-w-full flex-1 flex flex-col justify-center items-center" style={{ maxHeight: 'calc(100vh - 120px)', height: '100%' }}>
               <PanelErrorBoundary panelName="Chart Preview">
                 <ChartPreview
@@ -1772,6 +1515,8 @@ function EditorPageContent() {
                 />
               </PanelErrorBoundary>
             </div>
+          ) : editorMode === 'template' ? (
+            <TemplateWelcomeScreen />
           ) : (
             <EditorWelcomeScreen
               onDatasetClick={() => setMobilePanel('datasets_slices')}
@@ -1783,6 +1528,19 @@ function EditorPageContent() {
         {/* fixed right-0 left-0 bottom-0 top-0 */}
         <nav className="fixed right-0 left-0 bottom-0 w-full bg-white border-t z-50 overflow-x-auto whitespace-nowrap flex-shrink-0">
           <div className="flex flex-row min-w-full">
+            {editorMode === 'template' && templateSidebarView === 'chart' && (
+              <button
+                onClick={() => {
+                  exitTemplateChartInspector('tpl_templates')
+                  setMobilePanel('tpl_templates')
+                }}
+                className="shrink-0 flex flex-col items-center justify-center px-2.5 py-2 min-w-[60px] text-center text-amber-700 bg-amber-50/70 border-r border-amber-200/80"
+                title="Back to Template Tools"
+              >
+                <ArrowLeft className="h-5 w-5 mb-1 mx-auto" />
+                <span className="text-[11px] font-semibold truncate w-full">Template</span>
+              </button>
+            )}
             {TABS.map((tab) => {
               const Icon = tab.icon
               return (
@@ -1790,16 +1548,17 @@ function EditorPageContent() {
                   key={tab.id}
                   onClick={() => {
                     if (tab.id === 'templates') {
-                      useTemplateStore.getState().requestTemplateTransition(() => {
-                        const templateStore = useTemplateStore.getState()
-                        ensureDefaultFormatSelected(useChartStore.getState().chartType || 'bar')
-                        templateStore.setGenerateMode('format')
-                        templateStore.performEditorModeChange('template')
-                        setMobilePanel('tpl_templates')
-                        setActiveTab('tpl_templates')
-                      })
+                      const templateStore = useTemplateStore.getState()
+                      templateStore.setGenerateMode('format')
+                      templateStore.performEditorModeChange('template')
+                      exitTemplateChartInspector('tpl_templates')
+                      setMobilePanel('tpl_templates')
+                    } else if (tab.id === 'tpl_chart_zone') {
+                      openTemplateChartInspector('tpl_chart_data')
+                      setMobilePanel('tpl_chart_data')
                     } else {
                       setMobilePanel(tab.id)
+                      setActiveTab(tab.id)
                     }
                   }}
                   className={`grow shrink-0 flex flex-col items-center justify-center px-1.5 py-2 min-w-[54px] text-center ${mobilePanel === tab.id ? "text-blue-700" : "text-gray-500"}`}
@@ -1862,22 +1621,6 @@ function EditorPageContent() {
           onCancel={() => setShowSaveChartDialog(false)}
         />
 
-        {/* Dimension Mismatch Dialog */}
-        {dimensionMismatchInfo && (
-          <DimensionMismatchDialog
-            isOpen={showDimensionDialog}
-            onClose={() => {
-              setShowDimensionDialog(false)
-              setDimensionMismatchInfo(null)
-            }}
-            templateDimensions={dimensionMismatchInfo.templateDimensions}
-            currentDimensions={dimensionMismatchInfo.currentDimensions}
-            onGoToTemplateMode={handleGoToTemplateMode}
-            onSaveAsChartOnly={handleSaveAsChartOnly}
-            isSaving={isSaving}
-          />
-        )}
-
         {/* Confirmation Dialog for Save/Clear */}
         <ConfirmDialog
           open={showSaveConfirmDialog}
@@ -1900,28 +1643,11 @@ function EditorPageContent() {
           }}
         />
 
-        {/* Save Mode Conflict Dialog */}
-        <SaveModeConflictDialog
-          isOpen={showModeConflictDialog}
-          onClose={() => setShowModeConflictDialog(false)}
-          onSaveChartDiscardTemplate={handleSaveChartDiscardTemplate}
-          onSaveAsSeparateChart={handleSaveAsSeparateChart}
-          isSaving={isSaving}
-        />
-
         {/* Setup Dialog for New Charts */}
         <ChartSetupDialog
           open={showSetupDialog}
           onClose={() => setShowSetupDialog(false)}
           onConfirm={handleDimensionsConfirmed}
-        />
-
-        {/* Mode Change Confirmation Dialog */}
-        <ModeChangeConfirmDialog
-          open={showModeChangeConfirm}
-          onOpenChange={setModeChangeConfirm}
-          onConfirm={confirmModeChange}
-          onCancel={cancelModeChange}
         />
 
         {/* Plus Button Dialog for Single/Grouped Charts */}
@@ -2105,6 +1831,18 @@ function EditorPageContent() {
 
             {/* Config Tabs Icons */}
             <div className="flex flex-col items-center space-y-1 w-full flex-1 overflow-y-auto overflow-x-hidden no-scrollbar">
+              {editorMode === 'template' && templateSidebarView === 'chart' && (
+                <button
+                  onClick={() => {
+                    exitTemplateChartInspector('tpl_templates')
+                    setRightSidebarCollapsed(false)
+                  }}
+                  className="p-2 rounded-lg flex items-center justify-center w-10 h-10 bg-amber-50 text-amber-700 hover:bg-amber-100 border border-amber-200/80 mb-1"
+                  title="Back to Template"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+              )}
               {TABS.map((tab) => {
                 const Icon = tab.icon
                 return (
@@ -2112,14 +1850,16 @@ function EditorPageContent() {
                     key={tab.id}
                     onClick={() => {
                       if (tab.id === 'templates') {
-                        useTemplateStore.getState().requestTemplateTransition(() => {
-                          const templateStore = useTemplateStore.getState()
-                          ensureDefaultFormatSelected(useChartStore.getState().chartType || 'bar')
-                          templateStore.setGenerateMode('format')
-                          templateStore.performEditorModeChange('template')
-                          setActiveTab('tpl_templates')
-                          setRightSidebarCollapsed(false)
-                        })
+                        const templateStore = useTemplateStore.getState()
+                        templateStore.setGenerateMode('format')
+                        templateStore.performEditorModeChange('template')
+                        exitTemplateChartInspector('tpl_templates')
+                        setRightSidebarCollapsed(false)
+                        return
+                      }
+                      if (tab.id === 'tpl_chart_zone') {
+                        openTemplateChartInspector('tpl_chart_data')
+                        setRightSidebarCollapsed(false)
                         return
                       }
                       setActiveTab(tab.id)
@@ -2141,7 +1881,7 @@ function EditorPageContent() {
         ) : null}
 
         {/* Center Area - Chart Workspace */}
-        <div className={`flex-1 min-w-0 h-full flex flex-col ${hasJSON ? 'p-0 overflow-hidden' : isTablet ? 'p-2 sm:p-4 overflow-y-auto justify-center items-center' : 'p-4 overflow-y-auto justify-center items-center'}`}>
+        <div className={`flex-1 min-w-0 h-full flex flex-col ${hasWorkspaceContent ? 'p-0 overflow-hidden' : isTablet ? 'p-2 sm:p-4 overflow-y-auto justify-center items-center' : 'p-4 overflow-y-auto justify-center items-center'}`}>
           {editPresetId && (!isTablet || isModern) && (
             <div className="mx-3 mt-2 mb-2 bg-gradient-to-r from-violet-950 via-purple-950 to-indigo-950 border border-violet-700/50 rounded-xl px-3 py-2 flex items-center justify-between text-white shadow-md shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
@@ -2183,7 +1923,7 @@ function EditorPageContent() {
           )}
           {!storeHydrated ? (
             renderCenterAreaLoader()
-          ) : hasJSON ? (
+          ) : hasWorkspaceContent ? (
             <div
               className="flex-1 min-h-0 w-full flex flex-col overflow-hidden"
               style={
@@ -2224,6 +1964,8 @@ function EditorPageContent() {
                 />
               )}
             </div>
+          ) : editorMode === 'template' ? (
+            <TemplateWelcomeScreen />
           ) : (
             <EditorWelcomeScreen
               onDatasetClick={() => {
@@ -2574,31 +2316,6 @@ function EditorPageContent() {
         }}
       />
 
-      {/* Dimension Mismatch Dialog */}
-      {dimensionMismatchInfo && (
-        <DimensionMismatchDialog
-          isOpen={showDimensionDialog}
-          onClose={() => {
-            setShowDimensionDialog(false)
-            setDimensionMismatchInfo(null)
-          }}
-          templateDimensions={dimensionMismatchInfo.templateDimensions}
-          currentDimensions={dimensionMismatchInfo.currentDimensions}
-          onGoToTemplateMode={handleGoToTemplateMode}
-          onSaveAsChartOnly={handleSaveAsChartOnly}
-          isSaving={isSaving}
-        />
-      )}
-
-      {/* Save Mode Conflict Dialog */}
-      <SaveModeConflictDialog
-        isOpen={showModeConflictDialog}
-        onClose={() => setShowModeConflictDialog(false)}
-        onSaveChartDiscardTemplate={handleSaveChartDiscardTemplate}
-        onSaveAsSeparateChart={handleSaveAsSeparateChart}
-        isSaving={isSaving}
-      />
-
       {/* Setup Dialog for New Charts */}
       <ChartSetupDialog
         open={showSetupDialog}
@@ -2606,7 +2323,7 @@ function EditorPageContent() {
         onConfirm={(dims, initialDatasets, chartType, uniformityMode, groupName, resolvedDatasetType) => {
           handleDimensionsConfirmed(dims, initialDatasets, chartType, uniformityMode, groupName, resolvedDatasetType);
           if (useTemplateStore.getState().editorMode === 'template') {
-            useTemplateStore.getState().setEditorMode('chart');
+            useTemplateStore.getState().performEditorModeChange('chart');
           }
         }}
       />
@@ -2622,14 +2339,6 @@ function EditorPageContent() {
         step2Title={plusModalType === 'grouped' ? "Add Data" : "Add Data"}
         initialGroupName={plusModalType === 'grouped' ? `Group ${(useChartStore.getState().groups || []).length + 1}` : `Chart ${(useChartStore.getState().singleModeData?.datasets || []).length + 1}`}
         onConfirm={handlePlusModalConfirm}
-      />
-
-      {/* Mode Change Confirmation Dialog */}
-      <ModeChangeConfirmDialog
-        open={showModeChangeConfirm}
-        onOpenChange={setModeChangeConfirm}
-        onConfirm={confirmModeChange}
-        onCancel={cancelModeChange}
       />
 
       {/* Update Preset Dialog */}

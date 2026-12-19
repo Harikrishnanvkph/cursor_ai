@@ -54,7 +54,7 @@ export const useUIStore = create<UIStore>()(
 
             // Canvas pan-area background
             canvasBgType: 'color',
-            canvasBgColor: '#e5e7eb', // default light gray (highlighted preset color)
+            canvasBgColor: '#f5f6f8', // default airy neutral gray (Canva-inspired studio surface)
             setCanvasBg: (type, color) => set((state) => ({
                 canvasBgType: type,
                 canvasBgColor: type === 'color' ? (color ?? state.canvasBgColor) : state.canvasBgColor,

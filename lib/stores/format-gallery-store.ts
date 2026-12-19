@@ -24,6 +24,7 @@ import { hasBindingTokens } from '@/lib/data-binding/expression-parser'
 import { applyStylePackToSkeleton, getStylePackById, restoreOriginalThemeOnSkeleton } from '@/lib/format-style-packs'
 import { ensureZoneFontsLoaded } from '@/lib/typography-registry'
 import { useChartStore } from '@/lib/chart-store'
+import { applyChartContrastToConfig, isColorDark } from '@/lib/utils/template-chart-builder'
 
 const fallbackOfficialFormats: FormatBlueprintRow[] = defaultFormats.map((f, idx) => ({
   id: f.id,
@@ -362,7 +363,7 @@ function setTemplateDecorationsSafe(shapes: any[]) {
   }
 }
 
-/** Fork or update an UnsavedTemplate entry whenever a structural/layout mutation occurs */
+/** Update selectedFormatSnapshot working copy in-place without forking into unsaved-* IDs */
 function upsertUnsavedForMutation(
   state: FormatGalleryStore,
   updatedSnapshot: FormatBlueprintRow
@@ -371,55 +372,16 @@ function upsertUnsavedForMutation(
   selectedFormatSnapshot: FormatBlueprintRow
   unsavedTemplates: UnsavedTemplate[]
 } {
-  const currentId = state.selectedFormatId!
-  const existing = state.unsavedTemplates.find(t => t.id === currentId)
-  const currentDecorations = getTemplateDecorationsSafe()
-
-  if (existing) {
-    const taggedSnapshot: FormatBlueprintRow = { ...updatedSnapshot, id: existing.id, name: existing.name }
-    const updatedItem: UnsavedTemplate = {
-      ...existing,
-      snapshot: JSON.parse(JSON.stringify(taggedSnapshot)),
-      decorations: JSON.parse(JSON.stringify(currentDecorations)),
-      updatedAt: Date.now(),
-    }
-    return {
-      selectedFormatId: existing.id,
-      selectedFormatSnapshot: taggedSnapshot,
-      unsavedTemplates: [
-        updatedItem,
-        ...state.unsavedTemplates.filter(t => t.id !== existing.id),
-      ],
-    }
-  }
-
-  const baseFormatId = stripUnsavedFormatPrefix(currentId) || currentId
-  const baseFormatName = updatedSnapshot.name || 'Template'
-  const unsavedId = `${UNSAVED_FORMAT_PREFIX}${baseFormatId}`
-  const existingForBase = state.unsavedTemplates.find(t => t.id === unsavedId)
-  const unsavedName = existingForBase?.name || baseFormatName
-  const taggedSnapshot: FormatBlueprintRow = {
+  const currentId = stripUnsavedFormatPrefix(state.selectedFormatId) || state.selectedFormatId || updatedSnapshot.id
+  const snapshotInPlace: FormatBlueprintRow = {
     ...updatedSnapshot,
-    id: unsavedId,
-    name: unsavedName,
-  }
-  const nextItem: UnsavedTemplate = {
-    id: unsavedId,
-    baseFormatId,
-    baseFormatName,
-    name: unsavedName,
-    snapshot: JSON.parse(JSON.stringify(taggedSnapshot)),
-    decorations: JSON.parse(JSON.stringify(currentDecorations)),
-    updatedAt: Date.now(),
+    id: currentId,
   }
 
   return {
-    selectedFormatId: unsavedId,
-    selectedFormatSnapshot: taggedSnapshot,
-    unsavedTemplates: [
-      nextItem,
-      ...state.unsavedTemplates.filter(t => t.id !== unsavedId),
-    ],
+    selectedFormatId: currentId,
+    selectedFormatSnapshot: snapshotInPlace,
+    unsavedTemplates: state.unsavedTemplates || [],
   }
 }
 
@@ -427,6 +389,7 @@ function upsertUnsavedForMutation(
 const themeBaselineCache = new Map<string, {
   skeleton: any
   chartColors?: Array<{ backgroundColor: any; borderColor: any }>
+  chartConfig?: any
 }>()
 
 function resolveBaseFormatId(state: FormatGalleryStore, formatId: string): string {
@@ -836,9 +799,16 @@ export const useFormatGalleryStore = create<FormatGalleryStore>()(
       })
 
       if (!syncChartColors) return
+      try {
+        const { useTemplateStore } = require('@/lib/template-store')
+        if (useTemplateStore.getState().editorMode !== 'template') return
+      } catch {
+        return
+      }
+
       const cs = useChartStore.getState() as any
       const colors = pack.chartColors
-      if (!colors.length || typeof cs.updateDataset !== 'function') return
+      const activeCfg = typeof cs.getActiveChartConfig === 'function' ? cs.getActiveChartConfig() : cs.chartConfig
 
       if (baseId) {
         const entry = themeBaselineCache.get(baseId) || { skeleton: null }
@@ -847,26 +817,48 @@ export const useFormatGalleryStore = create<FormatGalleryStore>()(
             backgroundColor: Array.isArray(ds.backgroundColor) ? [...ds.backgroundColor] : ds.backgroundColor,
             borderColor: Array.isArray(ds.borderColor) ? [...ds.borderColor] : ds.borderColor,
           }))
-          themeBaselineCache.set(baseId, entry)
+        }
+        if (!entry.chartConfig && activeCfg) {
+          entry.chartConfig = JSON.parse(JSON.stringify(activeCfg))
+        }
+        themeBaselineCache.set(baseId, entry)
+      }
+
+      if (colors.length && typeof cs.updateDataset === 'function') {
+        if (cs.chartMode === 'single') {
+          const idx = cs.activeDatasetIndex
+          const ds = cs.chartData?.datasets?.[idx]
+          if (ds) {
+            if (Array.isArray(ds.backgroundColor)) {
+              const nextBg = ds.backgroundColor.map((_: unknown, i: number) => colors[i % colors.length])
+              cs.updateDataset(idx, { backgroundColor: nextBg, borderColor: nextBg })
+            } else {
+              cs.updateDataset(idx, { backgroundColor: colors[0], borderColor: colors[0] })
+            }
+          }
+        } else {
+          cs.chartData?.datasets?.forEach((ds: any, idx: number) => {
+            if (cs.activeGroupId && ds.groupId && ds.groupId !== cs.activeGroupId) return
+            const c = colors[idx % colors.length]
+            cs.updateDataset(idx, { backgroundColor: c, borderColor: c })
+          })
         }
       }
 
-      if (cs.chartMode === 'single') {
-        const idx = cs.activeDatasetIndex
-        const ds = cs.chartData?.datasets?.[idx]
-        if (!ds) return
-        if (Array.isArray(ds.backgroundColor)) {
-          const nextBg = ds.backgroundColor.map((_: unknown, i: number) => colors[i % colors.length])
-          cs.updateDataset(idx, { backgroundColor: nextBg, borderColor: nextBg })
-        } else {
-          cs.updateDataset(idx, { backgroundColor: colors[0], borderColor: colors[0] })
-        }
-      } else {
-        cs.chartData?.datasets?.forEach((ds: any, idx: number) => {
-          if (cs.activeGroupId && ds.groupId && ds.groupId !== cs.activeGroupId) return
-          const c = colors[idx % colors.length]
-          cs.updateDataset(idx, { backgroundColor: c, borderColor: c })
+      if (typeof cs.updateChartConfig === 'function') {
+        const latestState = useChartStore.getState() as any
+        const latestCfg = typeof latestState.getActiveChartConfig === 'function'
+          ? latestState.getActiveChartConfig()
+          : latestState.chartConfig
+        const packDarkBg = isColorDark(pack.palette?.background || pack.cardBg)
+        const contrastText = pack.palette?.text || (packDarkBg ? '#f8fafc' : '#0f172a')
+        const gridColor = isColorDark(contrastText) ? 'rgba(15, 23, 42, 0.14)' : 'rgba(255, 255, 255, 0.14)'
+        const contrastedCfg = applyChartContrastToConfig(latestCfg, {
+          textColor: contrastText,
+          gridColor,
+          fontFamily: pack.bodyFont,
         })
+        cs.updateChartConfig(contrastedCfg)
       }
     },
     resetToOriginalTheme: () => {
@@ -885,16 +877,22 @@ export const useFormatGalleryStore = create<FormatGalleryStore>()(
       ensureZoneFontsLoaded(restoredSkeleton.zones as any)
       set((s) => upsertUnsavedForMutation(s, { ...current, skeleton: restoredSkeleton as any }))
 
-      if (cached?.chartColors) {
-        const cs = useChartStore.getState() as any
-        if (typeof cs.updateDataset === 'function') {
-          cached.chartColors.forEach((origDs, idx) => {
-            if (cs.chartData?.datasets?.[idx]) {
-              cs.updateDataset(idx, { backgroundColor: origDs.backgroundColor, borderColor: origDs.borderColor })
-            }
-          })
+      try {
+        const { useTemplateStore } = require('@/lib/template-store')
+        if (useTemplateStore.getState().editorMode === 'template') {
+          const cs = useChartStore.getState() as any
+          if (cached?.chartColors && typeof cs.updateDataset === 'function') {
+            cached.chartColors.forEach((origDs, idx) => {
+              if (cs.chartData?.datasets?.[idx]) {
+                cs.updateDataset(idx, { backgroundColor: origDs.backgroundColor, borderColor: origDs.borderColor })
+              }
+            })
+          }
+          if (cached?.chartConfig && typeof cs.updateChartConfig === 'function') {
+            cs.updateChartConfig(JSON.parse(JSON.stringify(cached.chartConfig)))
+          }
         }
-      }
+      } catch {}
 
       themeBaselineCache.delete(baseId)
       return true

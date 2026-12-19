@@ -112,7 +112,7 @@ export function AxesPanel() {
             }
           >
             <span>Timeline</span>
-            <span className={cn("w-1.5 h-1.5 rounded-full inline-block", isModern ? "bg-indigo-600" : "bg-blue-600")} />
+            <span className={cn("w-1.5 h-1.5 rounded-full inline-block", isModern ? "bg-[#7B4CE8]" : "bg-blue-600")} />
           </TabsTrigger>
         )}
         <TabsTrigger

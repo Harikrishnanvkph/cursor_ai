@@ -42,7 +42,7 @@ export function LegendTab({
                 <Switch
                     checked={chartConfig.plugins?.legend?.display !== false}
                     onCheckedChange={(checked) => handleConfigUpdate("plugins.legend.display", checked)}
-                    className="data-[state=checked]:bg-blue-600"
+                    className="data-[state=checked]:bg-[#7B4CE8]"
                 />
             </div>
 

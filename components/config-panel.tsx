@@ -22,6 +22,7 @@ const FormatZonesPanel = dynamic(() => import("./panels/template-panels/format-z
 const TemplateThemePanel = dynamic(() => import("./panels/template-panels/template-theme-panel").then(m => m.TemplateThemePanel), { ssr: false, loading: PanelLoader })
 const DecorationsPanel = dynamic(() => import("./panels/template-panels/decorations-panel").then(m => m.DecorationsPanel), { ssr: false, loading: PanelLoader })
 const BackgroundPanel = dynamic(() => import("./panels/template-panels/background-panel").then(m => m.BackgroundPanel), { ssr: false, loading: PanelLoader })
+const TemplateDataPanel = dynamic(() => import("./panels/template-panels/template-data-panel").then(m => m.TemplateDataPanel), { ssr: false, loading: PanelLoader })
 import { Button } from "@/components/ui/button"
 import { SimpleProfileDropdown } from "@/components/ui/simple-profile-dropdown"
 import { PanelRight, Settings, Save, Trash2, Loader2, Share2, Copy, ExternalLink, SquarePen, BarChart2, Layers } from "lucide-react"
@@ -184,6 +185,18 @@ export function ConfigPanel({ activeTab, onToggleSidebar, isSidebarCollapsed, on
         return <TemplateContentPanel />
       case "tpl_chart_zone":
         return <TemplateChartZonePanel onTabChange={onTabChange} />
+      case "tpl_chart_data":
+        return <TemplateDataPanel />
+      case "tpl_chart_general":
+        return <TypesTogglesPanel isTemplateInspector={true} />
+      case "tpl_chart_points":
+        return <PointsPanel />
+      case "tpl_chart_styling":
+        return <CombinedStylingPanel />
+      case "tpl_chart_axes":
+        return <AxesPanel />
+      case "tpl_chart_advanced":
+        return <AdvancedPanel />
       case "tpl_decorations":
         return <DecorationsPanel />
       case "tpl_background":

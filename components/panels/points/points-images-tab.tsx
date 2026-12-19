@@ -269,7 +269,7 @@ function PointImageConfigEditor({
               <span
                 className={cn(
                   "text-[10px] font-semibold",
-                  isModern ? "text-indigo-600" : "text-blue-600"
+                  isModern ? "text-[#7B4CE8]" : "text-blue-600"
                 )}
               >
                 Active
@@ -522,7 +522,7 @@ function PointImageConfigEditor({
                 <span
                   className={cn(
                     "text-[10px] font-semibold",
-                    isModern ? "text-indigo-600" : "text-blue-600"
+                    isModern ? "text-[#7B4CE8]" : "text-blue-600"
                   )}
                 >
                   Active
@@ -786,7 +786,7 @@ export function PointsImagesTab() {
 
   // ──────────────────── Render ────────────────────
 
-  const accentDotClass = isModern ? "bg-indigo-600" : "bg-blue-600"
+  const accentDotClass = isModern ? "bg-[#7B4CE8]" : "bg-blue-600"
   const cardClass = isModern
     ? MODERN_PANEL_UI.card
     : "rounded-xl border border-slate-200/80 bg-white shadow-2xs overflow-hidden"
@@ -936,7 +936,7 @@ export function PointsImagesTab() {
                     onClick={() => setScope("per-point")}
                     className={cn(
                       "text-[11px] font-semibold shrink-0 cursor-pointer hover:underline",
-                      isModern ? "text-indigo-600" : "text-blue-600"
+                      isModern ? "text-[#7B4CE8]" : "text-blue-600"
                     )}
                   >
                     Edit Per Point
@@ -1238,7 +1238,7 @@ export function PointsImagesTab() {
                   onClick={() => setShowAllGroupedPoints((prev) => !prev)}
                   className={cn(
                     "w-full py-1.5 text-[11px] font-medium rounded-lg border border-slate-200 bg-white hover:bg-slate-50 cursor-pointer",
-                    isModern ? "text-indigo-600" : "text-blue-600"
+                    isModern ? "text-[#7B4CE8]" : "text-blue-600"
                   )}
                 >
                   {showAllGroupedPoints

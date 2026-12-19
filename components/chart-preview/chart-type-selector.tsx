@@ -130,7 +130,7 @@ export const ChartTypeSelector = memo(function ChartTypeSelector({
   // Default: "toolbar" variant
   const isModernVariant = variant === "modern";
   const triggerClassName = isModernVariant
-    ? "h-8 px-2.5 gap-1.5 rounded-lg border-slate-200/80 bg-white hover:bg-slate-50 hover:border-slate-300 text-slate-700 text-xs shadow-sm max-w-[152px] flex-shrink-0"
+    ? "h-8 px-2.5 gap-1.5 rounded-lg border-0 bg-white/15 hover:bg-white/25 text-white text-xs max-w-[152px] flex-shrink-0"
     : isMobile
       ? "h-7 w-12 text-[10px] px-1.5 py-0 border-gray-200 bg-white rounded-lg flex-shrink-0"
       : isCompactExpanded
@@ -145,7 +145,7 @@ export const ChartTypeSelector = memo(function ChartTypeSelector({
           disabled={disabled}
           className={cn(
             isModernVariant
-              ? "flex items-center rounded-lg border font-medium transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+              ? "flex items-center rounded-lg font-medium transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-white/75"
               : "flex items-center justify-between rounded-md border border-gray-200 bg-white font-medium shadow-2xs hover:bg-slate-50 dark:bg-slate-900 dark:border-slate-800 dark:hover:bg-slate-800 transition-colors cursor-pointer focus:outline-none",
             triggerClassName,
             className
@@ -154,11 +154,11 @@ export const ChartTypeSelector = memo(function ChartTypeSelector({
         >
           {isModernVariant ? (
             <>
-              <ChartColumn className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              <ChartColumn className="w-3.5 h-3.5 text-white/90 shrink-0" />
               <span className="hidden md:inline truncate leading-none">
                 {getChartLabel(value)}
               </span>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <ChevronDown className="w-3.5 h-3.5 text-white/75 shrink-0" />
             </>
           ) : (
             <>

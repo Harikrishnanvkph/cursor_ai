@@ -117,12 +117,12 @@ export function ModernBoardLeftSidebar({
 
   return (
     <>
-      {/* 78px Vertical Navigation Rail (shown 450px+ / phab+) */}
+      {/* 78px Pure White Vertical Navigation Rail (shown 450px+ / phab+) */}
       <aside
         aria-label="Dashboard sections"
-        className="w-[78px] hidden phab:flex flex-shrink-0 h-full bg-white border-r border-slate-200 flex-col items-center py-2 select-none z-20 antialiased"
+        className="w-[78px] hidden phab:flex flex-shrink-0 h-full bg-white border-r border-slate-100 flex-col items-center py-2.5 select-none z-20 antialiased"
       >
-        <nav className="flex-1 w-full flex flex-col items-center gap-1 px-1 overflow-y-auto overflow-x-hidden no-scrollbar">
+        <nav className="flex-1 w-full flex flex-col items-center gap-1 px-1.5 overflow-y-auto overflow-x-hidden no-scrollbar">
           {navItems.map((item) => {
             const Icon = item.icon
             const isActive = viewTab === "charts" && activeTab === item.key
@@ -136,10 +136,10 @@ export function ModernBoardLeftSidebar({
                 }}
                 aria-current={isActive ? "page" : undefined}
                 className={cn(
-                  "relative w-full flex flex-col items-center justify-center gap-1.5 py-2 px-1 rounded-xl transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-indigo-500",
+                  "relative w-full flex flex-col items-center justify-center gap-1.5 py-2 px-1 rounded-xl transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#7B4CE8]",
                   isActive
-                    ? "bg-indigo-50 text-indigo-700 font-semibold shadow-2xs ring-1 ring-inset ring-indigo-200"
-                    : "text-slate-700 hover:bg-slate-100 hover:text-slate-950 font-medium"
+                    ? "bg-violet-50 text-[#7B4CE8] font-semibold"
+                    : "text-slate-600 hover:bg-slate-50 hover:text-slate-900 font-medium"
                 )}
                 title={`${item.label} (${item.count})`}
               >
@@ -151,18 +151,16 @@ export function ModernBoardLeftSidebar({
             )
           })}
 
-          <div className="w-8 h-px bg-slate-100 my-1.5 flex-shrink-0" />
-
           {/* Saved Images Section */}
           <button
             type="button"
             onClick={() => onSelectViewTab("images")}
             aria-current={viewTab === "images" ? "page" : undefined}
             className={cn(
-              "w-full flex flex-col items-center justify-center gap-1.5 py-2 px-1 rounded-xl transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-indigo-500",
+              "w-full flex flex-col items-center justify-center gap-1.5 py-2 px-1 rounded-xl transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#7B4CE8] mt-1",
               viewTab === "images"
-                ? "bg-indigo-50 text-indigo-700 font-semibold shadow-2xs ring-1 ring-inset ring-indigo-200"
-                : "text-slate-700 hover:bg-slate-100 hover:text-slate-950 font-medium"
+                ? "bg-violet-50 text-[#7B4CE8] font-semibold"
+                : "text-slate-600 hover:bg-slate-50 hover:text-slate-900 font-medium"
             )}
             title="My Uploaded Images"
           >
@@ -174,16 +172,16 @@ export function ModernBoardLeftSidebar({
         </nav>
 
         {/* Bottom Utility: Inspector (Insights & Quotas) Toggle */}
-        <div className="pt-1.5 border-t border-slate-100 mt-1.5 w-full px-1 flex-shrink-0">
+        <div className="pt-1.5 mt-1.5 w-full px-1.5 flex-shrink-0">
           <button
             type="button"
             onClick={() => onInspectorOpenChange(!inspectorOpen)}
             aria-expanded={inspectorOpen}
             className={cn(
-              "w-full flex flex-col items-center justify-center gap-1.5 py-2 px-1 rounded-xl transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-indigo-500",
+              "w-full flex flex-col items-center justify-center gap-1.5 py-2 px-1 rounded-xl transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#7B4CE8]",
               inspectorOpen
-                ? "bg-indigo-50 text-indigo-700 font-semibold ring-1 ring-inset ring-indigo-200"
-                : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium"
+                ? "bg-violet-50 text-[#7B4CE8] font-semibold"
+                : "text-slate-600 hover:bg-slate-50 hover:text-slate-900 font-medium"
             )}
             title="Toggle Workspace Insights & Quotas"
           >
@@ -208,16 +206,16 @@ export function ModernBoardLeftSidebar({
         <aside
           aria-label="Workspace insights and quotas"
           className={cn(
-            "h-full bg-white border-r border-slate-200 flex-col min-h-0 relative hidden phab:flex",
+            "h-full bg-white flex-col min-h-0 relative hidden phab:flex",
             !isWideDesktop
-              ? "fixed left-[78px] top-[52px] bottom-0 w-80 max-w-[calc(100vw-78px)] z-30 shadow-xl"
-              : "flex-shrink-0 z-10"
+              ? "fixed left-[78px] top-[52px] bottom-0 w-80 max-w-[calc(100vw-78px)] z-30 shadow-lg"
+              : "flex-shrink-0 z-10 border-r border-slate-200/70"
           )}
           style={isWideDesktop ? { width: `${panelWidth}px` } : undefined}
         >
-          <div className="px-3.5 py-2.5 border-b border-slate-200 bg-white flex items-center justify-between gap-2 shrink-0">
+          <div className="px-3.5 pt-3 pb-1 bg-white flex items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-2 min-w-0">
-              <BarChart3 className="w-4 h-4 text-indigo-600 shrink-0" />
+              <BarChart3 className="w-4 h-4 text-[#7B4CE8] shrink-0" />
               <span className="text-xs font-semibold text-slate-800 truncate">
                 Insights &amp; Quotas
               </span>
@@ -232,7 +230,7 @@ export function ModernBoardLeftSidebar({
             </button>
           </div>
 
-          <div className="modern-tools-scope flex-1 min-h-0 overflow-y-auto p-3.5 space-y-3 bg-slate-50/40">
+          <div className="modern-tools-scope flex-1 min-h-0 overflow-y-auto p-3.5 space-y-3 bg-white">
             <BoardStats allConversations={allConversations} />
             <BoardAnalyticsContent
               totalCharts={allConversations.length}
@@ -267,7 +265,7 @@ export function ModernBoardLeftSidebar({
             onClick={() => onInspectorOpenChange(false)}
             title="Collapse panel"
             aria-label="Collapse panel"
-            className="hidden phab:flex absolute top-1/2 -translate-y-1/2 -right-3.5 w-3.5 h-11 bg-white border border-l-0 border-slate-200 rounded-r-md shadow-sm items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer z-30"
+            className="hidden phab:flex absolute top-1/2 -translate-y-1/2 -right-3.5 w-3.5 h-11 bg-white border border-l-0 border-slate-200/70 rounded-r-md shadow-xs items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer z-30"
           >
             <ChevronLeft className="w-3 h-3" strokeWidth={1.8} />
           </button>

@@ -38,6 +38,7 @@ import {
 } from "@/lib/hooks/use-chart-state"
 import { Card, CardContent } from "@/components/ui/card"
 import { useTemplateStore } from "@/lib/template-store"
+import { useTemplateWorkspaceStore } from "@/lib/stores/template-workspace-store"
 import { ScatterBubbleSetupScreen } from "@/components/scatter-bubble-setup-screen"
 
 const TemplateChartPreview = dynamic(
@@ -77,7 +78,13 @@ export function ChartPreview({ onToggleSidebar, isSidebarCollapsed, onToggleLeft
   externalContainerRef?: React.RefObject<HTMLDivElement | null>,
 }) {
   // --- Hydration gate ---
-  const storesHydrated = useStoreHydration([useChartStore, useTemplateStore]);
+  const storesHydrated = useStoreHydration([useChartStore, useTemplateStore, useTemplateWorkspaceStore]);
+
+  useEffect(() => {
+    if (storesHydrated) {
+      useTemplateWorkspaceStore.getState().reconcileWorkspaceOnHydration();
+    }
+  }, [storesHydrated]);
 
   // --- Store selectors ---
   const chartConfig = useChartConfig();
@@ -122,7 +129,7 @@ export function ChartPreview({ onToggleSidebar, isSidebarCollapsed, onToggleLeft
   const internalZoomPan = useZoomPan();
   const zoomPan = externalZoomPan || internalZoomPan;
 
-  const isTemplateView = shouldShowTemplate() || (editorMode === 'template' && !!selectedFormatId);
+  const isTemplateView = editorMode === 'template' || shouldShowTemplate();
 
   // --- Local state ---
   const [isMobile, setIsMobile] = useState(false);
@@ -334,6 +341,7 @@ export function ChartPreview({ onToggleSidebar, isSidebarCollapsed, onToggleLeft
           hideToolbar={hideToolbar}
           externalContainerRef={chartContainerRef}
         />
+        <ChartStyleGallery />
         <ChartTransitionDialog
           open={transitions.scatterBubbleSetup.active && transitions.scatterBubbleSetup.targetType !== null && transitions.scatterBubbleSetup.direction !== null}
           targetChartType={transitions.scatterBubbleSetup.targetType || 'bar'}
@@ -654,7 +662,7 @@ export function ChartPreview({ onToggleSidebar, isSidebarCollapsed, onToggleLeft
 
                 {/* Reset State */}
                 <DropdownMenuItem
-                  disabled={!hasData || !useSnapStateStore.getState().snapState}
+                  disabled={!hasData || !useSnapStateStore.getState().hasSnapState()}
                   onClick={() => {
                     useSnapStateStore.getState().restoreSnapState();
                   }}

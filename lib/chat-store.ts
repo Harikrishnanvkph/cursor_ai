@@ -4,6 +4,7 @@ import { useChartStore, type SupportedChartType, type ExtendedChartData } from '
 import { getDefaultConfigForType, type ExtendedChartOptions } from './chart-defaults';
 import { getDefaultImageConfig } from './plugins/universal-image-plugin';
 import { useTemplateStore } from './template-store';
+import { useTemplateWorkspaceStore } from './stores/template-workspace-store';
 import { createExpiringStorage } from './storage-utils';
 import { useFormatGalleryStore } from './stores/format-gallery-store';
 import { extractFormatStructure, formatStructureForPrompt } from './format-utils';
@@ -167,6 +168,15 @@ const shouldDebounceUndoOperation = (operationType: string, toolSource: string) 
   return false;
 }
 
+export interface ChatThreadSlice {
+  messages: ChatMessage[];
+  currentConversationId: string;
+  currentChartState: ChartSnapshot | null;
+  conversationContext: ConversationContext | null;
+  historyConversationId: string | null;
+  backendConversationId: string | null;
+}
+
 interface ChatStore {
   messages: ChatMessage[];
   currentConversationId: string;
@@ -174,9 +184,17 @@ interface ChatStore {
   conversationContext: ConversationContext | null;
   isProcessing: boolean;
   historyConversationId: string | null;
-  backendConversationId: string | null; // NEW: Track if chart is already saved to backend
+  backendConversationId: string | null; // Track if active workspace item is saved to backend
 
-  setBackendConversationId: (id: string | null) => void; // NEW: Setter for backend conversation ID
+  // Isolated per-mode AI chat threads
+  activeChatMode: 'chart' | 'template';
+  parkedThreads: {
+    chart: ChatThreadSlice | null;
+    template: ChatThreadSlice | null;
+  };
+  syncChatThreadForMode: (mode: 'chart' | 'template') => void;
+
+  setBackendConversationId: (id: string | null) => void; // Setter for backend conversation ID
   selectedModel: 'deepseek' | 'deepseek-search' | 'deepseek-brave' | 'gemini-search' | 'perplexity';
   setSelectedModel: (model: 'deepseek' | 'deepseek-search' | 'deepseek-brave' | 'gemini-search' | 'perplexity') => void;
   includeImages: boolean;
@@ -197,6 +215,15 @@ const defaultInitialMessage: ChatMessage = {
   timestamp: Date.now()
 };
 
+const createInitialThreadSlice = (): ChatThreadSlice => ({
+  messages: [getInitialMessage()],
+  currentConversationId: generateId(),
+  currentChartState: null,
+  conversationContext: null,
+  historyConversationId: null,
+  backendConversationId: null,
+});
+
 export const useChatStore = create<ChatStore>()(
   persist(
     (set, get) => ({
@@ -206,11 +233,37 @@ export const useChatStore = create<ChatStore>()(
       conversationContext: null,
       isProcessing: false,
       historyConversationId: null,
-      backendConversationId: null, // NEW: Track backend conversation ID for updates
+      backendConversationId: null, // Track backend conversation ID for updates
+      activeChatMode: 'chart',
+      parkedThreads: { chart: null, template: null },
       selectedModel: 'deepseek',
       setSelectedModel: (model) => set({ selectedModel: model }),
       includeImages: false,
       setIncludeImages: (include) => set({ includeImages: include }),
+
+      syncChatThreadForMode: (mode) => {
+        const state = get();
+        if (state.activeChatMode === mode) return;
+        const outgoingMode = state.activeChatMode;
+        const outgoingSlice: ChatThreadSlice = {
+          messages: state.messages,
+          currentConversationId: state.currentConversationId,
+          currentChartState: state.currentChartState,
+          conversationContext: state.conversationContext,
+          historyConversationId: state.historyConversationId,
+          backendConversationId: state.backendConversationId,
+        };
+        const incomingSlice = state.parkedThreads[mode] || createInitialThreadSlice();
+        set({
+          activeChatMode: mode,
+          parkedThreads: {
+            ...state.parkedThreads,
+            [outgoingMode]: outgoingSlice,
+            [mode]: null,
+          },
+          ...incomingSlice,
+        });
+      },
 
       stopGeneration: () => {
         if (currentRequestController) {
@@ -269,19 +322,13 @@ export const useChatStore = create<ChatStore>()(
           console.warn('Could not close format gallery:', e);
         }
 
-        // Only reset chart if not explicitly told to keep data
+        // Only reset active workspace if not explicitly told to keep data
         if (!keepChartData) {
-          useChartStore.getState().resetChart();
-          
-          // Clear format gallery state when clearing chart data
-          const formatStore = useFormatGalleryStore.getState();
-          formatStore.resetGallery();
-
-          // Clear template state when clearing chart data
-          try {
-            useTemplateStore.getState().clearAllTemplateState();
-          } catch(e) {
-            console.warn("Could not clear template store", e);
+          const tplMode = useTemplateStore.getState().editorMode;
+          if (tplMode === 'template') {
+            useTemplateWorkspaceStore.getState().clearActiveDraft();
+          } else {
+            useChartStore.getState().resetStandaloneWorkspace();
           }
         }
 
@@ -382,17 +429,8 @@ export const useChatStore = create<ChatStore>()(
             console.warn('Could not inject format structure:', e);
           }
         } else {
-          // If we are generating a standard chart or template (NOT format mode), 
-          // clear any existing format data and close content bank
-          try {
-            const galleryStore = useFormatGalleryStore.getState();
-            galleryStore.setContentPackage(null);
-            galleryStore.setSelectedFormat(null, 'bar');
-            galleryStore.setContextualImageUrl(null);
-            galleryStore.closeContentBank();
-          } catch (e) {
-            console.warn('Could not clear format store data:', e);
-          }
+          // Standard Chart Mode generation: never wipe Template Workspace drafts!
+          // Only ensure generateMode stays 'chart'.
         }
 
         // Build currentChartState from the LIVE chart store, not the stale chat store snapshot.
@@ -782,36 +820,14 @@ export const useChatStore = create<ChatStore>()(
               assistantMsg.chartSnapshot.chartData = reconciledChartData;
             }
 
-            chartStore.setFullChart({
-              ...assistantMsg.chartSnapshot,
-              replaceMode: true,
-              name: aiTitle,
-              ...(isModifyAction ? { conversationId: modifyCloudId, id: modifySnapshotId } : {}),
-            });
-            chartStore.setHasJSON(true);
-
-            // Snap State: Capture initial state of newly created chart
-            try {
-              const { useSnapStateStore } = require('@/lib/stores/snap-state-store');
-              useSnapStateStore.getState().captureFromSnapshot(assistantMsg.chartSnapshot, 'new', assistantMsg.chartSnapshot?.id, {
-                title: aiTitle || (assistantMsg.chartSnapshot as any)?.chartTitle || 'Generated Chart',
-              });
-            } catch (e) {}
-
-            // Clear backendConversationId when AI creates a NEW chart
-            if (result.action === 'create') {
-              set({ backendConversationId: null });
-              // Also clear the current snapshot ID since this is a brand new chart
-              useChartStore.getState().setCurrentSnapshotId(null);
-            }
-
-            // Format mode handling (both creations AND modifications)
-            if (templateStore.generateMode === 'format') {
+            // Route AI response into isolated Template Workspace vs Chart Workspace
+            const isTemplateResponse = templateStore.generateMode === 'format' || templateStore.editorMode === 'template';
+            if (isTemplateResponse) {
               try {
                 const formatStore = useFormatGalleryStore.getState();
 
                 // Build content package from AI resource bundle or fallback extraction
-                let contentPackage = null;
+                let contentPackage: any = null;
                 if (result.formatContent && result.chartData) {
                   const prevCustomZones = result.action === 'modify' ? formatStore.contentPackage?.customZones : undefined;
                   const mergedCustomZones = {
@@ -829,84 +845,121 @@ export const useChatStore = create<ChatStore>()(
                     contentBank: result.contentBank || result.formatContent.contentBank,
                     ...(Object.keys(mergedCustomZones).length > 0 ? { customZones: mergedCustomZones } : {}),
                   };
-                  console.log(`Format mode: Applied AI content package on ${result.action}`);
                 } else if (result.chartData) {
                   contentPackage = extractContentFromChartData(result.chartType, result.chartData, result.chartConfig);
                   if (result.contentBank) {
                     contentPackage.contentBank = result.contentBank;
                   }
-                  console.log('Format mode: Falling back to local content extraction');
                 }
 
-                if (contentPackage) {
-                  formatStore.setContentPackage(contentPackage);
-                }
+                const tplWorkspace = useTemplateWorkspaceStore.getState();
+                const resolvedKind: 'single' | 'grouped' =
+                  (reconciledChartData?.datasets?.length || 0) > 1 ? 'grouped' : 'single';
+                const activeDraft = tplWorkspace.getActiveDraft();
+                const fallbackFormatId =
+                  formatStore.selectedFormatId ||
+                  activeDraft?.template.formatId ||
+                  formatStore.formats[0]?.id ||
+                  '';
 
-                if (result.action === 'create') {
-                  if (formatStore.selectedFormatId) {
-                    // Format is pre-selected → auto-apply and close gallery
-                    const format = formatStore.selectedFormatSnapshot ||
-                                   [...formatStore.formats, ...formatStore.userFormats].find((f: any) => f.id === formatStore.selectedFormatId);
-                    if (format && contentPackage) {
-                      formatStore.setContentPackage(contentPackage);
-                      templateStore.clearAllTemplateState();
-                      templateStore.setEditorMode('template');
-                      templateStore.setGenerateMode('format');
-                      formatStore.closeGallery(); // Close gallery so rendered format shows
-                      // Ensure blueprint decorations are hydrated for pre-selected formats
-                      const rawDecos = (format.skeleton as any)?.decorations;
-                      if (Array.isArray(rawDecos) && rawDecos.length > 0) {
-                        try {
-                          const { useDecorationStore } = require('@/lib/stores/decoration-store');
-                          const decoState = useDecorationStore.getState();
-                          if (decoState.templateShapes.length === 0) {
-                            decoState.setShapes(JSON.parse(JSON.stringify(rawDecos)), 'template');
-                          }
-                        } catch (decoErr) {
-                          console.warn('Could not hydrate blueprint decorations on create:', decoErr);
-                        }
-                      }
-                    }
-                  } else if (contentPackage) {
-                    // No format pre-selected → set content and open gallery for browsing
+                if (result.action === 'modify' && activeDraft) {
+                  // Update active draft in Template Workspace
+                  if (templateStore.editorMode !== 'template') {
+                    templateStore.performEditorModeChange('template');
+                  }
+                  chartStore.setFullChart({
+                    ...assistantMsg.chartSnapshot,
+                    replaceMode: true,
+                    name: aiTitle,
+                    ...(modifyCloudId ? { conversationId: modifyCloudId } : {}),
+                    ...(modifySnapshotId ? { id: modifySnapshotId } : {}),
+                  });
+                  chartStore.setHasJSON(true);
+                  if (contentPackage) {
                     formatStore.setContentPackage(contentPackage);
-                    templateStore.setGenerateMode('format');
+                  }
+                  tplWorkspace.flushLiveCanvasToActiveDraft();
+                } else {
+                  // Create a new mapped Template Draft (never touching Chart Mode!)
+                  if (templateStore.editorMode !== 'template') {
+                    templateStore.performEditorModeChange('template');
+                  }
+                  templateStore.setGenerateMode('format');
+
+                  if (formatStore.selectedFormatId) {
+                    const created = tplWorkspace.createDraft({
+                      title: aiTitle || 'AI Template',
+                      kind: resolvedKind,
+                      chartType: finalChartType,
+                      chartData: reconciledChartData,
+                      chartConfig: assistantMsg.chartSnapshot.chartConfig as any,
+                      formatId: fallbackFormatId,
+                      contentPackage,
+                      replaceDraftId: tplWorkspace.drafts.length >= 8 ? tplWorkspace.drafts[tplWorkspace.drafts.length - 1]?.id : null,
+                    });
+                    if (created.ok) {
+                      formatStore.closeGallery();
+                    }
+                  } else if (fallbackFormatId) {
+                    tplWorkspace.createDraft({
+                      title: aiTitle || 'AI Template',
+                      kind: resolvedKind,
+                      chartType: finalChartType,
+                      chartData: reconciledChartData,
+                      chartConfig: assistantMsg.chartSnapshot.chartConfig as any,
+                      formatId: fallbackFormatId,
+                      contentPackage,
+                      replaceDraftId: tplWorkspace.drafts.length >= 8 ? tplWorkspace.drafts[tplWorkspace.drafts.length - 1]?.id : null,
+                    });
                     formatStore.openGallery();
                   }
-                } else if (result.action === 'modify' && contentPackage) {
-                  // Reactive modification: update format content package without resetting selection
-                  formatStore.setContentPackage(contentPackage);
-                  console.log('Format mode: Reactively updated formatContent package on modify');
                 }
               } catch (e) {
-                console.warn('Could not update format store:', e);
+                console.warn('Could not update template workspace from AI:', e);
               }
-            } else if (result.action === 'create' && templateStore.generateMode === 'chart') {
-              // Chart mode (not format/template): auto-open Chart Style Gallery
-              // so user can immediately browse and apply styles to their new chart
+            } else {
+              // Chart Mode AI response: ensure we are in Chart Mode and never touch Template Drafts
+              if (templateStore.editorMode !== 'chart') {
+                templateStore.performEditorModeChange('chart');
+              }
+
+              chartStore.setFullChart({
+                ...assistantMsg.chartSnapshot,
+                replaceMode: true,
+                name: aiTitle,
+                ...(isModifyAction ? { conversationId: modifyCloudId, id: modifySnapshotId } : {}),
+              });
+              chartStore.setHasJSON(true);
+
               try {
+                const { useSnapStateStore } = require('@/lib/stores/snap-state-store');
+                useSnapStateStore.getState().captureFromSnapshot(assistantMsg.chartSnapshot, 'new', assistantMsg.chartSnapshot?.id, {
+                  title: aiTitle || (assistantMsg.chartSnapshot as any)?.chartTitle || 'Generated Chart',
+                });
+              } catch (e) {}
+
+              if (result.action === 'create') {
+                set({ backendConversationId: null });
+                useChartStore.getState().setCurrentSnapshotId(null);
+              }
+
+              if (result.action === 'create' && templateStore.generateMode === 'chart') {
+                try {
                   const styleStore = useChartStyleStore.getState();
-                  
-                  // Check if the user's input explicitly requested a specific chart type
                   const userPrompt = (input || "").toLowerCase();
                   const chartKeywords = ['bar', 'line', 'pie', 'doughnut', 'radar', 'polar', 'scatter', 'bubble', 'funnel', 'gauge', 'waterfall', 'area', '3d'];
                   const requestedSpecificChart = chartKeywords.some(keyword => userPrompt.includes(keyword));
-                  
                   if (requestedSpecificChart) {
-                    // User requested a specific chart type -> filter presets to that type
                     styleStore.openGallery(result.chartType);
                   } else {
-                    // User did not request a specific chart type -> show ALL chart types in gallery!
                     styleStore.openGallery('all');
                   }
                 } catch (e) {
                   console.warn('Could not auto-open style gallery:', e);
                 }
               }
+            }
 
-            // Undo is now handled by zundo in chart-store
-            // For brand-new chart creations, clear undo history so the user
-            // cannot undo back to the empty/default state.
             if (result.action === 'create') {
               try {
                 useChartStore.temporal.getState().clear();
@@ -1034,6 +1087,8 @@ export const useChatStore = create<ChatStore>()(
         // Persisting it would permanently lock the chat input if the browser crashes mid-request.
         historyConversationId: state.historyConversationId,
         backendConversationId: state.backendConversationId,
+        activeChatMode: state.activeChatMode,
+        parkedThreads: state.parkedThreads,
         selectedModel: state.selectedModel,
         includeImages: state.includeImages
       }),
@@ -1041,11 +1096,13 @@ export const useChatStore = create<ChatStore>()(
   )
 );
 
-// Synchronously keep backendConversationId locked to the active chart entity's sourceId.
-// Eliminates async dynamic-import race conditions and tab-mount-dependent syncing.
+// Synchronously keep backendConversationId locked to the active chart entity's sourceId ONLY in Chart Mode.
 if (typeof window !== 'undefined') {
   useChartStore.subscribe((state, prevState) => {
+    if (state.activeWorkspace !== 'chart') return;
+
     const activeChanged =
+      state.activeWorkspace !== prevState.activeWorkspace ||
       state.chartMode !== prevState.chartMode ||
       state.activeDatasetIndex !== prevState.activeDatasetIndex ||
       state.activeGroupId !== prevState.activeGroupId ||
@@ -1065,6 +1122,23 @@ if (typeof window !== 'undefined') {
 
     if (useChatStore.getState().backendConversationId !== nextSourceId) {
       useChatStore.setState({ backendConversationId: nextSourceId });
+    }
+  });
+
+  useTemplateWorkspaceStore.subscribe((state, prevState) => {
+    if (useTemplateStore.getState().editorMode !== 'template') return;
+    if (
+      state.activeDraftId === prevState.activeDraftId &&
+      state.drafts === prevState.drafts
+    ) {
+      return;
+    }
+    const active = state.activeDraftId
+      ? state.drafts.find(d => d.id === state.activeDraftId) || null
+      : null;
+    const nextId = active?.cloudConversationId || null;
+    if (useChatStore.getState().backendConversationId !== nextId) {
+      useChatStore.setState({ backendConversationId: nextId });
     }
   });
 }

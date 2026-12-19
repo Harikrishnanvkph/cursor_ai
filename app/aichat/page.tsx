@@ -13,6 +13,7 @@ import { ChartLayout } from "@/components/chart-layout"
 import { PanelErrorBoundary } from "@/components/ui/panel-error-boundary"
 import { useHistoryStore } from "@/lib/history-store"
 import { useTemplateStore } from "@/lib/template-store"
+import { useTemplateWorkspaceStore } from "@/lib/stores/template-workspace-store"
 import { useAuth } from "@/components/auth/AuthProvider"
 import { useSubscriptionQuota } from "@/lib/hooks/use-subscription-quota"
 import { HistoryDropdown } from "@/components/history-dropdown"
@@ -41,9 +42,6 @@ import { ModernWorkspaceBottomBar } from "@/components/editor/modern-workspace-b
 import { ModernAiChatLeftSidebar, type ModernAiChatRailTab } from "@/components/aichat/modern-aichat-left-sidebar"
 
 const SaveChartDialog = dynamic(() => import("@/components/ui/save-chart-dialog").then(m => m.SaveChartDialog), { ssr: false })
-const ModeChangeConfirmDialog = dynamic(() => import("@/components/dialogs/mode-change-confirm-dialog").then(m => m.ModeChangeConfirmDialog), { ssr: false })
-const DimensionMismatchDialog = dynamic(() => import("@/components/dialogs/dimension-mismatch-dialog").then(m => m.DimensionMismatchDialog), { ssr: false })
-const SaveModeConflictDialog = dynamic(() => import("@/components/dialogs/save-mode-conflict-dialog").then(m => m.SaveModeConflictDialog), { ssr: false })
 const ClearChartDialog = dynamic(() => import("@/components/dialogs/clear-chart-dialog").then(m => m.ClearChartDialog), { ssr: false })
 const FormatGallery = dynamic(() => import("@/components/gallery/FormatGallery").then(m => m.FormatGallery), { ssr: false })
 const ChartStyleGalleryPage = dynamic(() => import("@/components/chart-style-gallery/ChartStyleGalleryPage").then(m => m.ChartStyleGalleryPage), { ssr: false })
@@ -126,21 +124,17 @@ function AiChatPageContent() {
     currentTemplate,
     templateInBackground,
     syncTemplatesFromCloud,
-    showModeChangeConfirm,
-    setModeChangeConfirm,
-    confirmModeChange,
-    cancelModeChange
   } = useTemplateStore(useShallow(s => ({
     generateMode: s.generateMode,
     editorMode: s.editorMode,
     currentTemplate: s.currentTemplate,
     templateInBackground: s.templateInBackground,
     syncTemplatesFromCloud: s.syncTemplatesFromCloud,
-    showModeChangeConfirm: s.showModeChangeConfirm,
-    setModeChangeConfirm: s.setModeChangeConfirm,
-    confirmModeChange: s.confirmModeChange,
-    cancelModeChange: s.cancelModeChange,
   })))
+
+  const activeDraft = useTemplateWorkspaceStore(s =>
+    s.activeDraftId ? s.drafts.find(d => d.id === s.activeDraftId) || null : null
+  )
 
   const { isGalleryOpen, openGallery, selectedFormatId, contentPackage, formats, userFormats, selectedFormatSnapshot } = useFormatGalleryStore(useShallow(s => ({
     isGalleryOpen: s.isGalleryOpen,
@@ -474,7 +468,7 @@ function AiChatPageContent() {
   const hasActiveChart = currentChartState !== null && hasJSON
   const hasVisualContent = Boolean(
     (chartData?.datasets?.length > 0 && hasJSON) ||
-    (editorMode === 'template' && (currentTemplate || templateInBackground))
+    (editorMode === 'template' && (Boolean(activeDraft) || currentTemplate || templateInBackground))
   )
 
   // Active banner tracking via in-memory ref
@@ -499,22 +493,43 @@ function AiChatPageContent() {
     }
   }, [showActiveBanner, hasActiveChart])
 
-  // Store hydration guard
+  // Store hydration guard (chart store + template workspace store)
   const [storeHydrated, setStoreHydrated] = useState(() =>
-    !!(useChartStore.persist as any)?.hasHydrated?.()
+    Boolean(
+      (useChartStore.persist as any)?.hasHydrated?.() &&
+      (useTemplateWorkspaceStore.persist as any)?.hasHydrated?.()
+    )
   )
 
   useEffect(() => {
-    if (storeHydrated) return
-    if ((useChartStore.persist as any)?.hasHydrated?.()) {
+    const checkHydrated = () =>
+      Boolean(
+        (useChartStore.persist as any)?.hasHydrated?.() &&
+        (useTemplateWorkspaceStore.persist as any)?.hasHydrated?.()
+      )
+    if (checkHydrated()) {
       setStoreHydrated(true)
+      useTemplateWorkspaceStore.getState().reconcileWorkspaceOnHydration()
       return
     }
-    const unsub = (useChartStore.persist as any)?.onFinishHydration?.(() => {
+    const onDone = () => {
+      if (checkHydrated()) {
+        setStoreHydrated(true)
+        useTemplateWorkspaceStore.getState().reconcileWorkspaceOnHydration()
+      }
+    }
+    const unsubChart = (useChartStore.persist as any)?.onFinishHydration?.(onDone)
+    const unsubTplWs = (useTemplateWorkspaceStore.persist as any)?.onFinishHydration?.(onDone)
+    const fallback = setTimeout(() => {
       setStoreHydrated(true)
-    })
-    return () => { unsub?.() }
-  }, [storeHydrated])
+      useTemplateWorkspaceStore.getState().reconcileWorkspaceOnHydration()
+    }, 300)
+    return () => {
+      clearTimeout(fallback)
+      unsubChart?.()
+      unsubTplWs?.()
+    }
+  }, [])
 
   // Content readiness - synchronously ready if already hydrated, no artificial timer delay
   const [contentReady, setContentReady] = useState(() =>
@@ -546,295 +561,16 @@ function AiChatPageContent() {
   const canvasBgType = useUIStore(s => s.canvasBgType)
   const canvasBgColor = useUIStore(s => s.canvasBgColor)
 
-  const [showDimensionDialog, setShowDimensionDialog] = useState(false)
-  const [dimensionMismatchInfo, setDimensionMismatchInfo] = useState<{
-    templateDimensions: { width: number; height: number }
-    currentDimensions: { width: number; height: number }
-  } | null>(null)
-  const [showModeConflictDialog, setShowModeConflictDialog] = useState(false)
   const [showClearDialog, setShowClearDialog] = useState(false)
   const [isSharingLink, setIsSharingLink] = useState(false)
 
-  const checkModeConflict = useCallback((): boolean => {
-    const templateState = useTemplateStore.getState()
-    const formatState = useFormatGalleryStore.getState()
-    const hasTemplate = !!(
-      templateState.currentTemplate ||
-      templateState.templateInBackground ||
-      formatState.selectedFormatId
-    )
-    return templateState.editorMode === "chart" && templateState.templateSavedToCloud && hasTemplate
-  }, [])
-
-  const checkDimensionMismatch = useCallback((): boolean => {
-    const templateState = useTemplateStore.getState()
-    const templateToCheck = templateState.currentTemplate || templateState.templateInBackground
-    if (!templateToCheck || !templateToCheck.chartArea) return false
-    if (templateState.editorMode === "template") return false
-
-    const templateWidth = templateToCheck.chartArea.width
-    const templateHeight = templateToCheck.chartArea.height
-    const currentWidth = parseDimension(chartConfig.width)
-    const currentHeight = parseDimension(chartConfig.height)
-    const isResponsiveMode =
-      chartConfig.responsive === true && !chartConfig.manualDimensions && !chartConfig.templateDimensions
-
-    if (isResponsiveMode || templateWidth !== currentWidth || templateHeight !== currentHeight) {
-      setDimensionMismatchInfo({
-        templateDimensions: { width: templateWidth, height: templateHeight },
-        currentDimensions: isResponsiveMode
-          ? { width: 0, height: 0 }
-          : { width: currentWidth, height: currentHeight },
-      })
-      return true
-    }
-    return false
-  }, [chartConfig])
-
   const handleModernSaveClick = useCallback(() => {
-    if (!hasJSON) {
+    if (!hasJSON && !activeDraft) {
       toast.error("No chart to save")
       return
     }
-    if (checkModeConflict()) {
-      setShowModeConflictDialog(true)
-      return
-    }
-    if (checkDimensionMismatch()) {
-      setShowDimensionDialog(true)
-      return
-    }
     handleSaveToCloudClick()
-  }, [hasJSON, checkModeConflict, checkDimensionMismatch, handleSaveToCloudClick])
-
-  const handleGoToTemplateMode = useCallback(() => {
-    setShowDimensionDialog(false)
-    setDimensionMismatchInfo(null)
-    useTemplateStore.getState().setEditorMode("template")
-  }, [])
-
-  const handleSaveAsChartOnly = useCallback(async () => {
-    if (!user) {
-      toast.error("Please sign in to save charts")
-      return
-    }
-    setIsSaving(true)
-    try {
-      const baseTitle = getEffectiveChartTitle()
-      const conversationTitle =
-        baseTitle && baseTitle !== "No Chart Available" && baseTitle !== "Untitled Chart"
-          ? `${baseTitle} (Copy)`
-          : `Chart copy - ${new Date().toLocaleDateString()}`
-      const response = await dataService.createConversation(
-        conversationTitle,
-        "Standalone chart copy (no template)"
-      )
-      if (response.error || !response.data) {
-        toast.error("Failed to create chart copy")
-        return
-      }
-      const newConversationId = response.data.id
-      const liveStore = useChartStore.getState()
-      const chartShapes = JSON.parse(JSON.stringify(useDecorationStore.getState().chartShapes || []))
-      const rawChartData = prepareChartDataForSave(
-        liveStore.chartData,
-        liveStore.chartMode,
-        liveStore.activeDatasetIndex,
-        liveStore.activeGroupId,
-        conversationTitle,
-        newConversationId,
-        true
-      )
-      const chartDataToSave = {
-        ...rawChartData,
-        datasets: Array.isArray(rawChartData?.datasets)
-          ? rawChartData.datasets.map((ds: any) => ({
-              ...ds,
-              chartConfig: { ...(ds.chartConfig || {}), decorationShapes: chartShapes }
-            }))
-          : rawChartData?.datasets
-      }
-      const configToSave = {
-        ...JSON.parse(JSON.stringify(liveStore.getActiveChartConfig() || {})),
-        decorationShapes: chartShapes
-      }
-      const snapshotResult = await dataService.saveChartSnapshot(
-        newConversationId,
-        liveStore.chartType,
-        chartDataToSave,
-        configToSave,
-        null,
-        null
-      )
-      if (snapshotResult.error) {
-        toast.error("Failed to save chart snapshot")
-        return
-      }
-      useTemplateStore.getState().clearAllTemplateState()
-      const newSnapshotId = snapshotResult.data?.id || null
-      if (liveStore.chartMode === "single" && liveStore.chartData.datasets[liveStore.activeDatasetIndex]) {
-        const updated = DatasetService.updateDataset(
-          liveStore.activeDatasetIndex,
-          {
-            sourceId: newConversationId,
-            sourceSnapshotId: newSnapshotId || undefined,
-            sourceTitle: conversationTitle,
-          },
-          {
-            chartType: liveStore.chartType,
-            chartData: liveStore.chartData,
-            chartConfig: liveStore.chartConfig,
-            chartMode: liveStore.chartMode,
-            hasJSON: liveStore.hasJSON,
-            singleModeData: liveStore.singleModeData,
-            groupedModeData: liveStore.groupedModeData,
-          }
-        )
-        if (updated) useChartStore.setState({ ...updated, chartTitle: conversationTitle })
-      } else if (liveStore.chartMode === "grouped" && liveStore.activeGroupId && liveStore.groups) {
-        const updated = GroupService.updateGroup(
-          liveStore.activeGroupId,
-          {
-            name: conversationTitle,
-            sourceId: newConversationId,
-            sourceSnapshotId: newSnapshotId || undefined,
-            sourceTitle: conversationTitle,
-          },
-          { groups: liveStore.groups }
-        )
-        useChartStore.setState({ ...updated, chartTitle: conversationTitle })
-      }
-      useChatStore.getState().setBackendConversationId(newConversationId)
-      if (newSnapshotId) {
-        useChartStore.getState().setCurrentSnapshotId(newSnapshotId)
-      }
-      try {
-        await useHistoryStore.getState().loadConversationsFromBackend(true)
-      } catch {}
-      setShowDimensionDialog(false)
-      setDimensionMismatchInfo(null)
-      toast.success("Chart saved as standalone copy!")
-    } catch {
-      toast.error("Failed to save chart copy")
-    } finally {
-      setIsSaving(false)
-    }
-  }, [user])
-
-  const handleSaveChartDiscardTemplate = useCallback(() => {
-    setShowModeConflictDialog(false)
-    useTemplateStore.getState().clearAllTemplateState()
-    useFormatGalleryStore.getState().setSelectedFormat(null, "bar")
-    handleSaveToCloudClick()
-  }, [handleSaveToCloudClick])
-
-  const handleSaveAsSeparateChart = useCallback(async () => {
-    setShowModeConflictDialog(false)
-    if (!user) {
-      toast.error("Please sign in to save charts")
-      return
-    }
-    setIsSaving(true)
-    try {
-      const baseTitle = getEffectiveChartTitle()
-      const conversationTitle =
-        baseTitle && baseTitle !== "No Chart Available" && baseTitle !== "Untitled Chart"
-          ? `${baseTitle} (Copy)`
-          : `Chart copy - ${new Date().toLocaleDateString()}`
-      const response = await dataService.createConversation(
-        conversationTitle,
-        "Standalone chart copy (no template)"
-      )
-      if (response.error || !response.data) {
-        toast.error("Failed to create chart copy")
-        return
-      }
-      const newConversationId = response.data.id
-      const liveStore = useChartStore.getState()
-      const chartShapes = JSON.parse(JSON.stringify(useDecorationStore.getState().chartShapes || []))
-      const rawChartData = prepareChartDataForSave(
-        liveStore.chartData,
-        liveStore.chartMode,
-        liveStore.activeDatasetIndex,
-        liveStore.activeGroupId,
-        conversationTitle,
-        newConversationId,
-        true
-      )
-      const chartDataToSave = {
-        ...rawChartData,
-        datasets: Array.isArray(rawChartData?.datasets)
-          ? rawChartData.datasets.map((ds: any) => ({
-              ...ds,
-              chartConfig: { ...(ds.chartConfig || {}), decorationShapes: chartShapes }
-            }))
-          : rawChartData?.datasets
-      }
-      const configToSave = {
-        ...JSON.parse(JSON.stringify(liveStore.getActiveChartConfig() || {})),
-        decorationShapes: chartShapes
-      }
-      const snapshotResult = await dataService.saveChartSnapshot(
-        newConversationId,
-        liveStore.chartType,
-        chartDataToSave,
-        configToSave,
-        null,
-        null
-      )
-      if (snapshotResult.error) {
-        toast.error("Failed to save chart snapshot")
-        return
-      }
-      const newSnapshotId = snapshotResult.data?.id || null
-      if (liveStore.chartMode === "single" && liveStore.chartData.datasets[liveStore.activeDatasetIndex]) {
-        const updated = DatasetService.updateDataset(
-          liveStore.activeDatasetIndex,
-          {
-            sourceId: newConversationId,
-            sourceSnapshotId: newSnapshotId || undefined,
-            sourceTitle: conversationTitle,
-          },
-          {
-            chartType: liveStore.chartType,
-            chartData: liveStore.chartData,
-            chartConfig: liveStore.chartConfig,
-            chartMode: liveStore.chartMode,
-            hasJSON: liveStore.hasJSON,
-            singleModeData: liveStore.singleModeData,
-            groupedModeData: liveStore.groupedModeData,
-          }
-        )
-        if (updated) useChartStore.setState({ ...updated, chartTitle: conversationTitle })
-      } else if (liveStore.chartMode === "grouped" && liveStore.activeGroupId && liveStore.groups) {
-        const updated = GroupService.updateGroup(
-          liveStore.activeGroupId,
-          {
-            name: conversationTitle,
-            sourceId: newConversationId,
-            sourceSnapshotId: newSnapshotId || undefined,
-            sourceTitle: conversationTitle,
-          },
-          { groups: liveStore.groups }
-        )
-        useChartStore.setState({ ...updated, chartTitle: conversationTitle })
-      }
-      useChatStore.getState().setBackendConversationId(newConversationId)
-      if (newSnapshotId) {
-        useChartStore.getState().setCurrentSnapshotId(newSnapshotId)
-      }
-      useTemplateStore.getState().clearAllTemplateState()
-      useFormatGalleryStore.getState().setSelectedFormat(null, "bar")
-      try {
-        await useHistoryStore.getState().loadConversationsFromBackend(true)
-      } catch {}
-      toast.success("Chart saved as separate copy!")
-    } catch {
-      toast.error("Failed to save chart copy")
-    } finally {
-      setIsSaving(false)
-    }
-  }, [user])
+  }, [hasJSON, activeDraft, handleSaveToCloudClick])
 
   const handleCopyShareLink = useCallback(async () => {
     if (!currentSnapshotId) {
@@ -984,7 +720,7 @@ function AiChatPageContent() {
                 }}
               >
                 {isProcessing && (
-                  <div className="absolute top-3 left-1/2 -translate-x-1/2 z-40 bg-white/95 backdrop-blur-md px-4 py-2 rounded-full border border-indigo-200/80 shadow-lg flex items-center gap-3 animate-in fade-in slide-in-from-top-2 duration-200">
+                  <div className="absolute top-3 left-1/2 -translate-x-1/2 z-40 bg-white px-4 py-2 rounded-full border border-indigo-200/80 shadow-lg flex items-center gap-3 animate-in fade-in slide-in-from-top-2 duration-200">
                     <div className="w-2.5 h-2.5 rounded-full bg-indigo-600 animate-ping" />
                     <span className="text-xs font-semibold text-slate-800">
                       Updating chart with AI...
@@ -1042,29 +778,6 @@ function AiChatPageContent() {
         </div>
 
         {/* Modern AI Chat Dialogs */}
-        {dimensionMismatchInfo && (
-          <DimensionMismatchDialog
-            isOpen={showDimensionDialog}
-            onClose={() => {
-              setShowDimensionDialog(false)
-              setDimensionMismatchInfo(null)
-            }}
-            templateDimensions={dimensionMismatchInfo.templateDimensions}
-            currentDimensions={dimensionMismatchInfo.currentDimensions}
-            onGoToTemplateMode={handleGoToTemplateMode}
-            onSaveAsChartOnly={handleSaveAsChartOnly}
-            isSaving={isSaving}
-          />
-        )}
-
-        <SaveModeConflictDialog
-          isOpen={showModeConflictDialog}
-          onClose={() => setShowModeConflictDialog(false)}
-          onSaveChartDiscardTemplate={handleSaveChartDiscardTemplate}
-          onSaveAsSeparateChart={handleSaveAsSeparateChart}
-          isSaving={isSaving}
-        />
-
         <ClearChartDialog
           open={showClearDialog}
           onOpenChange={setShowClearDialog}
@@ -1083,13 +796,6 @@ function AiChatPageContent() {
           onCancel={() => setShowSaveChartDialog(false)}
         />
 
-        <ModeChangeConfirmDialog
-          open={showModeChangeConfirm}
-          onOpenChange={setModeChangeConfirm}
-          onConfirm={confirmModeChange}
-          onCancel={cancelModeChange}
-        />
-
         <UpgradeProDialog
           open={isUpgradeOpen}
           onOpenChange={setIsUpgradeOpen}
@@ -1104,18 +810,10 @@ function AiChatPageContent() {
   // Universal Gallery views (accessible across Desktop, Tablet, and Mobile)
   if (isGalleryOpen) {
     return (
-      <>
-        <FormatGallery
-          leftSidebarOpen={leftSidebarOpen}
-          setLeftSidebarOpen={setLeftSidebarOpen}
-        />
-        <ModeChangeConfirmDialog
-          open={showModeChangeConfirm}
-          onOpenChange={setModeChangeConfirm}
-          onConfirm={confirmModeChange}
-          onCancel={cancelModeChange}
-        />
-      </>
+      <FormatGallery
+        leftSidebarOpen={leftSidebarOpen}
+        setLeftSidebarOpen={setLeftSidebarOpen}
+      />
     )
   }
 
@@ -1172,10 +870,6 @@ function AiChatPageContent() {
         isSaving={isSaving}
         handleSaveChart={handleSaveChart}
         handleSaveToCloudClick={handleSaveToCloudClick}
-        showModeChangeConfirm={showModeChangeConfirm}
-        setModeChangeConfirm={setModeChangeConfirm}
-        confirmModeChange={confirmModeChange}
-        cancelModeChange={cancelModeChange}
       />
     )
   }
@@ -1297,14 +991,6 @@ function AiChatPageContent() {
         isSaving={isSaving}
         onSave={handleSaveChart}
         onCancel={() => setShowSaveChartDialog(false)}
-      />
-
-      {/* Mode Change Confirmation Dialog */}
-      <ModeChangeConfirmDialog
-        open={showModeChangeConfirm}
-        onOpenChange={setModeChangeConfirm}
-        onConfirm={confirmModeChange}
-        onCancel={cancelModeChange}
       />
 
       {/* Upgrade Pro Dialog for Desktop Viewport */}

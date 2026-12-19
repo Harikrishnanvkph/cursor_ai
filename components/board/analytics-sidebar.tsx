@@ -65,7 +65,7 @@ export function BoardAnalyticsContent({
       {/* Total Workspace Count Banner */}
       <div className={MODERN_PANEL_UI.sectionBanner}>
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-200/70 flex items-center justify-center text-indigo-600 shrink-0">
+          <div className="w-9 h-9 rounded-lg bg-violet-50 flex items-center justify-center text-[#7B4CE8] shrink-0">
             <BarChart2 className="w-4 h-4" />
           </div>
           <div className="min-w-0">

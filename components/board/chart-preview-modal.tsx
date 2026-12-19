@@ -506,14 +506,14 @@ export function ChartPreviewModal({
         className={`w-full h-full sm:w-[95vw] sm:max-w-[95vw] sm:h-[94vh] sm:rounded-xl rounded-none flex flex-col gap-0 p-0 [&>button:last-child]:hidden bg-slate-50 border border-slate-200 overflow-hidden ${GeistSans.variable} ${GeistSans.className} font-sans`}
       >
         {/* Studio Top Header Bar (h-[52px], mirrors ModernEditorTopBar) */}
-        <DialogHeader className="h-[52px] min-h-[52px] px-3 sm:px-4 border-b border-slate-200 bg-white flex flex-row items-center justify-between gap-2 sm:gap-4 shrink-0 space-y-0">
+        <DialogHeader className="modern-studio-header h-[52px] min-h-[52px] px-3 sm:px-4 flex flex-row items-center justify-between gap-2 sm:gap-4 shrink-0 space-y-0 text-white">
           <div className="min-w-0 flex-1 flex items-center gap-2">
-            <DialogTitle className="text-sm sm:text-[15px] font-semibold text-slate-900 flex items-center gap-2 min-w-0">
+            <DialogTitle className="text-sm sm:text-[15px] font-semibold text-white flex items-center gap-2 min-w-0">
               <span className="truncate max-w-[140px] xs:max-w-[220px] sm:max-w-[420px]">
                 {liveConversation.title}
               </span>
               <Badge
-                className={`rounded-md shadow-none border ${badgeInfo.className} text-[10px] font-semibold px-2 py-0.5 flex items-center justify-center h-5 gap-0.5 shrink-0`}
+                className="rounded-md shadow-none border-0 bg-white/20 text-white text-[10px] font-semibold px-2 py-0.5 flex items-center justify-center h-5 gap-0.5 shrink-0"
               >
                 {badgeInfo.icon}
                 {badgeInfo.label}
@@ -529,7 +529,7 @@ export function ChartPreviewModal({
                   type="button"
                   variant="ghost"
                   size="icon"
-                  className="h-8 w-8 text-slate-600 hover:text-indigo-700 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer"
+                  className="h-8 w-8 text-white/90 hover:text-white hover:bg-white/15 rounded-lg transition-colors cursor-pointer"
                   title="Share Options"
                 >
                   <Share2 className="h-4 w-4" />
@@ -611,7 +611,7 @@ export function ChartPreviewModal({
                   type="button"
                   variant="ghost"
                   size="icon"
-                  className="h-8 w-8 text-slate-600 hover:text-indigo-700 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer"
+                  className="h-8 w-8 text-white/90 hover:text-white hover:bg-white/15 rounded-lg transition-colors cursor-pointer"
                   title="Export Options"
                 >
                   <Download className="h-4 w-4" />
@@ -638,8 +638,6 @@ export function ChartPreviewModal({
               </DropdownMenuContent>
             </DropdownMenu>
 
-            <div className="w-px h-4 bg-slate-200 mx-0.5" />
-
             {/* Edit with AI */}
             <Button
               type="button"
@@ -648,14 +646,14 @@ export function ChartPreviewModal({
                 onEdit(liveConversation)
               }}
               disabled={isEditingWithAI || isOpeningAdvanced}
-              variant="outline"
+              variant="ghost"
               size="sm"
-              className="h-8 px-2.5 sm:px-3 gap-1.5 text-xs font-medium border-slate-200 text-slate-700 hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700 rounded-lg transition-colors shadow-none cursor-pointer"
+              className="h-8 px-2.5 sm:px-3 gap-1.5 text-xs font-medium bg-white/15 text-white hover:bg-white/25 hover:text-white rounded-lg transition-colors shadow-none cursor-pointer"
             >
               {isEditingWithAI ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-600" />
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-white" />
               ) : (
-                <Sparkles className="h-3.5 w-3.5 text-indigo-600" />
+                <Sparkles className="h-3.5 w-3.5 text-white" />
               )}
               <span className="hidden sm:inline">Edit with AI</span>
               <span className="sm:hidden">AI</span>
@@ -670,7 +668,7 @@ export function ChartPreviewModal({
               }}
               disabled={isEditingWithAI || isOpeningAdvanced}
               size="sm"
-              className="h-8 px-2.5 sm:px-3 gap-1.5 text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg transition-colors shadow-none cursor-pointer"
+              className="h-8 px-2.5 sm:px-3 gap-1.5 text-xs font-semibold bg-white hover:bg-[#F5F2FF] text-[#5E35B8] rounded-lg transition-colors shadow-sm cursor-pointer"
             >
               {isOpeningAdvanced ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -681,14 +679,12 @@ export function ChartPreviewModal({
               <span className="sm:hidden">Editor</span>
             </Button>
 
-            <div className="w-px h-4 bg-slate-200 mx-0.5" />
-
             <DialogClose asChild>
               <Button
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="h-8 w-8 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                className="h-8 w-8 text-white/90 hover:text-white hover:bg-white/15 rounded-lg transition-colors cursor-pointer"
                 aria-label="Close Preview"
               >
                 <X className="h-4 w-4" />

@@ -14,7 +14,7 @@ import { useIsModernPanel, MODERN_PANEL_UI } from "@/components/editor/modern-pa
 import { cn } from "@/lib/utils";
 import { useShallow } from "zustand/react/shallow"
 
-export function ResponsiveAnimationsPanel() {
+export function ResponsiveAnimationsPanel({ hideDimensions = false }: { hideDimensions?: boolean } = {}) {
   const isModern = useIsModernPanel();
   const {
     chartData,
@@ -123,6 +123,7 @@ export function ResponsiveAnimationsPanel() {
 
   // Debounce input changes
   useEffect(() => {
+    if (hideDimensions) return;
     const timer = setTimeout(() => {
       const wNum = parseFloat(widthInput);
       const hNum = parseFloat(heightInput);
@@ -197,7 +198,7 @@ export function ResponsiveAnimationsPanel() {
       }
     }, 500);
     return () => clearTimeout(timer);
-  }, [widthInput, heightInput, padTopInput, padRightInput, padBottomInput, padLeftInput, unit, updateChartConfig]);
+  }, [hideDimensions, widthInput, heightInput, padTopInput, padRightInput, padBottomInput, padLeftInput, unit, updateChartConfig]);
 
   const currentDatasetIndex = chartMode === 'single' ? activeDatasetIndex : 0;
   const hasBackup = datasetBackups.has(currentDatasetIndex);
@@ -250,20 +251,20 @@ export function ResponsiveAnimationsPanel() {
   const sliceLabels = chartData.labels || [];
 
   return (
-    <div className={isModern ? "divide-y divide-slate-200/70" : "space-y-3 mt-4"}>
+    <div className={isModern ? "space-y-1.5" : "space-y-3 mt-4"}>
       {/* Quick Slice Filter - Only show when there are labels */}
       {sliceLabels.length > 0 && (
         <div className={isModern ? "py-0.5" : "space-y-0"}>
           <div
             className={
               isModern
-                ? "w-full flex items-center gap-2 py-2.5 px-0.5 text-left cursor-pointer hover:text-slate-900 transition-colors duration-150 select-none"
+                ? "w-full flex items-center gap-2 py-2 px-2 rounded-xl text-left cursor-pointer hover:bg-slate-50 transition-colors duration-150 select-none"
                 : "flex items-center gap-2 py-2 px-2 border-b cursor-pointer hover:bg-gray-50 transition-colors rounded-t"
             }
             onClick={() => setSliceVisibilityOpen(!sliceVisibilityOpen)}
           >
             {isModern ? (
-              <Filter className={cn("w-3.5 h-3.5 shrink-0 transition-colors duration-150", sliceVisibilityOpen ? "text-indigo-600" : "text-slate-600")} />
+              <Filter className={cn("w-3.5 h-3.5 shrink-0 transition-colors duration-150", sliceVisibilityOpen ? "text-[#7B4CE8]" : "text-slate-600")} />
             ) : (
               <div className="w-2 h-2 bg-blue-600 rounded-full"></div>
             )}
@@ -299,7 +300,7 @@ export function ResponsiveAnimationsPanel() {
                               "h-6 text-[11px] px-2 max-w-[140px] rounded-md shadow-none transition-colors",
                               isHidden
                                 ? "bg-white text-slate-400 hover:bg-slate-100 border-slate-200"
-                                : "bg-indigo-600 hover:bg-indigo-700 text-white"
+                                : "bg-[#7B4CE8] hover:bg-[#6A3CD8] text-white"
                             )
                           : `h-6 text-[10px] px-2 max-w-[140px] ${isHidden
                             ? 'bg-gray-100 text-gray-500 hover:bg-gray-200 border-gray-300'
@@ -324,13 +325,13 @@ export function ResponsiveAnimationsPanel() {
           <div
             className={
               isModern
-                ? "w-full flex items-center gap-2 py-2.5 px-0.5 text-left cursor-pointer hover:text-slate-900 transition-colors duration-150 select-none"
+                ? "w-full flex items-center gap-2 py-2 px-2 rounded-xl text-left cursor-pointer hover:bg-slate-50 transition-colors duration-150 select-none"
                 : "flex items-center gap-2 py-2 px-2 border-b cursor-pointer hover:bg-gray-50 transition-colors rounded-t"
             }
             onClick={() => setQuickToolsOpen(!quickToolsOpen)}
           >
             {isModern ? (
-              <Wrench className={cn("w-3.5 h-3.5 shrink-0 transition-colors duration-150", quickToolsOpen ? "text-indigo-600" : "text-slate-600")} />
+              <Wrench className={cn("w-3.5 h-3.5 shrink-0 transition-colors duration-150", quickToolsOpen ? "text-[#7B4CE8]" : "text-slate-600")} />
             ) : (
               <div className="w-2 h-2 bg-blue-600 rounded-full"></div>
             )}
@@ -357,7 +358,7 @@ export function ResponsiveAnimationsPanel() {
                     variant="outline"
                     size="sm"
                     onClick={handleSortAscending}
-                    className={isModern ? "h-8 bg-white border-slate-200/90 hover:bg-indigo-50/70 hover:border-indigo-200 text-slate-600 hover:text-indigo-700 rounded-lg transition-colors" : "h-8 bg-white hover:bg-blue-50 hover:border-blue-300 transition-all group"}
+                    className={isModern ? "h-8 bg-white border-slate-200/90 hover:bg-violet-50/70 hover:border-violet-200 text-slate-600 hover:text-[#5E35B8] rounded-lg transition-colors" : "h-8 bg-white hover:bg-blue-50 hover:border-blue-300 transition-all group"}
                     title="Sort Ascending (Low to High)"
                   >
                     <ArrowUpNarrowWide className={isModern ? "h-3.5 w-3.5" : "h-4 w-4 text-blue-600 group-hover:scale-110 transition-transform"} />
@@ -366,7 +367,7 @@ export function ResponsiveAnimationsPanel() {
                     variant="outline"
                     size="sm"
                     onClick={handleSortDescending}
-                    className={isModern ? "h-8 bg-white border-slate-200/90 hover:bg-indigo-50/70 hover:border-indigo-200 text-slate-600 hover:text-indigo-700 rounded-lg transition-colors" : "h-8 bg-white hover:bg-blue-50 hover:border-blue-300 transition-all group"}
+                    className={isModern ? "h-8 bg-white border-slate-200/90 hover:bg-violet-50/70 hover:border-violet-200 text-slate-600 hover:text-[#5E35B8] rounded-lg transition-colors" : "h-8 bg-white hover:bg-blue-50 hover:border-blue-300 transition-all group"}
                     title="Sort Descending (High to Low)"
                   >
                     <ArrowDownWideNarrow className={isModern ? "h-3.5 w-3.5" : "h-4 w-4 text-blue-600 group-hover:scale-110 transition-transform"} />
@@ -375,7 +376,7 @@ export function ResponsiveAnimationsPanel() {
                     variant="outline"
                     size="sm"
                     onClick={handleSortLabelAZ}
-                    className={isModern ? "h-8 bg-white border-slate-200/90 hover:bg-indigo-50/70 hover:border-indigo-200 text-slate-600 hover:text-indigo-700 rounded-lg transition-colors" : "h-8 bg-white hover:bg-blue-50 hover:border-blue-300 transition-all group"}
+                    className={isModern ? "h-8 bg-white border-slate-200/90 hover:bg-violet-50/70 hover:border-violet-200 text-slate-600 hover:text-[#5E35B8] rounded-lg transition-colors" : "h-8 bg-white hover:bg-blue-50 hover:border-blue-300 transition-all group"}
                     title="Sort by Label A-Z"
                   >
                     <ArrowUpAZ className={isModern ? "h-3.5 w-3.5" : "h-4 w-4 text-blue-600 group-hover:scale-110 transition-transform"} />
@@ -384,7 +385,7 @@ export function ResponsiveAnimationsPanel() {
                     variant="outline"
                     size="sm"
                     onClick={handleSortLabelZA}
-                    className={isModern ? "h-8 bg-white border-slate-200/90 hover:bg-indigo-50/70 hover:border-indigo-200 text-slate-600 hover:text-indigo-700 rounded-lg transition-colors" : "h-8 bg-white hover:bg-blue-50 hover:border-blue-300 transition-all group"}
+                    className={isModern ? "h-8 bg-white border-slate-200/90 hover:bg-violet-50/70 hover:border-violet-200 text-slate-600 hover:text-[#5E35B8] rounded-lg transition-colors" : "h-8 bg-white hover:bg-blue-50 hover:border-blue-300 transition-all group"}
                     title="Sort by Label Z-A"
                   >
                     <ArrowDownZA className={isModern ? "h-3.5 w-3.5" : "h-4 w-4 text-blue-600 group-hover:scale-110 transition-transform"} />
@@ -412,7 +413,7 @@ export function ResponsiveAnimationsPanel() {
                     variant="outline"
                     size="sm"
                     onClick={handleTop5}
-                    className={isModern ? "h-8 bg-white border-slate-200/90 hover:bg-indigo-50/70 hover:border-indigo-200 text-slate-600 hover:text-indigo-700 rounded-lg transition-colors" : "h-8 bg-white hover:bg-blue-50 hover:border-blue-300 transition-all group"}
+                    className={isModern ? "h-8 bg-white border-slate-200/90 hover:bg-violet-50/70 hover:border-violet-200 text-slate-600 hover:text-[#5E35B8] rounded-lg transition-colors" : "h-8 bg-white hover:bg-blue-50 hover:border-blue-300 transition-all group"}
                     title="Show Top 5 Values"
                   >
                     <Trophy className={isModern ? "h-3.5 w-3.5" : "h-4 w-4 text-blue-600 group-hover:scale-110 transition-transform"} />
@@ -421,7 +422,7 @@ export function ResponsiveAnimationsPanel() {
                     variant="outline"
                     size="sm"
                     onClick={handleTop10}
-                    className={isModern ? "h-8 bg-white border-slate-200/90 hover:bg-indigo-50/70 hover:border-indigo-200 text-slate-600 hover:text-indigo-700 rounded-lg transition-colors" : "h-8 bg-white hover:bg-blue-50 hover:border-blue-300 transition-all group"}
+                    className={isModern ? "h-8 bg-white border-slate-200/90 hover:bg-violet-50/70 hover:border-violet-200 text-slate-600 hover:text-[#5E35B8] rounded-lg transition-colors" : "h-8 bg-white hover:bg-blue-50 hover:border-blue-300 transition-all group"}
                     title="Show Top 10 Values"
                   >
                     <Trophy className={isModern ? "h-3.5 w-3.5" : "h-4 w-4 text-blue-600 group-hover:scale-110 transition-transform"} />
@@ -430,7 +431,7 @@ export function ResponsiveAnimationsPanel() {
                     variant="outline"
                     size="sm"
                     onClick={handleAboveThreshold}
-                    className={isModern ? "h-8 bg-white border-slate-200/90 hover:bg-indigo-50/70 hover:border-indigo-200 text-slate-600 hover:text-indigo-700 rounded-lg transition-colors" : "h-8 bg-white hover:bg-blue-50 hover:border-blue-300 transition-all group"}
+                    className={isModern ? "h-8 bg-white border-slate-200/90 hover:bg-violet-50/70 hover:border-violet-200 text-slate-600 hover:text-[#5E35B8] rounded-lg transition-colors" : "h-8 bg-white hover:bg-blue-50 hover:border-blue-300 transition-all group"}
                     title={`Show values above ${thresholdValue}`}
                   >
                     <TrendingUp className={isModern ? "h-3.5 w-3.5" : "h-4 w-4 text-blue-600 group-hover:scale-110 transition-transform"} />
@@ -439,7 +440,7 @@ export function ResponsiveAnimationsPanel() {
                     variant="outline"
                     size="sm"
                     onClick={handleBelowThreshold}
-                    className={isModern ? "h-8 bg-white border-slate-200/90 hover:bg-indigo-50/70 hover:border-indigo-200 text-slate-600 hover:text-indigo-700 rounded-lg transition-colors" : "h-8 bg-white hover:bg-blue-50 hover:border-blue-300 transition-all group"}
+                    className={isModern ? "h-8 bg-white border-slate-200/90 hover:bg-violet-50/70 hover:border-violet-200 text-slate-600 hover:text-[#5E35B8] rounded-lg transition-colors" : "h-8 bg-white hover:bg-blue-50 hover:border-blue-300 transition-all group"}
                     title={`Show values below ${thresholdValue}`}
                   >
                     <TrendingDown className={isModern ? "h-3.5 w-3.5" : "h-4 w-4 text-blue-600 group-hover:scale-110 transition-transform"} />
@@ -467,7 +468,7 @@ export function ResponsiveAnimationsPanel() {
                     variant="outline"
                     size="sm"
                     onClick={handleNormalize}
-                    className={isModern ? "h-8 bg-white border-slate-200/90 hover:bg-indigo-50/70 hover:border-indigo-200 text-slate-600 hover:text-indigo-700 rounded-lg transition-colors" : "h-8 bg-white hover:bg-blue-50 hover:border-blue-300 transition-all group"}
+                    className={isModern ? "h-8 bg-white border-slate-200/90 hover:bg-violet-50/70 hover:border-violet-200 text-slate-600 hover:text-[#5E35B8] rounded-lg transition-colors" : "h-8 bg-white hover:bg-blue-50 hover:border-blue-300 transition-all group"}
                     title="Normalize to 0-100 range"
                   >
                     <BarChart3 className={isModern ? "h-3.5 w-3.5" : "h-4 w-4 text-blue-600 group-hover:scale-110 transition-transform"} />
@@ -476,7 +477,7 @@ export function ResponsiveAnimationsPanel() {
                     variant="outline"
                     size="sm"
                     onClick={handleConvertToPercentage}
-                    className={isModern ? "h-8 bg-white border-slate-200/90 hover:bg-indigo-50/70 hover:border-indigo-200 text-slate-600 hover:text-indigo-700 rounded-lg transition-colors" : "h-8 bg-white hover:bg-blue-50 hover:border-blue-300 transition-all group"}
+                    className={isModern ? "h-8 bg-white border-slate-200/90 hover:bg-violet-50/70 hover:border-violet-200 text-slate-600 hover:text-[#5E35B8] rounded-lg transition-colors" : "h-8 bg-white hover:bg-blue-50 hover:border-blue-300 transition-all group"}
                     title="Convert to percentages"
                   >
                     <Percent className={isModern ? "h-3.5 w-3.5" : "h-4 w-4 text-blue-600 group-hover:scale-110 transition-transform"} />
@@ -485,7 +486,7 @@ export function ResponsiveAnimationsPanel() {
                     variant="outline"
                     size="sm"
                     onClick={handleRound1Decimal}
-                    className={isModern ? "h-8 bg-white border-slate-200/90 hover:bg-indigo-50/70 hover:border-indigo-200 text-slate-600 hover:text-indigo-700 rounded-lg transition-colors" : "h-8 bg-white hover:bg-blue-50 hover:border-blue-300 transition-all group"}
+                    className={isModern ? "h-8 bg-white border-slate-200/90 hover:bg-violet-50/70 hover:border-violet-200 text-slate-600 hover:text-[#5E35B8] rounded-lg transition-colors" : "h-8 bg-white hover:bg-blue-50 hover:border-blue-300 transition-all group"}
                     title="Round to 1 decimal place"
                   >
                     <Hash className={isModern ? "h-3.5 w-3.5" : "h-4 w-4 text-blue-600 group-hover:scale-110 transition-transform"} />
@@ -494,7 +495,7 @@ export function ResponsiveAnimationsPanel() {
                     variant="outline"
                     size="sm"
                     onClick={handleRound2Decimals}
-                    className={isModern ? "h-8 bg-white border-slate-200/90 hover:bg-indigo-50/70 hover:border-indigo-200 text-slate-600 hover:text-indigo-700 rounded-lg transition-colors" : "h-8 bg-white hover:bg-blue-50 hover:border-blue-300 transition-all group"}
+                    className={isModern ? "h-8 bg-white border-slate-200/90 hover:bg-violet-50/70 hover:border-violet-200 text-slate-600 hover:text-[#5E35B8] rounded-lg transition-colors" : "h-8 bg-white hover:bg-blue-50 hover:border-blue-300 transition-all group"}
                     title="Round to 2 decimal places"
                   >
                     <Hash className={isModern ? "h-3.5 w-3.5" : "h-4 w-4 text-blue-600 group-hover:scale-110 transition-transform"} />
@@ -503,7 +504,7 @@ export function ResponsiveAnimationsPanel() {
                     variant="outline"
                     size="sm"
                     onClick={handleDoubleValues}
-                    className={isModern ? "h-8 bg-white border-slate-200/90 hover:bg-indigo-50/70 hover:border-indigo-200 text-slate-600 hover:text-indigo-700 rounded-lg transition-colors" : "h-8 bg-white hover:bg-blue-50 hover:border-blue-300 transition-all group"}
+                    className={isModern ? "h-8 bg-white border-slate-200/90 hover:bg-violet-50/70 hover:border-violet-200 text-slate-600 hover:text-[#5E35B8] rounded-lg transition-colors" : "h-8 bg-white hover:bg-blue-50 hover:border-blue-300 transition-all group"}
                     title="Double all values"
                   >
                     <X className={isModern ? "h-3.5 w-3.5" : "h-4 w-4 text-blue-600 group-hover:scale-110 transition-transform"} />
@@ -512,7 +513,7 @@ export function ResponsiveAnimationsPanel() {
                     variant="outline"
                     size="sm"
                     onClick={handleHalfValues}
-                    className={isModern ? "h-8 bg-white border-slate-200/90 hover:bg-indigo-50/70 hover:border-indigo-200 text-slate-600 hover:text-indigo-700 rounded-lg transition-colors" : "h-8 bg-white hover:bg-blue-50 hover:border-blue-300 transition-all group"}
+                    className={isModern ? "h-8 bg-white border-slate-200/90 hover:bg-violet-50/70 hover:border-violet-200 text-slate-600 hover:text-[#5E35B8] rounded-lg transition-colors" : "h-8 bg-white hover:bg-blue-50 hover:border-blue-300 transition-all group"}
                     title="Half all values"
                   >
                     <Divide className={isModern ? "h-3.5 w-3.5" : "h-4 w-4 text-blue-600 group-hover:scale-110 transition-transform"} />
@@ -547,18 +548,19 @@ export function ResponsiveAnimationsPanel() {
         </div>
       )}
 
-      {/* Layout and Dimensions - Expanded by default */}
+      {/* Layout and Dimensions - Expanded by default (hidden inside Template Chart Inspector) */}
+      {!hideDimensions && (
       <div className={isModern ? "py-0.5" : "space-y-0"}>
         <div
           className={
             isModern
-              ? "w-full flex items-center gap-2 py-2.5 px-0.5 text-left cursor-pointer hover:text-slate-900 transition-colors duration-150 select-none"
+              ? "w-full flex items-center gap-2 py-2 px-2 rounded-xl text-left cursor-pointer hover:bg-slate-50 transition-colors duration-150 select-none"
               : "flex items-center gap-2 py-2 px-2 border-b cursor-pointer hover:bg-gray-50 transition-colors rounded-t"
           }
           onClick={() => setResponsiveDropdownOpen(!responsiveDropdownOpen)}
         >
           {isModern ? (
-            <Maximize2 className={cn("w-3.5 h-3.5 shrink-0 transition-colors duration-150", responsiveDropdownOpen ? "text-indigo-600" : "text-slate-600")} />
+            <Maximize2 className={cn("w-3.5 h-3.5 shrink-0 transition-colors duration-150", responsiveDropdownOpen ? "text-[#7B4CE8]" : "text-slate-600")} />
           ) : (
             <div className="w-2 h-2 bg-blue-600 rounded-full"></div>
           )}
@@ -583,12 +585,12 @@ export function ResponsiveAnimationsPanel() {
             )}
             {/* Common Unit Selector */}
             <div className={`flex items-center justify-between px-1 py-0.5 ${isTemplateMode ? 'opacity-50 pointer-events-none' : ''}`}>
-              <span className="text-xs font-semibold text-slate-700">Unit</span>
+              <span className="text-xs font-semibold text-slate-600">Unit</span>
               <Select
                 value={unit}
                 onValueChange={(val) => handleUnitChange(val as DimensionUnit)}
               >
-                <SelectTrigger className="h-7 w-20 text-xs bg-white border-slate-200">
+                <SelectTrigger className={cn("h-7 w-20 text-xs", isModern ? "bg-slate-50 border-slate-200/70 hover:bg-slate-100/80 shadow-none" : "bg-white border-slate-200")}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -628,10 +630,10 @@ export function ResponsiveAnimationsPanel() {
                     className={
                       isModern
                         ? cn(
-                            "rounded-lg border transition-colors duration-150 cursor-pointer p-2.5",
+                            "rounded-xl border transition-colors duration-150 cursor-pointer p-3",
                             isFixedActive
-                              ? "bg-indigo-50/20 border-indigo-400/90"
-                              : "bg-white border-slate-200/90 hover:border-slate-300"
+                              ? "bg-violet-50/45 border-violet-300/80"
+                              : "bg-white border-slate-200/60 hover:border-slate-300/80 hover:bg-slate-50/40"
                           )
                         : `rounded-lg border transition-all cursor-pointer p-2.5 ${
                             isFixedActive
@@ -649,7 +651,7 @@ export function ResponsiveAnimationsPanel() {
                         onChange={handleSelectFixed}
                         className={cn(
                           "h-3.5 w-3.5 border-slate-300 mt-0.5 cursor-pointer shrink-0",
-                          isModern ? "text-indigo-600 focus:ring-indigo-500" : "text-blue-600 focus:ring-blue-500"
+                          isModern ? "text-[#7B4CE8] focus:ring-[#7B4CE8]" : "text-blue-600 focus:ring-blue-500"
                         )}
                       />
                       <div className="flex-1 min-w-0">
@@ -661,7 +663,7 @@ export function ResponsiveAnimationsPanel() {
                             <span
                               className={
                                 isModern
-                                  ? "text-[10px] font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200/70 px-1.5 py-0.5 rounded-md leading-none"
+                                  ? "text-[10px] font-semibold text-[#7B4CE8] bg-violet-100/80 px-2 py-0.5 rounded-md leading-none"
                                   : "text-[10px] font-semibold text-blue-600 bg-blue-50 border border-blue-200/70 px-1.5 py-0.2 rounded-full"
                               }
                             >
@@ -673,7 +675,7 @@ export function ResponsiveAnimationsPanel() {
                         {/* Inputs shown only when Fixed Dimensions is active */}
                         {isFixedActive && (
                           <div
-                            className="mt-2.5 pt-2.5 border-t border-slate-100 space-y-2"
+                            className={cn("mt-2.5 pt-2.5 space-y-2", !isModern && "border-t border-slate-100")}
                             onClick={(e) => e.stopPropagation()}
                           >
                             {/* Width & Height inputs side-by-side in a 2-column grid */}
@@ -694,7 +696,7 @@ export function ResponsiveAnimationsPanel() {
                                         setWidthInput(num.toString());
                                       }
                                     }}
-                                    className="h-7 text-xs bg-white pr-7 border-slate-200"
+                                    className={cn("h-7 text-xs bg-white pr-7", isModern ? "border-slate-200/80" : "border-slate-200")}
                                   />
                                   <span className="absolute right-2 text-[10px] text-slate-400 pointer-events-none">{unit}</span>
                                 </div>
@@ -716,7 +718,7 @@ export function ResponsiveAnimationsPanel() {
                                         setHeightInput(num.toString());
                                       }
                                     }}
-                                    className="h-7 text-xs bg-white pr-7 border-slate-200"
+                                    className={cn("h-7 text-xs bg-white pr-7", isModern ? "border-slate-200/80" : "border-slate-200")}
                                   />
                                   <span className="absolute right-2 text-[10px] text-slate-400 pointer-events-none">{unit}</span>
                                 </div>
@@ -802,10 +804,10 @@ export function ResponsiveAnimationsPanel() {
                         className={
                           isModern
                             ? cn(
-                                "rounded-lg border transition-colors duration-150 cursor-pointer p-2.5",
+                                "rounded-xl border transition-colors duration-150 cursor-pointer p-3",
                                 isTemplateActive
-                                  ? "bg-indigo-50/20 border-indigo-400/90"
-                                  : "bg-white border-slate-200/90 hover:border-slate-300"
+                                  ? "bg-violet-50/45 border-violet-300/80"
+                                  : "bg-white border-slate-200/60 hover:border-slate-300/80 hover:bg-slate-50/40"
                               )
                             : `rounded-lg border transition-all cursor-pointer p-2.5 ${
                                 isTemplateActive
@@ -835,7 +837,7 @@ export function ResponsiveAnimationsPanel() {
                             }}
                             className={cn(
                               "h-3.5 w-3.5 border-slate-300 mt-0.5 cursor-pointer shrink-0",
-                              isModern ? "text-indigo-600 focus:ring-indigo-500" : "text-blue-600 focus:ring-blue-500"
+                              isModern ? "text-[#7B4CE8] focus:ring-[#7B4CE8]" : "text-blue-600 focus:ring-blue-500"
                             )}
                           />
                           <div className="flex-1 min-w-0">
@@ -846,17 +848,17 @@ export function ResponsiveAnimationsPanel() {
                               {isTemplateActive && (
                                 <span
                                   className={
-                                    isModern
-                                      ? "text-[10px] font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200/70 px-1.5 py-0.5 rounded-md leading-none"
-                                      : "text-[10px] font-semibold text-blue-600 bg-blue-50 border border-blue-200/70 px-1.5 py-0.2 rounded-full"
-                                  }
-                                >
-                                  Active
-                                </span>
-                              )}
-                            </div>
-                            <span className="text-[11px] text-slate-500 block mt-0.5">
-                              {templateWidth} × {templateHeight} px
+                                  isModern
+                                    ? "text-[10px] font-semibold text-[#7B4CE8] bg-violet-100/80 px-2 py-0.5 rounded-md leading-none"
+                                    : "text-[10px] font-semibold text-blue-600 bg-blue-50 border border-blue-200/70 px-1.5 py-0.2 rounded-full"
+                                }
+                              >
+                                Active
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-[11px] text-slate-500 block mt-0.5">
+                            {templateWidth} × {templateHeight} px
                             </span>
                           </div>
                         </div>
@@ -879,10 +881,10 @@ export function ResponsiveAnimationsPanel() {
                       className={
                         isModern
                           ? cn(
-                              "rounded-lg border transition-colors duration-150 cursor-pointer p-2.5",
+                              "rounded-xl border transition-colors duration-150 cursor-pointer p-3",
                               isOriginalActive
-                                ? "bg-indigo-50/20 border-indigo-400/90"
-                                : "bg-white border-slate-200/90 hover:border-slate-300"
+                                ? "bg-violet-50/45 border-violet-300/80"
+                                : "bg-white border-slate-200/60 hover:border-slate-300/80 hover:bg-slate-50/40"
                             )
                           : `rounded-lg border transition-all cursor-pointer p-2.5 ${
                               isOriginalActive
@@ -910,7 +912,7 @@ export function ResponsiveAnimationsPanel() {
                           }}
                           className={cn(
                             "h-3.5 w-3.5 border-slate-300 mt-0.5 cursor-pointer shrink-0",
-                            isModern ? "text-indigo-600 focus:ring-indigo-500" : "text-blue-600 focus:ring-blue-500"
+                            isModern ? "text-[#7B4CE8] focus:ring-[#7B4CE8]" : "text-blue-600 focus:ring-blue-500"
                           )}
                         />
                         <div className="flex-1 min-w-0">
@@ -922,7 +924,7 @@ export function ResponsiveAnimationsPanel() {
                               <span
                                 className={
                                   isModern
-                                    ? "text-[10px] font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200/70 px-1.5 py-0.5 rounded-md leading-none"
+                                    ? "text-[10px] font-semibold text-[#7B4CE8] bg-violet-100/80 px-2 py-0.5 rounded-md leading-none"
                                     : "text-[10px] font-semibold text-blue-600 bg-blue-50 border border-blue-200/70 px-1.5 py-0.2 rounded-full"
                                 }
                               >
@@ -942,7 +944,7 @@ export function ResponsiveAnimationsPanel() {
             </div>
             {/* Padding Controls */}
             <div className={cn(
-              isModern ? "p-2.5 rounded-lg bg-white border border-slate-200/90 space-y-2" : "p-2.5 rounded-lg bg-white/70 border border-slate-200/80 space-y-2",
+              isModern ? "p-3 rounded-xl bg-white border border-slate-200/60 space-y-2.5" : "p-2.5 rounded-lg bg-white/70 border border-slate-200/80 space-y-2",
               isTemplateMode && "opacity-50 pointer-events-none"
             )}>
               <div className="flex items-center justify-between">
@@ -966,7 +968,7 @@ export function ResponsiveAnimationsPanel() {
                       }
                     }}
                     placeholder="0"
-                    className="h-7 text-xs text-center px-1 bg-white border-slate-200"
+                    className={cn("h-7 text-xs text-center px-1", isModern ? "bg-slate-50/70 border-slate-200/70 focus:bg-white" : "bg-white border-slate-200")}
                   />
                 </div>
                 <div>
@@ -985,7 +987,7 @@ export function ResponsiveAnimationsPanel() {
                       }
                     }}
                     placeholder="0"
-                    className="h-7 text-xs text-center px-1 bg-white border-slate-200"
+                    className={cn("h-7 text-xs text-center px-1", isModern ? "bg-slate-50/70 border-slate-200/70 focus:bg-white" : "bg-white border-slate-200")}
                   />
                 </div>
                 <div>
@@ -1004,7 +1006,7 @@ export function ResponsiveAnimationsPanel() {
                       }
                     }}
                     placeholder="0"
-                    className="h-7 text-xs text-center px-1 bg-white border-slate-200"
+                    className={cn("h-7 text-xs text-center px-1", isModern ? "bg-slate-50/70 border-slate-200/70 focus:bg-white" : "bg-white border-slate-200")}
                   />
                 </div>
                 <div>
@@ -1023,7 +1025,7 @@ export function ResponsiveAnimationsPanel() {
                       }
                     }}
                     placeholder="0"
-                    className="h-7 text-xs text-center px-1 bg-white border-slate-200"
+                    className={cn("h-7 text-xs text-center px-1", isModern ? "bg-slate-50/70 border-slate-200/70 focus:bg-white" : "bg-white border-slate-200")}
                   />
                 </div>
               </div>
@@ -1036,6 +1038,7 @@ export function ResponsiveAnimationsPanel() {
           </div>
         )}
       </div>
+      )}
     </div >
   );
 } 

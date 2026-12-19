@@ -345,7 +345,7 @@ export function AdvancedPanel() {
             <ChevronDown className={cn("w-4 h-4 transition-transform duration-150", isModern ? "text-slate-400" : "text-current", hoverAnimOpen && "rotate-180")} />
           </div>
         </div>
-        <div className={isModern ? "bg-slate-50/40" : "bg-blue-50 rounded-b-lg border-x border-b border-blue-100"}>
+        <div className={isModern ? "bg-white" : "bg-blue-50 rounded-b-lg border-x border-b border-blue-100"}>
           <div className="flex items-center justify-between px-3 py-2">
             <span className={isModern ? "text-xs font-medium text-slate-700" : "text-xs font-medium text-black"}>Hover Mode</span>
             <Select

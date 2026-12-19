@@ -95,7 +95,7 @@ export function BoardToolbar({
       : "Single Charts"
 
   return (
-    <div className="bg-white border-b border-slate-200 px-3 sm:px-5 lg:px-6 py-2.5 flex flex-col gap-2 shrink-0 antialiased">
+    <div className="bg-white border-b border-slate-200/60 px-3 sm:px-5 lg:px-6 py-2.5 flex flex-col gap-2 shrink-0 antialiased z-10">
       {/* Main Toolbar Row */}
       <div className="flex items-center justify-between gap-2 min-w-0">
         {/* Left: Active View Heading & Count */}

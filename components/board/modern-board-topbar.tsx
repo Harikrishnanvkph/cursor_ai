@@ -98,13 +98,13 @@ export function ModernBoardTopBar({
   }, [searchInputRef])
 
   return (
-    <header className="h-[52px] min-h-[52px] px-3 lg:px-4 bg-white border-b border-slate-200 flex items-center justify-between gap-2 lg:gap-4 flex-shrink-0 z-30 select-none w-full min-w-0 antialiased">
+    <header className="modern-studio-header h-[52px] min-h-[52px] px-3 lg:px-4 flex items-center justify-between gap-2 lg:gap-4 flex-shrink-0 z-30 select-none w-full min-w-0 antialiased text-white">
       {/* ZONE 1 — LEFT: Mobile Hamburger + App Switcher */}
       <div className="flex items-center gap-1.5 flex-shrink-0">
         <button
           type="button"
           onClick={onOpenMobileMenu}
-          className="flex phab:hidden h-8 w-8 text-slate-700 hover:bg-slate-100 rounded-lg items-center justify-center cursor-pointer shrink-0 transition-colors"
+          className="flex phab:hidden h-8 w-8 text-white/95 hover:bg-white/15 rounded-lg items-center justify-center cursor-pointer shrink-0 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-white/75"
           aria-label="Open Navigation Menu"
         >
           <Menu className="h-[18px] w-[18px]" strokeWidth={1.8} />
@@ -116,7 +116,7 @@ export function ModernBoardTopBar({
       {/* ZONE 2 — CENTER: Desktop Global Search */}
       <div className="hidden md:flex items-center justify-center flex-1 max-w-md min-w-0 px-2">
         <div className="relative w-full group">
-          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 group-focus-within:text-indigo-600 transition-colors pointer-events-none" />
+          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-white/75 group-focus-within:text-[#7B4CE8] transition-colors pointer-events-none" />
           <input
             ref={searchInputRef}
             type="text"
@@ -127,13 +127,13 @@ export function ModernBoardTopBar({
                 ? "Search uploaded images... ( / )"
                 : "Search saved charts & templates... ( / )"
             }
-            className="h-8 w-full pl-8 pr-7 text-xs text-slate-800 placeholder-slate-400 bg-slate-50/80 border border-slate-200/80 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 transition-colors"
+            className="h-8 w-full pl-8 pr-7 text-xs text-white placeholder-white/75 bg-white/15 hover:bg-white/20 border-0 rounded-lg focus:bg-white focus:text-slate-900 focus:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-white/60 transition-colors"
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => onSearchChange("")}
-              className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition-colors cursor-pointer"
+              className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-white/80 hover:text-white group-focus-within:text-slate-400 group-focus-within:hover:text-slate-700 hover:bg-white/15 group-focus-within:hover:bg-slate-100 transition-colors cursor-pointer"
               aria-label="Clear search"
             >
               <X className="w-3 h-3" />
@@ -149,14 +149,14 @@ export function ModernBoardTopBar({
           type="button"
           onClick={onSync}
           disabled={isSyncing || syncCooldown > 0}
-          className="h-8 px-2 lg:px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-slate-600 hover:text-indigo-600 transition-colors disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer shrink-0 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+          className="h-8 px-2 lg:px-2.5 rounded-lg bg-white/15 hover:bg-white/25 text-white transition-colors disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer shrink-0 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-white/75"
           title={syncCooldown > 0 ? "Synced" : "Refresh from cloud"}
           aria-label="Sync library"
         >
           {isSyncing ? (
-            <RefreshCw className="w-3.5 h-3.5 animate-spin text-indigo-600 shrink-0" />
+            <RefreshCw className="w-3.5 h-3.5 animate-spin text-white shrink-0" />
           ) : syncCooldown > 0 ? (
-            <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            <Check className="w-3.5 h-3.5 text-emerald-200 shrink-0" />
           ) : (
             <RefreshCw className="w-3.5 h-3.5 shrink-0" strokeWidth={1.8} />
           )}
@@ -171,22 +171,22 @@ export function ModernBoardTopBar({
             <button
               type="button"
               className={cn(
-                "h-8 px-2 lg:px-2.5 rounded-lg border text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer shrink-0 outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 tabular-nums",
+                "h-8 px-2 lg:px-2.5 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer shrink-0 outline-none focus-visible:ring-2 focus-visible:ring-white/75 tabular-nums",
                 isOutOfCredits || isStorageFull
-                  ? "bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100/80"
-                  : "bg-indigo-50/70 border-indigo-200/80 text-indigo-700 hover:bg-indigo-50"
+                  ? "bg-amber-300/25 text-amber-50 hover:bg-amber-300/35"
+                  : "bg-white/15 text-white hover:bg-white/25"
               )}
               title="Cloud storage & AI credit quotas"
             >
               <span className="hidden sm:inline-flex items-center gap-1">
-                <Cloud className="w-3.5 h-3.5 shrink-0" />
+                <Cloud className="w-3.5 h-3.5 shrink-0 opacity-90" />
                 <span>
                   {savedCount}/{effectiveCloudLimit}
                 </span>
               </span>
-              <span className="hidden sm:block w-px h-3 bg-indigo-200" />
+              <span className="hidden sm:block w-px h-3 bg-white/30" />
               <span className="inline-flex items-center gap-1">
-                <Zap className="w-3.5 h-3.5 fill-current shrink-0" />
+                <Zap className="w-3.5 h-3.5 fill-current shrink-0 opacity-90" />
                 <span>
                   {aiCreditsRemaining}/{effectiveAiLimit}
                 </span>
@@ -207,12 +207,12 @@ export function ModernBoardTopBar({
           </PopoverContent>
         </Popover>
 
-        {/* Primary CTA: New Chart Split Menu */}
+        {/* Primary CTA: New Chart Split Menu — single solid white CTA */}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              className="h-8 px-2.5 lg:px-3 flex-shrink-0 flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs transition-colors duration-150 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1"
+              className="h-8 px-2.5 lg:px-3 flex-shrink-0 flex items-center justify-center gap-1.5 rounded-lg bg-white hover:bg-[#F5F2FF] text-[#5E35B8] font-semibold text-xs shadow-sm transition-colors duration-150 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-white/80"
               title="Create a new chart"
             >
               <Plus className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
@@ -265,10 +265,8 @@ export function ModernBoardTopBar({
           </DropdownMenuContent>
         </DropdownMenu>
 
-        <div className="h-4 w-px bg-slate-200 mx-0.5 flex-shrink-0" />
-
-        <div className="flex items-center justify-center flex-shrink-0">
-          <SimpleProfileDropdown size="sm" />
+        <div className="flex items-center justify-center flex-shrink-0 pl-0.5">
+          <SimpleProfileDropdown size="sm" onColorHeader />
         </div>
       </div>
     </header>

@@ -31,7 +31,7 @@ export function TitleTab({ chartConfig, handleConfigUpdate }: TitleTabProps) {
                     <Switch
                         checked={chartConfig.plugins?.title?.display || false}
                         onCheckedChange={(checked) => handleConfigUpdate("plugins.title.display", checked)}
-                        className="data-[state=checked]:bg-blue-600"
+                        className="data-[state=checked]:bg-[#7B4CE8]"
                     />
                 </div>
 
@@ -121,7 +121,7 @@ export function TitleTab({ chartConfig, handleConfigUpdate }: TitleTabProps) {
                     <Switch
                         checked={chartConfig.plugins?.subtitle?.display || false}
                         onCheckedChange={(checked) => handleConfigUpdate("plugins.subtitle.display", checked)}
-                        className="data-[state=checked]:bg-blue-600"
+                        className="data-[state=checked]:bg-[#7B4CE8]"
                     />
                 </div>
 

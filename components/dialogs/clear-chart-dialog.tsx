@@ -1,5 +1,6 @@
 "use client"
 
+import { useState, useEffect } from "react"
 import {
     AlertDialog,
     AlertDialogAction,
@@ -10,13 +11,18 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
+import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Label } from "@/components/ui/label"
 import { useChartStore } from "@/lib/chart-store"
 import { useChatStore } from "@/lib/chat-store"
 import { useTemplateStore } from "@/lib/template-store"
+import { useTemplateWorkspaceStore } from "@/lib/stores/template-workspace-store"
 import { useDecorationStore } from "@/lib/stores/decoration-store"
 import { useFormatGalleryStore } from "@/lib/stores/format-gallery-store"
 import { useChartStyleStore } from "@/lib/stores/chart-style-store"
-import { clearCurrentChart } from "@/lib/storage-utils"
+import { useSnapStateStore } from "@/lib/stores/snap-state-store"
+import { clearCurrentChart, clearTemplateWorkspaceStorage } from "@/lib/storage-utils"
 
 interface ClearChartDialogProps {
     open: boolean
@@ -29,71 +35,156 @@ export function ClearChartDialog({
     onOpenChange,
     onSuccess,
 }: ClearChartDialogProps) {
+    const [alsoClearOther, setAlsoClearOther] = useState(false)
+
+    const editorMode = useTemplateStore((s) => s.editorMode)
+    const draftsCount = useTemplateWorkspaceStore((s) => s.drafts.length)
+    const activeDraftId = useTemplateWorkspaceStore((s) => s.activeDraftId)
+
     const setHasJSON = useChartStore((s) => s.setHasJSON)
-    const resetChart = useChartStore((s) => s.resetChart)
+    const resetStandaloneWorkspace = useChartStore((s) => s.resetStandaloneWorkspace)
     const clearMessages = useChatStore((s) => s.clearMessages)
     const startNewConversation = useChatStore((s) => s.startNewConversation)
     const setBackendConversationId = useChatStore((s) => s.setBackendConversationId)
 
-    const handleConfirmClear = () => {
-        if (onSuccess) onSuccess()
+    useEffect(() => {
+        if (open) setAlsoClearOther(false)
+    }, [open])
 
-        // Actions common to both options:
-        // 1. Clear chat messages
-        // 2. Start a new conversation (generate new IDs)
-        //    IMPORTANT: We pass 'true' to startNewConversation to preventing it from 
-        //    automatically resetting the chart store. We handle chart reset manually below.
+    const clearChartModeOnly = () => {
         clearMessages()
         startNewConversation(true)
-
-        // 3. Clear backend ID as we are starting fresh (or just viewing welcome screen)
         setBackendConversationId(null)
-
-        // 4. Clear template state
-        useTemplateStore.getState().clearAllTemplateState()
-
-        // 5. Clear all decoration shapes
-        useDecorationStore.getState().clearShapes()
-
-        // 6. Clear galleries state
         try {
-            useChartStyleStore.getState().closeGallery();
-            const formatStore = useFormatGalleryStore.getState();
-            formatStore.resetGallery();
-        } catch(e) {
-            console.warn("Could not clear gallery stores", e)
-        }
-
-        // "Reset Application" - Hard Reset
-        // - Clear local storage persistence
+            useChartStyleStore.getState().closeGallery()
+        } catch {}
         clearCurrentChart()
-        // - Reset chart store state completely
-        resetChart()
-        // - Hide JSON to show welcome screen
+        resetStandaloneWorkspace()
+        useSnapStateStore.getState().clearSnapState("chart")
         setHasJSON(false)
+    }
 
+    const clearAllTemplateMode = () => {
+        try {
+            useChartStyleStore.getState().closeGallery()
+            useFormatGalleryStore.getState().resetGallery()
+        } catch {}
+        useTemplateWorkspaceStore.getState().clearAllDrafts()
+        useTemplateStore.getState().clearAllTemplateState()
+        useDecorationStore.getState().setShapes([], "template")
+        useDecorationStore.getState().clearShapeHistory()
+        useSnapStateStore.getState().clearSnapState("template")
+        clearTemplateWorkspaceStorage()
+        // Keep editorMode in template after clearing template drafts
+        useTemplateStore.setState({ editorMode: "template", generateMode: "format" })
+        useTemplateWorkspaceStore.getState().mountActiveDraftToLiveCanvas()
+    }
+
+    const handleConfirmClearChartMode = () => {
+        if (onSuccess) onSuccess()
+        clearChartModeOnly()
+        if (alsoClearOther) {
+            clearAllTemplateMode()
+            useTemplateStore.setState({ editorMode: "chart", generateMode: "chart" })
+        }
         onOpenChange(false)
     }
+
+    const handleClearActiveDraftOnly = () => {
+        if (onSuccess) onSuccess()
+        if (activeDraftId) {
+            useSnapStateStore.getState().clearSnapState("template", activeDraftId)
+            useTemplateWorkspaceStore.getState().clearActiveDraft()
+        } else {
+            clearAllTemplateMode()
+        }
+        if (alsoClearOther) {
+            clearChartModeOnly()
+        }
+        onOpenChange(false)
+    }
+
+    const handleClearAllTemplateDrafts = () => {
+        if (onSuccess) onSuccess()
+        clearAllTemplateMode()
+        if (alsoClearOther) {
+            clearChartModeOnly()
+        }
+        onOpenChange(false)
+    }
+
+    const isTemplate = editorMode === "template"
 
     return (
         <AlertDialog open={open} onOpenChange={onOpenChange}>
             <AlertDialogContent className="w-[92vw] sm:w-full sm:max-w-[500px] font-sans">
                 <AlertDialogHeader>
-                    <AlertDialogTitle>Clear Local Workspace</AlertDialogTitle>
-                    <AlertDialogDescription>
-                        Are you sure you want to clear your current editor workspace and start fresh? This will reset the active chart configuration, data values, and chat history on your screen. <br /><br />
-                        <strong>Note: This only clears the local editor state—your saved charts and templates in the cloud history are completely safe.</strong>
+                    <AlertDialogTitle>
+                        {isTemplate ? "Clear Template Workspace" : "Clear Chart Workspace"}
+                    </AlertDialogTitle>
+                    <AlertDialogDescription asChild>
+                        <div className="space-y-3 text-sm text-muted-foreground">
+                            {isTemplate ? (
+                                <p>
+                                    Choose whether to remove only the currently open template draft or clear all{" "}
+                                    {draftsCount} local template {draftsCount === 1 ? "draft" : "drafts"}.
+                                    Your standalone Chart Mode charts and cloud-saved items remain completely safe.
+                                </p>
+                            ) : (
+                                <p>
+                                    Are you sure you want to clear your local Chart Mode workspace and start fresh?
+                                    Your Template Mode drafts and cloud-saved charts remain completely safe.
+                                </p>
+                            )}
+
+                            <div className="flex items-center space-x-2 pt-1">
+                                <Checkbox
+                                    id="also-clear-other-workspace"
+                                    checked={alsoClearOther}
+                                    onCheckedChange={(checked) => setAlsoClearOther(Boolean(checked))}
+                                />
+                                <Label
+                                    htmlFor="also-clear-other-workspace"
+                                    className="text-xs font-medium text-slate-600 cursor-pointer"
+                                >
+                                    {isTemplate
+                                        ? "Also clear Chart Mode workspace"
+                                        : "Also clear Template Mode drafts"}
+                                </Label>
+                            </div>
+                        </div>
                     </AlertDialogDescription>
                 </AlertDialogHeader>
 
-                <AlertDialogFooter>
+                <AlertDialogFooter className="flex-col sm:flex-row gap-2">
                     <AlertDialogCancel>Cancel</AlertDialogCancel>
-                    <AlertDialogAction
-                        onClick={handleConfirmClear}
-                        className="bg-red-600 hover:bg-red-700"
-                    >
-                        Clear Workspace
-                    </AlertDialogAction>
+                    {isTemplate ? (
+                        <>
+                            {draftsCount > 1 && (
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    onClick={handleClearAllTemplateDrafts}
+                                    className="border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700"
+                                >
+                                    Clear All Drafts ({draftsCount})
+                                </Button>
+                            )}
+                            <AlertDialogAction
+                                onClick={handleClearActiveDraftOnly}
+                                className="bg-red-600 hover:bg-red-700"
+                            >
+                                {draftsCount > 1 ? "Clear This Draft" : "Clear Template"}
+                            </AlertDialogAction>
+                        </>
+                    ) : (
+                        <AlertDialogAction
+                            onClick={handleConfirmClearChartMode}
+                            className="bg-red-600 hover:bg-red-700"
+                        >
+                            Clear Chart Workspace
+                        </AlertDialogAction>
+                    )}
                 </AlertDialogFooter>
             </AlertDialogContent>
         </AlertDialog>

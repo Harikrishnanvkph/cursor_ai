@@ -447,6 +447,43 @@ function getBlockFormattedContent(block: ContentBankTextBlock, asHtml = true): s
             <h3 className="text-sm font-bold text-gray-900 leading-none">AI Content Bank</h3>
           </div>
           <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                const cs = useChartStore.getState()
+                if (!cs.chartData?.datasets?.length) {
+                  toast.info("No chart data available to extract from")
+                  return
+                }
+                try {
+                  const cfg = cs.getActiveChartConfig ? cs.getActiveChartConfig() : cs.chartConfig
+                  const refreshed = extractContentFromChartData(cs.chartType, cs.chartData as any, cfg as any)
+                  if (!refreshed) return
+                  const editedRoles = contentPackage?.editedRoles || {}
+                  useFormatGalleryStore.getState().setContentPackage({
+                    ...refreshed,
+                    title: editedRoles.title && contentPackage?.title ? contentPackage.title : refreshed.title,
+                    titles: editedRoles.title && contentPackage?.titles ? contentPackage.titles : refreshed.titles,
+                    subtitle: editedRoles.subtitle && contentPackage?.subtitle ? contentPackage.subtitle : refreshed.subtitle,
+                    subtitles: editedRoles.subtitle && contentPackage?.subtitles ? contentPackage.subtitles : refreshed.subtitles,
+                    body: editedRoles.body && contentPackage?.body ? contentPackage.body : refreshed.body,
+                    narratives: editedRoles.body && contentPackage?.narratives ? contentPackage.narratives : refreshed.narratives,
+                    source: editedRoles.source && contentPackage?.source ? contentPackage.source : refreshed.source,
+                    callout: editedRoles.callout && contentPackage?.callout ? contentPackage.callout : refreshed.callout,
+                    editedRoles,
+                    zoneOverrides: contentPackage?.zoneOverrides || {},
+                  })
+                  toast.success("Refreshed unedited text from current chart data")
+                } catch (e) {
+                  toast.error("Failed to refresh from chart data")
+                }
+              }}
+              className="flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/80 transition-colors cursor-pointer"
+              title="Refresh unedited titles, takeaways, and stats from chart data"
+            >
+              <RefreshCw className="w-3 h-3" />
+              <span>Refresh from Chart Data</span>
+            </button>
             {hasEditedContent && (
               <button
                 type="button"

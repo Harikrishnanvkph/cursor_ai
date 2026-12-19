@@ -104,17 +104,17 @@ export function ModernChatHeaderBar({
   const isLowCredits = !isOutOfCredits && aiCreditsRemaining <= 2
 
   return (
-    <div className="px-3 py-2 bg-slate-50/80 border-b border-slate-200/70 flex items-center gap-1.5 flex-shrink-0 antialiased">
+    <div className="px-3.5 pt-3 pb-1 bg-white flex items-center gap-1.5 flex-shrink-0 antialiased">
       {/* 1. Compact Model Selector */}
       <Popover open={modelOpen} onOpenChange={setModelOpen}>
         <PopoverTrigger asChild>
           <button
             type="button"
             className={cn(
-              "h-7 px-2 flex-1 min-w-0 flex items-center justify-between gap-1.5 rounded-lg border bg-white text-xs font-medium text-slate-700 shadow-sm transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-indigo-500",
+              "h-8 px-2.5 flex-1 min-w-0 flex items-center justify-between gap-1.5 rounded-lg border text-xs font-medium text-slate-700 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#7B4CE8]",
               modelOpen
-                ? "border-indigo-300 ring-2 ring-indigo-500/15 text-slate-900"
-                : "border-slate-200/90 hover:border-slate-300 hover:bg-slate-50/70"
+                ? "bg-violet-50 border-violet-200/80 ring-2 ring-[#7B4CE8]/15 text-slate-900"
+                : "bg-slate-50 border-slate-200/70 hover:bg-slate-100/80"
             )}
             title={`AI Engine: ${currentModel.name}`}
           >
@@ -193,10 +193,10 @@ export function ModernChatHeaderBar({
             : "Web Images OFF — Click to auto-enrich charts with logos & icons"
         }
         className={cn(
-          "h-7 px-2 rounded-lg border flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 shadow-sm",
+          "h-8 px-2 rounded-lg flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#7B4CE8]",
           includeImages
-            ? "bg-indigo-50/80 border-indigo-200/90 text-indigo-700 hover:bg-indigo-100/70"
-            : "bg-white border-slate-200/90 text-slate-500 hover:border-slate-300 hover:text-slate-700"
+            ? "bg-violet-50 text-[#7B4CE8] hover:bg-violet-100/70"
+            : "bg-slate-50 border border-slate-200/70 text-slate-500 hover:bg-slate-100/80 hover:text-slate-700"
         )}
       >
         <ImageIcon className="w-3.5 h-3.5 shrink-0" />
@@ -221,12 +221,12 @@ export function ModernChatHeaderBar({
           <button
             type="button"
             className={cn(
-              "h-7 px-2 rounded-lg border flex items-center gap-1 text-xs font-semibold shrink-0 shadow-sm transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-indigo-500",
+              "h-8 px-2.5 rounded-lg flex items-center gap-1 text-xs font-semibold shrink-0 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#7B4CE8]",
               isOutOfCredits
-                ? "bg-rose-50 text-rose-600 border-rose-200/90 hover:bg-rose-100/80"
+                ? "bg-rose-50 text-rose-600 hover:bg-rose-100/80"
                 : isLowCredits
-                ? "bg-amber-50 text-amber-700 border-amber-200/90 hover:bg-amber-100/80"
-                : "bg-indigo-50/80 text-indigo-700 border-indigo-200/80 hover:bg-indigo-100/70"
+                ? "bg-amber-50 text-amber-700 hover:bg-amber-100/80"
+                : "bg-violet-50 text-[#7B4CE8] hover:bg-violet-100/70"
             )}
             title="Credits available — click for credit usage details"
           >

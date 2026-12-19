@@ -92,7 +92,7 @@ export function TemplateThemePanel() {
                 Updates fonts, card surfaces, and palette in one click without changing your layout or text edits.
               </p>
               <p className="text-slate-600 leading-relaxed">
-                <span className="font-medium text-slate-700">Sync chart colors:</span> updates series colors across both Template and Chart modes.
+                <span className="font-medium text-slate-700">Sync chart colors:</span> updates this draft's series palette plus axis, legend, gridline, and label contrast for dark/light themes without affecting Chart Mode.
               </p>
               {activePack && (
                 <div className="pt-1.5 border-t border-slate-100 text-[11px] text-slate-600">

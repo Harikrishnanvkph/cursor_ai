@@ -391,7 +391,7 @@ export default function BoardPage() {
         />
 
         {/* Center Gallery Workspace */}
-        <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden bg-slate-50/40">
+        <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden bg-[#F5F6F8]">
           <BoardToolbar
             viewTab={viewTab}
             onSelectViewTab={setViewTab}

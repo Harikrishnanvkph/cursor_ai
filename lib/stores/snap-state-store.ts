@@ -48,37 +48,54 @@ export interface SnapStateData {
 }
 
 interface SnapStateStore {
-  /** The single active baseline snap state */
+  /** Legacy / active snap state pointer for backward compatibility */
   snapState: SnapStateData | null;
+  /** Separate baseline snap states per workspace */
+  chartSnapState: SnapStateData | null;
+  templateDraftSnaps: Record<string, SnapStateData>;
   /** Cache of initial snap states indexed by chart/conversation ID to prevent duplicate overwrite */
   chartSnaps: Record<string, SnapStateData>;
 
   /** Set or update the active snap state */
   setSnapState: (snap: SnapStateData) => void;
 
-  /** Capture current live state from all relevant stores as the single baseline snap state */
+  /** Capture current live state from all relevant stores as the baseline snap state for the active workspace */
   captureCurrentState: (source: 'cloud' | 'new' | 'manual', chartId?: string | null, label?: string) => void;
 
   /** Capture baseline directly from an initial cloud snapshot or newly generated chart snapshot */
   captureFromSnapshot: (snapshot: any, source: 'cloud' | 'new', chartId?: string | null, extraMeta?: any) => void;
 
-  /** Restore chart, UI background, decorations, and formats back to the baseline snap state, and clear all undo/redo history */
+  /** Restore only the active workspace back to its baseline snap state, and clear its undo/redo history */
   restoreSnapState: () => boolean;
 
-  /** Check if a valid snap state is available */
+  /** Check if a valid snap state is available for the active workspace */
   hasSnapState: () => boolean;
 
-  /** Clear the active snap state */
-  clearSnapState: () => void;
+  /** Clear the active workspace snap state */
+  clearSnapState: (targetMode?: 'chart' | 'template', draftId?: string | null) => void;
 }
 
 export const useSnapStateStore = create<SnapStateStore>()(
   persist(
     (set, get) => ({
       snapState: null,
+      chartSnapState: null,
+      templateDraftSnaps: {},
       chartSnaps: {},
 
-      setSnapState: (snap) => set({ snapState: snap }),
+      setSnapState: (snap) => {
+        const isTemplate = snap.editorMode === 'template' || snap.isFormatMode;
+        if (isTemplate) {
+          const { useTemplateWorkspaceStore } = require("@/lib/stores/template-workspace-store");
+          const draftId = useTemplateWorkspaceStore.getState().activeDraftId;
+          set((prev) => ({
+            snapState: snap,
+            ...(draftId ? { templateDraftSnaps: { ...prev.templateDraftSnaps, [draftId]: snap } } : {}),
+          }));
+        } else {
+          set({ snapState: snap, chartSnapState: snap });
+        }
+      },
 
       captureCurrentState: (source, chartId, label) => {
         try {
@@ -152,6 +169,15 @@ export const useSnapStateStore = create<SnapStateStore>()(
             }
             return {
               snapState: snap,
+              ...(templateState.editorMode === 'template'
+                ? (() => {
+                    const { useTemplateWorkspaceStore } = require("@/lib/stores/template-workspace-store");
+                    const draftId = useTemplateWorkspaceStore.getState().activeDraftId;
+                    return draftId
+                      ? { templateDraftSnaps: { ...prev.templateDraftSnaps, [draftId]: snap } }
+                      : {};
+                  })()
+                : { chartSnapState: snap }),
               chartSnaps: nextSnaps,
             };
           });
@@ -217,6 +243,15 @@ export const useSnapStateStore = create<SnapStateStore>()(
             }
             return {
               snapState: snap,
+              ...(snap.editorMode === 'template' || snap.isFormatMode
+                ? (() => {
+                    const { useTemplateWorkspaceStore } = require("@/lib/stores/template-workspace-store");
+                    const draftId = useTemplateWorkspaceStore.getState().activeDraftId;
+                    return draftId
+                      ? { templateDraftSnaps: { ...prevState.templateDraftSnaps, [draftId]: snap } }
+                      : {};
+                  })()
+                : { chartSnapState: snap }),
               chartSnaps: nextSnaps,
             };
           });
@@ -226,8 +261,19 @@ export const useSnapStateStore = create<SnapStateStore>()(
       },
 
       restoreSnapState: () => {
-        const { snapState } = get();
-        if (!snapState) return false;
+        const { useTemplateStore } = require("@/lib/template-store");
+        const { useTemplateWorkspaceStore } = require("@/lib/stores/template-workspace-store");
+        const editorMode = useTemplateStore.getState().editorMode;
+        const activeDraftId = useTemplateWorkspaceStore.getState().activeDraftId;
+        const state = get();
+        const activeSnap =
+          editorMode === 'template'
+            ? (activeDraftId ? state.templateDraftSnaps[activeDraftId] : null) ||
+              (state.snapState?.editorMode === 'template' || state.snapState?.isFormatMode ? state.snapState : null)
+            : state.chartSnapState || (state.snapState && !state.snapState.isFormatMode && state.snapState.editorMode !== 'template' ? state.snapState : null);
+
+        if (!activeSnap) return false;
+        const snapState = activeSnap;
 
         const applySnapRestore = (): boolean => {
           try {
@@ -235,9 +281,8 @@ export const useSnapStateStore = create<SnapStateStore>()(
             const { useUIStore } = require("@/lib/stores/ui-store");
             const { useDecorationStore } = require("@/lib/stores/decoration-store");
             const { useFormatGalleryStore } = require("@/lib/stores/format-gallery-store");
-            const { useTemplateStore } = require("@/lib/template-store");
 
-            // 1. Restore chart store state
+            // 1. Restore chart store state into the active workspace
             useChartStore.setState({
               chartType: snapState.chartType,
               chartData: JSON.parse(JSON.stringify(snapState.chartData)),
@@ -264,28 +309,18 @@ export const useSnapStateStore = create<SnapStateStore>()(
               useUIStore.getState().setCanvasBg(normalizedBgType, snapState.canvasBgColor);
             }
 
-            // 3. Restore format / template BEFORE decorations so editorMode subscribers don't overwrite shapes
-            if (snapState.isFormatMode) {
-              if (snapState.selectedFormatId) {
-                useFormatGalleryStore.setState({
-                  selectedFormatId: snapState.selectedFormatId,
-                  selectedFormatSnapshot: snapState.selectedFormatSnapshot ? JSON.parse(JSON.stringify(snapState.selectedFormatSnapshot)) : null,
-                  contentPackage: snapState.contentPackage ? JSON.parse(JSON.stringify(snapState.contentPackage)) : null,
-                  contextualImageUrl: snapState.contextualImageUrl ?? null,
-                });
-              }
-              if (snapState.editorMode) {
-                useTemplateStore.getState().performEditorModeChange(snapState.editorMode as any);
-              }
-              if (snapState.generateMode) {
-                useTemplateStore.getState().setGenerateMode(snapState.generateMode as any);
-              }
-            } else if (snapState.editorMode) {
-              useTemplateStore.getState().performEditorModeChange(snapState.editorMode as any);
+            // 3. Restore format / template if restoring in template mode
+            if (editorMode === 'template' && snapState.selectedFormatId) {
+              useFormatGalleryStore.setState({
+                selectedFormatId: snapState.selectedFormatId,
+                selectedFormatSnapshot: snapState.selectedFormatSnapshot ? JSON.parse(JSON.stringify(snapState.selectedFormatSnapshot)) : null,
+                contentPackage: snapState.contentPackage ? JSON.parse(JSON.stringify(snapState.contentPackage)) : null,
+                contextualImageUrl: snapState.contextualImageUrl ?? null,
+              });
             }
 
-            // 4. Restore decorations into the active mode
-            const targetDecoMode = (snapState.isFormatMode || snapState.editorMode === 'template') ? 'template' : 'chart';
+            // 4. Restore decorations into the active mode only
+            const targetDecoMode = editorMode === 'template' ? 'template' : 'chart';
             const decoStore = useDecorationStore.getState();
             decoStore.setActiveMode(targetDecoMode);
             if (snapState.decorations && snapState.decorations.length > 0) {
@@ -295,7 +330,11 @@ export const useSnapStateStore = create<SnapStateStore>()(
             }
             decoStore.clearShapeHistory();
 
-            // 5. Reset and remove all undo and redo history
+            if (editorMode === 'template') {
+              useTemplateWorkspaceStore.getState().flushLiveCanvasToActiveDraft();
+            }
+
+            // 5. Reset and remove all undo and redo history for active workspace
             setTimeout(() => {
               try {
                 (useChartStore as any).temporal?.getState()?.clear();
@@ -311,24 +350,42 @@ export const useSnapStateStore = create<SnapStateStore>()(
           }
         };
 
-        if (snapState.editorMode === 'template' || snapState.isFormatMode) {
-          const { useTemplateStore } = require("@/lib/template-store");
-          let result = true;
-          const deferred = useTemplateStore.getState().requestTemplateTransition(() => {
-            result = applySnapRestore();
-          });
-          return deferred ? true : result;
-        }
-
         return applySnapRestore();
       },
 
       hasSnapState: () => {
-        return !!get().snapState;
+        const { useTemplateStore } = require("@/lib/template-store");
+        const { useTemplateWorkspaceStore } = require("@/lib/stores/template-workspace-store");
+        const editorMode = useTemplateStore.getState().editorMode;
+        const activeDraftId = useTemplateWorkspaceStore.getState().activeDraftId;
+        const state = get();
+        if (editorMode === 'template') {
+          return Boolean(
+            (activeDraftId && state.templateDraftSnaps[activeDraftId]) ||
+            (state.snapState && (state.snapState.editorMode === 'template' || state.snapState.isFormatMode))
+          );
+        }
+        return Boolean(
+          state.chartSnapState ||
+          (state.snapState && !state.snapState.isFormatMode && state.snapState.editorMode !== 'template')
+        );
       },
 
-      clearSnapState: () => {
-        set({ snapState: null });
+      clearSnapState: (targetMode, draftId) => {
+        const { useTemplateStore } = require("@/lib/template-store");
+        const mode = targetMode || useTemplateStore.getState().editorMode;
+        if (mode === 'template') {
+          if (draftId) {
+            set((prev) => {
+              const { [draftId]: _, ...rest } = prev.templateDraftSnaps;
+              return { templateDraftSnaps: rest };
+            });
+          } else {
+            set({ templateDraftSnaps: {} });
+          }
+        } else {
+          set({ chartSnapState: null, snapState: null });
+        }
       },
     }),
     {

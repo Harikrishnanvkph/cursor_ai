@@ -44,6 +44,7 @@ const CLEARABLE_STORES = [
   'offline-chart-data',
   'undo-store',
   'template-store',
+  'template-workspace',
   'decoration-store',
   'chartography-style-presets',
   'format-gallery-store',
@@ -114,6 +115,7 @@ export function clearUserSpecificStorage(userId: string): void {
     'chat-store',
     'enhanced-chat-store',
     'template-store',
+    'template-workspace',
     'undo-store',
     'chat-history',
     'offline-conversations',
@@ -169,6 +171,7 @@ export async function clearAllUserSessionData(userId: string): Promise<void> {
     'offline-chart-data',
     'undo-store',
     'template-store',
+    'template-workspace',
     'decoration-store',
     'chartography-style-presets',
     'format-gallery-store',
@@ -481,7 +484,7 @@ export async function saveChartToBackend(): Promise<boolean> {
 }
 
 /**
- * Clear current chart data (called when Cancel button is clicked)
+ * Clear only standalone Chart Mode data (leaves Template Workspace intact).
  */
 export function clearCurrentChart(): void {
   if (typeof window === 'undefined') return;
@@ -492,8 +495,6 @@ export function clearCurrentChart(): void {
     'chart-store',
     'chat-store',
     'enhanced-chat-store',
-    'template-store', // Also clear template data to prevent cascading to new charts
-    'decoration-store',
     'chartography-style-presets', // Clear the newly added presets cache
   ];
 
@@ -509,17 +510,45 @@ export function clearCurrentChart(): void {
       lastPersistedSnapshot.delete(key);
 
       localStorage.removeItem(key);
-      // Also remove the timestamp for this key
       removeStorageTimestamp(key);
     } catch (error) {
       console.warn(`Failed to remove ${key}:`, error);
     }
-    // CRITICAL: Also clear from IndexedDB to prevent async hydration
-    // from overwriting the cleared in-memory state with old persisted data.
     idbStorage.removeItem(key).catch(() => {});
   });
 
   console.log('✅ Current chart cleared from localStorage + IndexedDB');
+}
+
+/**
+ * Clear only Template Workspace storage (leaves standalone Chart Mode intact).
+ */
+export function clearTemplateWorkspaceStorage(): void {
+  if (typeof window === 'undefined') return;
+
+  const userId = getCurrentUserId();
+  const tplKeys = ['template-workspace', 'template-store'];
+
+  tplKeys.forEach(name => {
+    const key = `${name}-${userId}`;
+    try {
+      const pendingTimer = pendingStorageTimers.get(key);
+      if (pendingTimer) {
+        clearTimeout(pendingTimer);
+        pendingStorageTimers.delete(key);
+      }
+      pendingStorageWrites.delete(key);
+      lastPersistedSnapshot.delete(key);
+
+      localStorage.removeItem(key);
+      removeStorageTimestamp(key);
+    } catch (error) {
+      console.warn(`Failed to remove ${key}:`, error);
+    }
+    idbStorage.removeItem(key).catch(() => {});
+  });
+
+  console.log('✅ Template workspace cleared from localStorage + IndexedDB');
 }
 // =============================================
 // ACTIVITY TRACKING

@@ -40,7 +40,9 @@ export function EditorLeftSidebar() {
     leftSidebarCollapsed,
     setLeftSidebarCollapsed,
     sidebarView,
-    setSidebarView
+    setSidebarView,
+    templateSidebarView,
+    openTemplateChartInspector,
   } = useEditorSidebarContext()
 
   const editorMode = useTemplateStore(s => s.editorMode)
@@ -49,10 +51,10 @@ export function EditorLeftSidebar() {
 
   const TABS = React.useMemo(() => {
     if (editorMode === 'template') {
-      return getVisibleTemplateTabs(selectedFormatId)
+      return getVisibleTemplateTabs(selectedFormatId, templateSidebarView)
     }
     return CHART_TABS
-  }, [editorMode, selectedFormatId])
+  }, [editorMode, selectedFormatId, templateSidebarView])
 
   return (
     <div
@@ -174,6 +176,10 @@ export function EditorLeftSidebar() {
                 <button
                   key={tab.id}
                   onClick={() => {
+                    if (editorMode === 'template' && tab.id === 'tpl_chart_zone') {
+                      openTemplateChartInspector('tpl_chart_data')
+                      return
+                    }
                     if (tab.id === 'templates') {
                       useTemplateStore.getState().requestTemplateTransition(() => {
                         setSidebarView('tools')

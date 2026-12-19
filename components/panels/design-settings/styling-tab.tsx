@@ -170,9 +170,9 @@ export function StylingTab({ chartData, chartConfig, chartType, handleUpdateData
             {/* Slice Border Styling - Only for slice-based, bar, and waterfall charts */}
             {(effectiveChartType === 'pie' || effectiveChartType === 'doughnut' || effectiveChartType === 'polarArea' || effectiveChartType === 'bar' || effectiveChartType === 'horizontalBar' || effectiveChartType === 'stackedBar' as any || effectiveChartType === 'waterfall' as any || effectiveChartType === 'pie3d' as any || effectiveChartType === 'doughnut3d' as any || effectiveChartType === 'bar3d' as any || effectiveChartType === 'horizontalBar3d' as any || effectiveChartType === 'gauge' as any || effectiveChartType === 'funnel' as any) && (
                 <div className="space-y-3">
-                    <div className="flex items-center gap-2 p-3 bg-blue-50 rounded-lg border border-blue-100">
-                        <Palette className="h-4 w-4 text-blue-900" />
-                        <h3 className="text-sm font-semibold text-blue-900">
+                    <div className="flex items-center gap-2 px-3 py-2.5 bg-violet-50/55 rounded-xl border border-violet-200/70">
+                        <Palette className="h-4 w-4 text-[#7B4CE8]" />
+                        <h3 className="text-xs font-semibold text-slate-800">
                             Border Styling
                         </h3>
                     </div>
@@ -234,37 +234,34 @@ export function StylingTab({ chartData, chartConfig, chartType, handleUpdateData
  
                     {/* Border Rounding - Only for bar-based charts */}
                     {((effectiveChartType as any) === 'bar' || effectiveChartType === 'horizontalBar' || effectiveChartType === 'stackedBar' || effectiveChartType === 'waterfall' as any || effectiveChartType === 'bar3d' as any || effectiveChartType === 'horizontalBar3d' as any || effectiveChartType === 'funnel' as any) && (
-                        <div className="space-y-1">
-                            <Label className="text-xs font-medium">Border Rounding</Label>
-                            <div className="flex items-center gap-2">
-                                <Button
-                                    variant={readSliceAwareValue('borderSkipped', 'start') === 'start' ? "default" : "outline"}
-                                    size="sm"
-                                    className={`h-8 text-xs flex-1 ${readSliceAwareValue('borderSkipped', 'start') === 'start' ? 'bg-blue-600 hover:bg-blue-700 text-white' : ''}`}
+                        <div className="space-y-1.5">
+                            <Label className="text-xs font-medium text-slate-700">Border Rounding</Label>
+                            <div className="grid grid-cols-2 gap-0.5 p-[3px] bg-slate-100/90 rounded-lg h-8">
+                                <button
+                                    type="button"
+                                    className={`h-full text-xs rounded-[6px] transition-colors cursor-pointer ${readSliceAwareValue('borderSkipped', 'start') === 'start' ? 'bg-white text-[#7B4CE8] font-semibold shadow-2xs' : 'text-slate-600 hover:text-slate-900 font-medium'}`}
                                     onClick={() => handleSliceAwareUpdate('borderSkipped', 'start', 'start')}
                                 >
                                     One Side
-                                </Button>
-                                <Button
-                                    variant={readSliceAwareValue('borderSkipped', 'start') === false ? "default" : "outline"}
-                                    size="sm"
-                                    className={`h-8 text-xs flex-1 ${readSliceAwareValue('borderSkipped', 'start') === false ? 'bg-blue-600 hover:bg-blue-700 text-white' : ''}`}
+                                </button>
+                                <button
+                                    type="button"
+                                    className={`h-full text-xs rounded-[6px] transition-colors cursor-pointer ${readSliceAwareValue('borderSkipped', 'start') === false ? 'bg-white text-[#7B4CE8] font-semibold shadow-2xs' : 'text-slate-600 hover:text-slate-900 font-medium'}`}
                                     onClick={() => handleSliceAwareUpdate('borderSkipped', false, 'start')}
                                 >
                                     Both Sides
-                                </Button>
+                                </button>
                             </div>
                         </div>
                     )}
 
                     {/* Border Color */}
                     <div className="space-y-2">
-                        <Label className="text-xs font-medium">Border Color</Label>
-                        <div className="flex items-center gap-2">
-                            <Button
-                                variant={borderColorMode === 'auto' ? "default" : "outline"}
-                                size="sm"
-                                className={`h-8 text-xs flex-1 ${borderColorMode === 'auto' ? 'bg-blue-600 hover:bg-blue-700 text-white' : ''}`}
+                        <Label className="text-xs font-medium text-slate-700">Border Color</Label>
+                        <div className="grid grid-cols-2 gap-0.5 p-[3px] bg-slate-100/90 rounded-lg h-8">
+                            <button
+                                type="button"
+                                className={`h-full text-xs rounded-[6px] transition-colors cursor-pointer ${borderColorMode === 'auto' ? 'bg-white text-[#7B4CE8] font-semibold shadow-2xs' : 'text-slate-600 hover:text-slate-900 font-medium'}`}
                                 onClick={() => {
                                     setBorderColorMode('auto')
                                     // Apply auto border colors (darkened background colors)
@@ -281,11 +278,10 @@ export function StylingTab({ chartData, chartConfig, chartType, handleUpdateData
                                 }}
                             >
                                 Auto
-                            </Button>
-                            <Button
-                                variant={borderColorMode === 'manual' ? "default" : "outline"}
-                                size="sm"
-                                className={`h-8 text-xs flex-1 ${borderColorMode === 'manual' ? 'bg-blue-600 hover:bg-blue-700 text-white' : ''}`}
+                            </button>
+                            <button
+                                type="button"
+                                className={`h-full text-xs rounded-[6px] transition-colors cursor-pointer ${borderColorMode === 'manual' ? 'bg-white text-[#7B4CE8] font-semibold shadow-2xs' : 'text-slate-600 hover:text-slate-900 font-medium'}`}
                                 onClick={() => {
                                     setBorderColorMode('manual')
                                     getTargetDatasetIndices().forEach(index => {
@@ -294,7 +290,7 @@ export function StylingTab({ chartData, chartConfig, chartType, handleUpdateData
                                 }}
                             >
                                 Manual
-                            </Button>
+                            </button>
                         </div>
 
                         {borderColorMode === 'manual' && (
@@ -329,9 +325,9 @@ export function StylingTab({ chartData, chartConfig, chartType, handleUpdateData
             {/* Point Settings - For all point-based charts */}
             {(effectiveChartType === 'line' || effectiveChartType === 'area' as any || effectiveChartType === 'radar' || effectiveChartType === 'scatter' || effectiveChartType === 'bubble') && (
                 <div className="space-y-3">
-                    <div className="flex items-center gap-2 p-3 bg-blue-50 rounded-lg border border-blue-100">
-                        <CircleDot className="h-4 w-4 text-blue-900" />
-                        <h3 className="text-sm font-semibold text-blue-900">
+                    <div className="flex items-center gap-2 px-3 py-2.5 bg-violet-50/55 rounded-xl border border-violet-200/70">
+                        <CircleDot className="h-4 w-4 text-[#7B4CE8]" />
+                        <h3 className="text-xs font-semibold text-slate-800">
                             Point Markers
                         </h3>
                     </div>
@@ -444,8 +440,8 @@ export function StylingTab({ chartData, chartConfig, chartType, handleUpdateData
 
                     {/* Bubble-specific settings */}
                     {effectiveChartType === 'bubble' && (
-                        <div className="pt-2 border-t border-blue-100 space-y-3">
-                            <div className="text-xs font-medium text-blue-900">Bubble Size Range</div>
+                        <div className="pt-2 border-t border-slate-100 space-y-3">
+                            <div className="text-xs font-medium text-slate-700">Bubble Size Range</div>
                             <div className="grid grid-cols-2 gap-3">
                                 <div className="space-y-1">
                                     <Label className="text-xs font-medium">Min Radius</Label>
@@ -491,9 +487,9 @@ export function StylingTab({ chartData, chartConfig, chartType, handleUpdateData
             {/* Line Properties - Only for line, area, radar, and timeline charts */}
             {(effectiveChartType === 'line' || effectiveChartType === 'area' as any || effectiveChartType === 'radar' || (effectiveChartType as any) === 'timeline') && (
                 <div className="space-y-3">
-                    <div className="flex items-center gap-2 p-3 bg-blue-50 rounded-lg border border-blue-100">
-                        <Activity className="h-4 w-4 text-blue-900" />
-                        <h3 className="text-sm font-semibold text-blue-900">
+                    <div className="flex items-center gap-2 px-3 py-2.5 bg-violet-50/55 rounded-xl border border-violet-200/70">
+                        <Activity className="h-4 w-4 text-[#7B4CE8]" />
+                        <h3 className="text-xs font-semibold text-slate-800">
                             Line Properties
                         </h3>
                     </div>
@@ -564,9 +560,9 @@ export function StylingTab({ chartData, chartConfig, chartType, handleUpdateData
 
                     {/* Area Fill Settings - For area, line, and timeline charts */}
                     {(effectiveChartType === 'area' as any || effectiveChartType === 'line' as any || (effectiveChartType as any) === 'timeline') && (
-                        <div className="pt-2 border-t border-blue-100 space-y-3">
+                        <div className="pt-2 border-t border-slate-100 space-y-3">
                             <div className="flex items-center justify-between">
-                                <div className="text-xs font-semibold text-blue-900">Area Fill Settings</div>
+                                <div className="text-xs font-semibold text-slate-700">Area Fill Settings</div>
                                 <div className="flex items-center gap-1 bg-gray-100 p-0.5 rounded-md border border-gray-200">
                                     {(effectiveChartType === 'line' || (effectiveChartType as any) === 'timeline') && (
                                         <button
@@ -578,7 +574,7 @@ export function StylingTab({ chartData, chartConfig, chartType, handleUpdateData
                                                 })
                                             }}
                                             className={`px-2 py-0.5 text-[10px] font-medium rounded transition-all ${
-                                                !primaryDataset.fill ? 'bg-white text-blue-600 shadow-xs' : 'text-gray-500 hover:text-gray-800'
+                                                !primaryDataset.fill ? 'bg-white text-[#7B4CE8] shadow-2xs' : 'text-gray-500 hover:text-gray-800'
                                             }`}
                                         >
                                             None
@@ -594,7 +590,7 @@ export function StylingTab({ chartData, chartConfig, chartType, handleUpdateData
                                         }}
                                         className={`px-2 py-0.5 text-[10px] font-medium rounded transition-all ${
                                             (effectiveChartType === 'area' ? !primaryDataset.gradientFill : (primaryDataset.fill && !primaryDataset.gradientFill))
-                                                ? 'bg-white text-blue-600 shadow-xs' 
+                                                ? 'bg-white text-[#7B4CE8] shadow-2xs' 
                                                 : 'text-gray-500 hover:text-gray-800'
                                         }`}
                                     >
@@ -609,7 +605,7 @@ export function StylingTab({ chartData, chartConfig, chartType, handleUpdateData
                                             })
                                         }}
                                         className={`px-2 py-0.5 text-[10px] font-medium rounded transition-all ${
-                                            primaryDataset.gradientFill ? 'bg-white text-blue-600 shadow-xs' : 'text-gray-500 hover:text-gray-800'
+                                            primaryDataset.gradientFill ? 'bg-white text-[#7B4CE8] shadow-2xs' : 'text-gray-500 hover:text-gray-800'
                                         }`}
                                     >
                                         Gradient
@@ -619,9 +615,9 @@ export function StylingTab({ chartData, chartConfig, chartType, handleUpdateData
 
                             {/* When Gradient Fill is Active */}
                             {primaryDataset.gradientFill ? (
-                                <div className="space-y-3 p-2.5 bg-blue-50/60 rounded-lg border border-blue-100">
+                                <div className="space-y-3 p-2.5 bg-violet-50/50 rounded-xl border border-violet-200/60">
                                     <div className="space-y-1">
-                                        <Label className="text-xs font-medium text-blue-900">Gradient Preset</Label>
+                                        <Label className="text-xs font-medium text-slate-700">Gradient Preset</Label>
                                         <Select
                                             value={primaryDataset.gradientPreset || 'subtle'}
                                             onValueChange={(val) => {
@@ -823,12 +819,12 @@ export function StylingTab({ chartData, chartConfig, chartType, handleUpdateData
             {/* 3D Effect Settings - Only for pie3d and doughnut3d */}
             {(effectiveChartType === 'pie3d' as any || effectiveChartType === 'doughnut3d' as any) && (
                 <div className="space-y-3">
-                    <div className="flex items-center gap-2 p-3 bg-blue-50 rounded-lg border border-blue-100">
-                        <svg className="h-4 w-4 text-blue-900" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <div className="flex items-center gap-2 px-3 py-2.5 bg-violet-50/55 rounded-xl border border-violet-200/70">
+                        <svg className="h-4 w-4 text-[#7B4CE8]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                             <ellipse cx="12" cy="10" rx="10" ry="6" />
                             <path d="M2 10v4c0 3.31 4.48 6 10 6s10-2.69 10-6v-4" />
                         </svg>
-                        <h3 className="text-sm font-semibold text-blue-900">
+                        <h3 className="text-xs font-semibold text-slate-800">
                             3D Effect Settings
                         </h3>
                     </div>
@@ -883,8 +879,8 @@ export function StylingTab({ chartData, chartConfig, chartType, handleUpdateData
                     </div>
 
                     {/* Shadow Settings */}
-                    <div className="pt-2 border-t border-blue-100 space-y-3">
-                        <div className="text-xs font-medium text-blue-900">Shadow</div>
+                    <div className="pt-2 border-t border-slate-100 space-y-3">
+                        <div className="text-xs font-medium text-slate-700">Shadow</div>
 
                         <div className="space-y-3">
                             {/* Shadow Blur */}
@@ -972,13 +968,13 @@ export function StylingTab({ chartData, chartConfig, chartType, handleUpdateData
             {/* 3D Bar Effect Settings - Only for bar3d and horizontalBar3d */}
             {(effectiveChartType === 'bar3d' as any || effectiveChartType === 'horizontalBar3d' as any) && (
                 <div className="space-y-3 mt-4 border-gray-100">
-                    <div className="flex items-center gap-2 p-3 bg-blue-50 rounded-lg border border-blue-100">
-                        <svg className="h-4 w-4 text-blue-900" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <div className="flex items-center gap-2 px-3 py-2.5 bg-violet-50/55 rounded-xl border border-violet-200/70">
+                        <svg className="h-4 w-4 text-[#7B4CE8]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                             <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
                             <polyline points="3.29 7 12 12 20.71 7" />
                             <line x1="12" y1="22" x2="12" y2="12" />
                         </svg>
-                        <h3 className="text-sm font-semibold text-blue-900">
+                        <h3 className="text-xs font-semibold text-slate-800">
                             3D Bar Settings
                         </h3>
                     </div>
@@ -1033,8 +1029,8 @@ export function StylingTab({ chartData, chartConfig, chartType, handleUpdateData
                     </div>
 
                     {/* Shadow Settings for 3D Bars */}
-                    <div className="pt-2 border-t border-blue-100 space-y-3">
-                        <div className="text-xs font-medium text-blue-900">Shadow</div>
+                    <div className="pt-2 border-t border-slate-100 space-y-3">
+                        <div className="text-xs font-medium text-slate-700">Shadow</div>
 
                         <div className="space-y-3">
                             {/* Shadow Blur */}
@@ -1121,11 +1117,11 @@ export function StylingTab({ chartData, chartConfig, chartType, handleUpdateData
             {/* Funnel Chart Settings - Only for funnel charts */}
             {(effectiveChartType === 'funnel' as any) && (
                 <div className="space-y-3 mt-4">
-                    <div className="flex items-center gap-2 p-3 bg-blue-50 rounded-lg border border-blue-100">
-                        <svg className="h-4 w-4 text-blue-900" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <div className="flex items-center gap-2 px-3 py-2.5 bg-violet-50/55 rounded-xl border border-violet-200/70">
+                        <svg className="h-4 w-4 text-[#7B4CE8]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                             <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
                         </svg>
-                        <h3 className="text-sm font-semibold text-blue-900">
+                        <h3 className="text-xs font-semibold text-slate-800">
                             Funnel Styling
                         </h3>
                     </div>
@@ -1232,9 +1228,9 @@ export function StylingTab({ chartData, chartConfig, chartType, handleUpdateData
             {(effectiveChartType === 'gauge' as any) && (
                 <div className="mt-4 space-y-4">
                     {/* ── Section Header ── */}
-                    <div className="flex items-center gap-2 p-3 bg-blue-50 rounded-lg border border-blue-100">
-                        <Activity className="h-4 w-4 text-blue-900" />
-                        <h3 className="text-sm font-semibold text-blue-900">Gauge Styling</h3>
+                    <div className="flex items-center gap-2 px-3 py-2.5 bg-violet-50/55 rounded-xl border border-violet-200/70">
+                        <Activity className="h-4 w-4 text-[#7B4CE8]" />
+                        <h3 className="text-xs font-semibold text-slate-800">Gauge Styling</h3>
                     </div>
 
                     {/* ── Needle Settings ── */}
@@ -1648,13 +1644,13 @@ export function StylingTab({ chartData, chartConfig, chartType, handleUpdateData
             {(effectiveChartType === 'waterfall' as any) && (
                 <div className="space-y-4 mt-4">
                     {/* Section Header */}
-                    <div className="flex items-center gap-2 p-3 bg-blue-50 rounded-lg border border-blue-100">
-                        <svg className="h-4 w-4 text-blue-900" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <div className="flex items-center gap-2 px-3 py-2.5 bg-violet-50/55 rounded-xl border border-violet-200/70">
+                        <svg className="h-4 w-4 text-[#7B4CE8]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                             <path d="M3 17V7a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v10" />
                             <path d="M9 19v-4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v4" />
                             <path d="M15 21v-8a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v8" />
                         </svg>
-                        <h3 className="text-sm font-semibold text-blue-900">
+                        <h3 className="text-xs font-semibold text-slate-800">
                             Waterfall Styling
                         </h3>
                     </div>
@@ -1755,7 +1751,7 @@ export function StylingTab({ chartData, chartConfig, chartType, handleUpdateData
 
                         {/* Start Point Color */}
                         <div className="space-y-1.5 p-2 bg-white rounded-md border border-gray-200">
-                            <Label className="text-[11px] font-semibold text-blue-700 block">
+                            <Label className="text-[11px] font-semibold text-[#5E35B8] block">
                                 Start Point
                             </Label>
                             <div className="grid grid-cols-2 gap-2">
@@ -1800,7 +1796,7 @@ export function StylingTab({ chartData, chartConfig, chartType, handleUpdateData
 
                         {/* End Total Color */}
                         <div className="space-y-1.5 p-2 bg-white rounded-md border border-gray-200">
-                            <Label className="text-[11px] font-semibold text-blue-700 block">
+                            <Label className="text-[11px] font-semibold text-[#5E35B8] block">
                                 End Total
                             </Label>
                             <div className="grid grid-cols-2 gap-2">
@@ -1857,7 +1853,7 @@ export function StylingTab({ chartData, chartConfig, chartType, handleUpdateData
 
                         {/* Subtotal Color */}
                         <div className="space-y-1.5 p-2 bg-white rounded-md border border-gray-200">
-                            <Label className="text-[11px] font-semibold text-blue-700 block">
+                            <Label className="text-[11px] font-semibold text-[#5E35B8] block">
                                 Subtotal
                             </Label>
                             <div className="grid grid-cols-2 gap-2">
@@ -2172,15 +2168,15 @@ function DrawDesignsSection({ chartData, chartType, handleUpdateDataset }: DrawD
             <button
                 type="button"
                 onClick={() => setIsOpen(!isOpen)}
-                className="w-full flex items-center gap-2 p-3 bg-blue-50 rounded-lg border border-blue-100 hover:bg-blue-100 transition-colors"
+                className="w-full flex items-center gap-2 px-3 py-2.5 bg-violet-50/55 rounded-xl border border-violet-200/70 hover:bg-violet-50 transition-colors cursor-pointer"
             >
-                <Brush className="h-4 w-4 text-blue-900" />
-                <span className="text-sm font-semibold text-blue-900 flex-1 text-left">Draw Designs on Slices</span>
+                <Brush className="h-4 w-4 text-[#7B4CE8]" />
+                <span className="text-xs font-semibold text-slate-800 flex-1 text-left">Draw Designs on Slices</span>
                 <span
                     className="relative group"
                     onClick={(e) => e.stopPropagation()}
                 >
-                    <Info className="h-3.5 w-3.5 text-blue-400 hover:text-blue-700 transition-colors" />
+                    <Info className="h-3.5 w-3.5 text-[#7B4CE8]/65 hover:text-[#7B4CE8] transition-colors" />
                     <span className="absolute right-0 top-5 z-50 hidden group-hover:block w-48 p-2 text-xs text-white bg-gray-800 rounded-lg shadow-lg">
                         {isGroupedMode
                             ? 'Pattern applies to the entire selected dataset in grouped mode.'
@@ -2189,7 +2185,7 @@ function DrawDesignsSection({ chartData, chartType, handleUpdateDataset }: DrawD
                             : 'Select a slice and apply a decorative pattern overlay.'}
                     </span>
                 </span>
-                <ChevronDown className={`h-4 w-4 text-blue-900 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+                <ChevronDown className={`h-4 w-4 text-slate-500 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
             </button>
 
             {isOpen && (

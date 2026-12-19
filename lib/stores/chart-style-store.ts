@@ -340,22 +340,50 @@ export const useChartStyleStore = create<ChartStyleStore>()(
         console.info(`[ChartStyleStore] Compatibility warnings for "${preset.name}":`, warnings)
       }
 
+      // Check if currently in Template Mode so chart zone dimensions & transparent canvas stay intact
+      let inTemplateMode = false
+      try {
+        const { useTemplateStore } = require('@/lib/template-store')
+        inTemplateMode = useTemplateStore.getState().editorMode === 'template'
+      } catch {}
+
       // Get the active config (resolves per-dataset or per-group overrides)
       const activeConfig = chartState.getActiveChartConfig ? chartState.getActiveChartConfig() : chartState.chartConfig
 
-      // If applyDimensions is not explicitly passed as false, and target or preset dimensions exist, apply them!
-      const shouldApplyDimensions = targetDimensions
-        ? true
-        : applyDimensions !== undefined
-          ? applyDimensions
-          : !!(preset.dimensions?.width && preset.dimensions?.height)
+      // If applyDimensions is not explicitly passed as false, and target or preset dimensions exist, apply them! (Skipped in Template Mode)
+      const shouldApplyDimensions = inTemplateMode
+        ? false
+        : targetDimensions
+          ? true
+          : applyDimensions !== undefined
+            ? applyDimensions
+            : !!(preset.dimensions?.width && preset.dimensions?.height)
 
       // Apply the preset (dynamically translated if targetDimensions differs or chart dimensions are kept)
       const result = applyPresetToChart(preset, chartState.chartData, activeConfig, {
         applyDimensions: shouldApplyDimensions,
-        targetDimensions: targetDimensions ?? undefined,
-        translateToTarget: true,
+        targetDimensions: inTemplateMode ? undefined : (targetDimensions ?? undefined),
+        translateToTarget: !inTemplateMode,
       })
+
+      if (inTemplateMode && result.chartConfig) {
+        const cfg = { ...(result.chartConfig as any) }
+        delete cfg.width
+        delete cfg.height
+        delete cfg.manualDimensions
+        delete cfg.dynamicDimension
+        delete cfg.templateDimensions
+        delete cfg.originalDimensions
+        cfg.responsive = true
+        cfg.decorationShapes = []
+        cfg.background = {
+          ...(cfg.background || {}),
+          type: 'transparent',
+          color: 'transparent',
+          opacity: 100,
+        }
+        result.chartConfig = cfg
+      }
 
       // Undo is handled automatically by zundo when setFullChart updates the store
       // Apply via setFullChart with history preserved so user can undo/redo styles

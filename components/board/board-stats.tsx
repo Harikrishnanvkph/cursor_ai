@@ -74,10 +74,10 @@ export function BoardStats({
               className={cn(
                 "text-[10px] font-bold px-2 py-0.5 rounded-md uppercase tracking-wider leading-tight shrink-0",
                 isPro
-                  ? "bg-indigo-600 text-white"
+                  ? "bg-[#7B4CE8] text-white"
                   : isLite
-                  ? "bg-indigo-50 text-indigo-700 border border-indigo-200"
-                  : "bg-slate-100 text-slate-700 border border-slate-200"
+                  ? "bg-violet-50 text-[#7B4CE8]"
+                  : "bg-slate-100 text-slate-700"
               )}
             >
               {isPro ? "Pro Plan" : isLite ? "Lite Plan" : "Free Plan"}
@@ -86,7 +86,7 @@ export function BoardStats({
           <button
             type="button"
             onClick={handleOpenUpgrade}
-            className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-indigo-600 hover:text-indigo-700 hover:underline cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#7B4CE8] hover:text-[#5E35B8] hover:underline cursor-pointer whitespace-nowrap"
           >
             <span>+ Buy Credits</span>
             <ArrowUpRight className="w-3 h-3 shrink-0" />
@@ -99,7 +99,7 @@ export function BoardStats({
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="flex items-center gap-1.5 font-medium text-slate-700 truncate">
-                <Cloud className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                <Cloud className="w-3.5 h-3.5 text-[#7B4CE8] shrink-0" />
                 <span className="truncate">Cloud Storage</span>
               </span>
               <span
@@ -118,12 +118,12 @@ export function BoardStats({
             <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
               <div
                 className={cn(
-                  "h-full rounded-full transition-all duration-300",
+                  "h-full rounded-full transition-[width] duration-300",
                   storagePct >= 100
                     ? "bg-rose-500"
                     : storagePct >= 80
                     ? "bg-amber-500"
-                    : "bg-indigo-600"
+                    : "bg-[#7B4CE8]"
                 )}
                 style={{ width: `${Math.min(100, Math.max(storagePct, savedCount > 0 ? 4 : 0))}%` }}
               />
@@ -134,7 +134,7 @@ export function BoardStats({
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="flex items-center gap-1.5 font-medium text-slate-700 truncate">
-                <Zap className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                <Zap className="w-3.5 h-3.5 text-[#7B4CE8] shrink-0" />
                 <span className="truncate">AI Credits</span>
               </span>
               <span
@@ -153,12 +153,12 @@ export function BoardStats({
             <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
               <div
                 className={cn(
-                  "h-full rounded-full transition-all duration-300",
+                  "h-full rounded-full transition-[width] duration-300",
                   isOutOfCredits
                     ? "bg-rose-500"
                     : isLowCredits
                     ? "bg-amber-500"
-                    : "bg-emerald-600"
+                    : "bg-[#7B4CE8]"
                 )}
                 style={{ width: `${Math.min(100, Math.max(creditsPct, aiCreditsRemaining > 0 ? 4 : 0))}%` }}
               />

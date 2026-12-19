@@ -78,15 +78,15 @@ export function GeneralTab({ axis, config, chartType, updateConfig, updateNested
                 className={
                     isModern
                         ? MODERN_PANEL_UI.sectionBanner
-                        : "flex items-center justify-between p-3.5 rounded-xl border border-blue-200/70 bg-gradient-to-r from-blue-50/70 to-indigo-50/40 shadow-2xs"
+                        : "flex items-center justify-between p-3.5 rounded-xl border border-slate-200/70 bg-slate-50/70"
                 }
             >
                 <div className="flex flex-col">
-                    <Label className={isModern ? "text-xs font-semibold text-slate-800" : "text-xs font-semibold text-blue-950"}>
+                    <Label className={isModern ? "text-xs font-semibold text-slate-800" : "text-xs font-semibold text-slate-800"}>
                         Show {axis === 'y1' ? 'Right Y-Axis (Y2)' : `${axis.toUpperCase()}-Axis`}
                     </Label>
                     {axis === 'y1' && (
-                        <span className={isModern ? "text-[11px] text-slate-500" : "text-[11px] text-blue-600/80"}>
+                        <span className={isModern ? "text-[11px] text-slate-500" : "text-[11px] text-slate-500"}>
                             {datasets.length < 2
                                 ? 'Requires at least 2 datasets'
                                 : y1Datasets.length > 0
@@ -123,7 +123,7 @@ export function GeneralTab({ axis, config, chartType, updateConfig, updateNested
                             updateConfig('display', checked);
                         }
                     }}
-                    className="data-[state=checked]:bg-blue-600"
+                    className="data-[state=checked]:bg-[#7B4CE8]"
                 />
             </div>
 
@@ -239,14 +239,14 @@ export function GeneralTab({ axis, config, chartType, updateConfig, updateNested
                             onClick={() => setTitleDropdownOpen(!titleDropdownOpen)}
                         >
                             <div className="flex items-center gap-2">
-                                <span className="w-2 h-2 bg-blue-600 rounded-full" />
+                                <span className="w-1.5 h-1.5 bg-[#7B4CE8] rounded-full" />
                                 <h3 className="text-xs font-semibold text-slate-800">Title</h3>
                             </div>
                             <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
                                 <Switch
                                     checked={config?.title?.display !== false}
                                     onCheckedChange={(checked) => updateConfig('title.display', checked)}
-                                    className="data-[state=checked]:bg-blue-600"
+                                    className="data-[state=checked]:bg-[#7B4CE8]"
                                 />
                                 <button
                                     type="button"
@@ -328,14 +328,14 @@ export function GeneralTab({ axis, config, chartType, updateConfig, updateNested
                             onClick={() => setLabelAppearanceDropdownOpen(!labelAppearanceDropdownOpen)}
                         >
                             <div className="flex items-center gap-2">
-                                <span className="w-2 h-2 bg-blue-600 rounded-full" />
+                                <span className="w-1.5 h-1.5 bg-[#7B4CE8] rounded-full" />
                                 <h3 className="text-xs font-semibold text-slate-800">Label Appearance</h3>
                             </div>
                             <div className="ml-auto flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
                                 <Switch
                                     checked={config?.ticks?.display !== false}
                                     onCheckedChange={(checked) => updateConfig('ticks.display', checked)}
-                                    className="data-[state=checked]:bg-blue-600"
+                                    className="data-[state=checked]:bg-[#7B4CE8]"
                                 />
                                 <button
                                     type="button"
@@ -418,7 +418,7 @@ export function GeneralTab({ axis, config, chartType, updateConfig, updateNested
                             onClick={() => setGridAppearanceDropdownOpen(!gridAppearanceDropdownOpen)}
                         >
                             <div className="flex items-center gap-2">
-                                <span className="w-2 h-2 bg-blue-600 rounded-full" />
+                                <span className="w-1.5 h-1.5 bg-[#7B4CE8] rounded-full" />
                                 <h3 className="text-xs font-semibold text-slate-800">Line Appearance</h3>
                             </div>
                             <button
@@ -445,7 +445,7 @@ export function GeneralTab({ axis, config, chartType, updateConfig, updateNested
                                             checked={config?.border?.display !== false}
                                             onCheckedChange={(checked) => updateConfig('border.display', checked)}
                                             size="sm"
-                        className="data-[state=checked]:bg-blue-600"
+                        className="data-[state=checked]:bg-[#7B4CE8]"
                                             aria-label="Toggle Axis Line"
                                         />
                                     </div>
@@ -456,7 +456,7 @@ export function GeneralTab({ axis, config, chartType, updateConfig, updateNested
                                             checked={config?.grid?.drawOnChartArea !== false}
                                             onCheckedChange={(checked) => updateConfig('grid.drawOnChartArea', checked)}
                                             size="sm"
-                        className="data-[state=checked]:bg-blue-600"
+                        className="data-[state=checked]:bg-[#7B4CE8]"
                                             aria-label="Toggle Grid Line"
                                         />
                                     </div>

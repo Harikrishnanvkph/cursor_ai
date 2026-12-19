@@ -389,7 +389,7 @@ export function PointsColorsTab({ onGoToStyling }: PointsColorsTabProps) {
             onClick={onGoToStyling}
             className={cn(
               "h-8 px-3.5 text-xs font-semibold text-white rounded-lg shadow-xs cursor-pointer flex items-center gap-1.5",
-              isModern ? "bg-indigo-600 hover:bg-indigo-700" : "bg-blue-600 hover:bg-blue-700"
+              isModern ? "bg-[#7B4CE8] hover:bg-[#6A3CD8]" : "bg-blue-600 hover:bg-blue-700"
             )}
           >
             <span>Go to Styling</span>
@@ -648,7 +648,7 @@ export function PointsColorsTab({ onGoToStyling }: PointsColorsTabProps) {
 
   // ──────────────────── Render Helpers ────────────────────
 
-  const accentDotClass = isModern ? "bg-indigo-600" : "bg-blue-600"
+  const accentDotClass = isModern ? "bg-[#7B4CE8]" : "bg-blue-600"
   const cardWrapperClass = "p-2.5 bg-slate-50/60 rounded-xl border border-slate-200/80"
 
   const singleSliceLabels: string[] =
@@ -816,7 +816,7 @@ export function PointsColorsTab({ onGoToStyling }: PointsColorsTabProps) {
                     onClick={() => setShowAllColorRows((prev) => !prev)}
                     className={cn(
                       "w-full py-1.5 text-[11px] font-medium rounded-lg border border-slate-200 bg-white hover:bg-slate-50 cursor-pointer",
-                      isModern ? "text-indigo-600" : "text-blue-600"
+                      isModern ? "text-[#7B4CE8]" : "text-blue-600"
                     )}
                   >
                     {showAllColorRows
@@ -866,7 +866,7 @@ export function PointsColorsTab({ onGoToStyling }: PointsColorsTabProps) {
                   disabled={isNoDataset}
                   className={cn(
                     "h-8 px-3 text-xs text-white shrink-0 cursor-pointer",
-                    isModern ? "bg-indigo-600 hover:bg-indigo-700" : "bg-blue-600 hover:bg-blue-700"
+                    isModern ? "bg-[#7B4CE8] hover:bg-[#6A3CD8]" : "bg-blue-600 hover:bg-blue-700"
                   )}
                   onClick={() => handleSingleModeApplyToAll(globalColor)}
                 >
@@ -957,7 +957,7 @@ export function PointsColorsTab({ onGoToStyling }: PointsColorsTabProps) {
                       onClick={() => setShowAllColorRows((prev) => !prev)}
                       className={cn(
                         "w-full py-1.5 text-[11px] font-medium rounded-lg border border-slate-200 bg-white hover:bg-slate-50 cursor-pointer",
-                        isModern ? "text-indigo-600" : "text-blue-600"
+                        isModern ? "text-[#7B4CE8]" : "text-blue-600"
                       )}
                     >
                       {showAllColorRows

@@ -21,6 +21,7 @@ import {
   Type,
   BarChart3,
   LayoutGrid,
+  ArrowLeft,
   ArrowLeftRight,
   Palette,
   SquareDashed,
@@ -58,7 +59,7 @@ const CHART_TABS = [
 ]
 
 // ═══════════════════════════════════════════
-// Template/Format Mode Tabs (NEW)
+// Template/Format Mode Tabs (Level 1)
 // ═══════════════════════════════════════════
 const TEMPLATE_TABS = [
   { id: "tpl_templates", label: "Template", icon: FileText },
@@ -69,15 +70,27 @@ const TEMPLATE_TABS = [
   { id: "tpl_background", label: "Bg", icon: SquareDashed },
 ]
 
-// Export for use in editor/page.tsx
-export { CHART_TABS, TEMPLATE_TABS }
+// ═══════════════════════════════════════════
+// Template Chart Inspector Tabs (Level 2 — stays in Template Mode)
+// ═══════════════════════════════════════════
+const TEMPLATE_CHART_TABS = [
+  { id: "tpl_chart_general", label: "General", icon: AlignEndHorizontal },
+  { id: "tpl_chart_data", label: "Data", icon: Database },
+  { id: "tpl_chart_points", label: "Points", icon: CircleDot },
+  { id: "tpl_chart_styling", label: "Style", icon: Palette },
+  { id: "tpl_chart_axes", label: "Axes", icon: Grid },
+  { id: "tpl_chart_advanced", label: "More", icon: SlidersHorizontal },
+]
 
-export function getVisibleTemplateTabs(selectedFormatId: string | null) {
-  return TEMPLATE_TABS
+// Export for use in editor/page.tsx
+export { CHART_TABS, TEMPLATE_TABS, TEMPLATE_CHART_TABS }
+
+export function getVisibleTemplateTabs(_selectedFormatId: string | null, templateSidebarView: 'template' | 'chart' = 'template') {
+  return templateSidebarView === 'chart' ? TEMPLATE_CHART_TABS : TEMPLATE_TABS
 }
 
 export function Sidebar({ activeTab, onTabChange, onToggleLeftSidebar, isLeftSidebarCollapsed }: SidebarProps) {
-  const { sidebarView, setSidebarView } = useEditorSidebarContext()
+  const { sidebarView, setSidebarView, templateSidebarView, openTemplateChartInspector, exitTemplateChartInspector } = useEditorSidebarContext()
   const {
     chartMode,
     chartData,
@@ -116,7 +129,7 @@ export function Sidebar({ activeTab, onTabChange, onToggleLeftSidebar, isLeftSid
 
   // Filter and order template tabs dynamically, or use default chart tabs
   const visibleTabs = isTemplateMode
-    ? getVisibleTemplateTabs(selectedFormatId)
+    ? getVisibleTemplateTabs(selectedFormatId, templateSidebarView)
     : CHART_TABS
 
   const handleBackToChart = () => {
@@ -244,12 +257,30 @@ export function Sidebar({ activeTab, onTabChange, onToggleLeftSidebar, isLeftSid
           )}
 
           <nav className="space-y-1 flex-1 overflow-y-auto">
+            {isTemplateMode && templateSidebarView === 'chart' && (
+              <button
+                type="button"
+                onClick={() => {
+                  exitTemplateChartInspector('tpl_templates')
+                  onTabChange('tpl_templates')
+                }}
+                className="w-full flex items-center gap-2 px-3 py-2 mb-2 rounded-lg text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
+                <span>Back to Template</span>
+              </button>
+            )}
             {visibleTabs.map((tab) => {
               const Icon = tab.icon
               return (
                 <button
                   key={tab.id}
                   onClick={() => {
+                    if (isTemplateMode && tab.id === 'tpl_chart_zone') {
+                      openTemplateChartInspector('tpl_chart_data')
+                      onTabChange('tpl_chart_data')
+                      return
+                    }
                     if (tab.id === 'templates') {
                       useTemplateStore.getState().requestTemplateTransition(() => {
                         const templateStore = useTemplateStore.getState()
@@ -277,19 +308,6 @@ export function Sidebar({ activeTab, onTabChange, onToggleLeftSidebar, isLeftSid
               )
             })}
           </nav>
-
-          {/* Back to Chart button (only in template mode) */}
-          {isTemplateMode && (
-            <div className="pt-2 border-t border-gray-100 mt-2 flex-shrink-0">
-              <button
-                onClick={handleBackToChart}
-                className="w-full flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm font-medium text-blue-600 hover:bg-blue-50 border border-transparent hover:border-blue-200 transition-all duration-200"
-              >
-                <ArrowLeftRight className="h-4 w-4" />
-                <span>Back to Chart Editor</span>
-              </button>
-            </div>
-          )}
         </>
       ) : (
         /* ── Recents / History Inlined View ── */

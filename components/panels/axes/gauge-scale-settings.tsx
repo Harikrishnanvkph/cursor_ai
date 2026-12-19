@@ -3,8 +3,9 @@
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
-import { Card, CardContent } from "@/components/ui/card"
 import { NumberFormattingSection } from "./number-formatting-section"
+import { cn } from "@/lib/utils"
+import { ChevronDown } from "lucide-react"
 import { useState } from "react"
 
 interface GaugeScaleSettingsProps {
@@ -21,7 +22,7 @@ export function GaugeScaleSettings({ options, onUpdate }: GaugeScaleSettingsProp
     const showZeroMarker = gaugePlugin.showZeroMarker !== false
 
     return (
-        <div className="space-y-4">
+        <div className="space-y-3">
             {/* Number & Value Formatting Section */}
             <NumberFormattingSection
                 value={options?.numberFormat || gaugePlugin.numberFormat}
@@ -34,36 +35,26 @@ export function GaugeScaleSettings({ options, onUpdate }: GaugeScaleSettingsProp
             />
 
             {/* Gauge Scale Range (Min / Max) */}
-            <div className="space-y-0">
+            <div className="rounded-xl border border-slate-200/70 bg-white overflow-hidden">
                 <div
-                    className="flex items-center gap-2 py-2 px-2 border-b cursor-pointer hover:bg-gray-50 transition-colors rounded-t"
+                    className={cn(
+                        "flex items-center justify-between gap-2 px-3 py-2.5 cursor-pointer select-none transition-colors",
+                        rangeOpen ? "bg-slate-50/80 border-b border-slate-100" : "hover:bg-slate-50/70"
+                    )}
                     onClick={() => setRangeOpen(!rangeOpen)}
                 >
-                    <div className="w-2 h-2 bg-blue-600 rounded-full"></div>
-                    <h3 className="text-sm font-semibold text-gray-900 flex-1">Scale Limits & Markers</h3>
-                    <div className="ml-2 flex items-center gap-2">
-                        <svg
-                            xmlns="http://www.w3.org/2000/svg"
-                            width="16"
-                            height="16"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            className={`transform transition-transform ${rangeOpen ? 'rotate-180' : ''}`}
-                        >
-                            <path d="M6 9L12 15L18 9" />
-                        </svg>
+                    <div className="flex items-center gap-2">
+                        <span className="w-1.5 h-1.5 bg-[#7B4CE8] rounded-full shrink-0" />
+                        <h3 className="text-xs font-semibold text-slate-800">Scale Limits &amp; Markers</h3>
                     </div>
+                    <ChevronDown className={cn("w-4 h-4 text-slate-400 transition-transform duration-150 shrink-0", rangeOpen && "rotate-180")} />
                 </div>
 
                 {rangeOpen && (
-                    <div className="bg-blue-50 rounded-b-lg border-x border-b border-blue-100 p-3 space-y-3">
-                        <div className="grid grid-cols-2 gap-3">
+                    <div className="p-3 space-y-3 bg-white">
+                        <div className="grid grid-cols-2 gap-2.5 items-end">
                             <div className="space-y-1">
-                                <Label className="text-xs font-medium">Minimum Scale Value</Label>
+                                <Label className="text-xs font-medium text-slate-700 whitespace-nowrap">Min Value</Label>
                                 <Input
                                     type="text"
                                     value={minLabel}
@@ -73,7 +64,7 @@ export function GaugeScaleSettings({ options, onUpdate }: GaugeScaleSettingsProp
                                 />
                             </div>
                             <div className="space-y-1">
-                                <Label className="text-xs font-medium">Maximum Scale Value</Label>
+                                <Label className="text-xs font-medium text-slate-700 whitespace-nowrap">Max Value</Label>
                                 <Input
                                     type="text"
                                     value={maxLabel}
@@ -84,16 +75,16 @@ export function GaugeScaleSettings({ options, onUpdate }: GaugeScaleSettingsProp
                             </div>
                         </div>
 
-                        <div className="flex items-center justify-between pt-1 border-t border-blue-100">
-                            <div>
-                                <Label className="text-xs text-gray-700 font-medium">Show Zero Reference Marker</Label>
-                                <p className="text-[10px] text-gray-500">Displays 0 tick when range spans negative to positive</p>
+                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                            <div className="min-w-0">
+                                <Label className="text-xs text-slate-700 font-medium">Show Zero Reference Marker</Label>
+                                <p className="text-[10px] text-slate-500 leading-snug mt-0.5">Displays 0 tick when range spans negative to positive</p>
                             </div>
                             <Switch
                                 checked={showZeroMarker}
                                 onCheckedChange={(checked) => onUpdate('plugins.gauge.showZeroMarker', checked)}
                                 size="sm"
-                            className="data-[state=checked]:bg-blue-600"
+                                className="data-[state=checked]:bg-[#7B4CE8] shrink-0"
                             />
                         </div>
                     </div>
@@ -101,13 +92,11 @@ export function GaugeScaleSettings({ options, onUpdate }: GaugeScaleSettingsProp
             </div>
 
             {/* Helper callout */}
-            <Card className="border border-blue-100 bg-blue-50/50">
-                <CardContent className="p-3">
-                    <p className="text-xs text-gray-600">
-                        Needle styles, colors, and dial needle geometry can be further customized under the <strong className="text-blue-700">Appearance</strong> tab.
-                    </p>
-                </CardContent>
-            </Card>
+            <div className="rounded-xl border border-violet-200/70 bg-violet-50/50 p-3">
+                <p className="text-xs text-slate-600 leading-relaxed">
+                    Needle styles, colors, and dial needle geometry can be further customized under the <strong className="text-[#5E35B8]">Appearance</strong> tab.
+                </p>
+            </div>
         </div>
     )
 }

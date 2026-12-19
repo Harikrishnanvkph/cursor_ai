@@ -16,6 +16,22 @@ import { toast } from "sonner"
 import type { FormatBlueprintRow } from "@/lib/format-types"
 import { useIsModernPanel, MODERN_PANEL_UI } from "@/components/editor/modern-panel-context"
 import { cn } from "@/lib/utils"
+import { useTemplateStore } from "@/lib/template-store"
+import { useChartStore } from "@/lib/chart-store"
+import { applyChartContrastToConfig, isColorDark } from "@/lib/utils/template-chart-builder"
+
+function syncTemplateChartContrastForBg(bgColor: string | undefined) {
+  if (!bgColor) return
+  if (useTemplateStore.getState().editorMode !== 'template') return
+  const cs = useChartStore.getState() as any
+  if (!cs.chartData?.datasets?.length || typeof cs.updateChartConfig !== 'function') return
+  const activeCfg = typeof cs.getActiveChartConfig === 'function' ? cs.getActiveChartConfig() : cs.chartConfig
+  const dark = isColorDark(bgColor)
+  const textColor = dark ? '#f8fafc' : '#0f172a'
+  const gridColor = dark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.14)'
+  const updated = applyChartContrastToConfig(activeCfg, { textColor, gridColor })
+  cs.updateChartConfig(updated)
+}
 
 async function validateAndCompressBgImage(file: File, maxDim: number): Promise<string> {
   if (!validateImageFile(file, 10)) {
@@ -159,6 +175,10 @@ function FormatBackgroundEditor({ format }: { format: FormatBlueprintRow }) {
     if (bgZone?.id) {
       // Use the store's updateZoneStyle to update both formats[] AND selectedFormatSnapshot
       updateZoneStyle(bgZone.id, updates)
+      const effectiveColor = updates.color || updates.bgGradientColor1
+      if (effectiveColor) {
+        syncTemplateChartContrastForBg(effectiveColor)
+      }
     }
   }
 
@@ -410,6 +430,12 @@ function FormatZoneBackgroundEditor({ format, zone }: { format: FormatBlueprintR
   const handleUpdateZoneStyle = (updates: Record<string, any>) => {
     // Use the store's updateZoneStyle to update both formats[] AND selectedFormatSnapshot
     updateZoneStyle(zone.id, updates)
+    if (zone.type === 'chart') {
+      const effectiveColor = updates.backgroundColor || updates.bgColor || updates.bgGradientColor1
+      if (effectiveColor && updates.bgType !== 'transparent') {
+        syncTemplateChartContrastForBg(effectiveColor)
+      }
+    }
   }
 
   return (

@@ -155,28 +155,8 @@ export const useTemplateStore = create<TemplateStore>()(
       },
 
       requestTemplateTransition: (action) => {
-        const state = get()
-        if (state.showModeChangeConfirm) {
-          console.log('Store: requestTemplateTransition - Already confirming, return early')
-          return true
-        }
-        if (state.editorMode === 'chart') {
-          const showNotify = useSettingsStore.getState().showModeChangeNotification
-          const decoState = useDecorationStore.getState()
-          const hasChartDecorations =
-            (decoState.chartShapes?.length || 0) > 0 ||
-            (decoState.activeMode === 'chart' && (decoState.shapes?.length || 0) > 0)
-
-          console.log('Store: requestTemplateTransition intercept check - showNotify:', showNotify, 'hasChartDecorations:', hasChartDecorations, 'showModeChangeConfirm:', state.showModeChangeConfirm)
-          if (showNotify && hasChartDecorations) {
-            console.log('Store: requestTemplateTransition - Setting showModeChangeConfirm to true')
-            set({
-              showModeChangeConfirm: true,
-              pendingModeAction: action
-            })
-            return true
-          }
-        }
+        // Chart Mode and Template Mode now maintain isolated workspaces and decoration layers,
+        // so switching modes never destroys Chart Mode data or decorations.
         action()
         return false
       },
@@ -479,130 +459,89 @@ export const useTemplateStore = create<TemplateStore>()(
       setDimensionOverride: (dims) => set({ dimensionOverride: dims }),
 
       setEditorMode: (mode) => {
-        console.log('Store: setEditorMode called for:', mode)
         const state = get()
         if (mode === state.editorMode) {
-          console.log('Store: setEditorMode - Mode is already:', mode)
           return
         }
-
-        // Intercept: switching from chart to template mode (only if user actually has chart decorations to lose)
-        if (mode === 'template' && state.editorMode === 'chart') {
-          get().requestTemplateTransition(() => {
-            console.log('Store: Performing setEditorMode for:', mode)
-            get().performEditorModeChange(mode)
-          })
-          return
-        }
-
-        console.log('Store: setEditorMode - Performing mode change immediately')
         state.performEditorModeChange(mode)
       },
 
       performEditorModeChange: (mode) => {
-        let pendingChartConfigUpdate: any = null
+        const currentMode = get().editorMode
+        if (mode === currentMode) {
+          return
+        }
 
-        set((state) => {
-          if (mode === state.editorMode) {
-            return state
+        const { useTemplateWorkspaceStore } = require("../stores/template-workspace-store")
+
+        if (mode === 'template') {
+          // 1. Switch decoration layer to template first
+          useDecorationStore.getState().setActiveMode('template')
+
+          const state = get()
+          const activeTemplate = state.currentTemplate || state.templateInBackground || null
+
+          // Compute dimensionOverride from active format chartZone or legacy template
+          let nextDimOverride: { width: number; height: number } | null = null
+          const activeDraft = useTemplateWorkspaceStore.getState().getActiveDraft()
+          const formatStore = useFormatGalleryStore.getState()
+          const targetFormatId = activeDraft?.template.formatId || formatStore.selectedFormatId
+          const targetSnapshot = activeDraft?.template.customSnapshot || formatStore.selectedFormatSnapshot
+          const resolvedFormat =
+            targetSnapshot ||
+            (targetFormatId
+              ? [...formatStore.formats, ...(formatStore.userFormats || [])].find(f => f.id === targetFormatId)
+              : null)
+
+          if (resolvedFormat) {
+            const zones = (resolvedFormat.skeleton as any)?.zones || []
+            const chartZone = zones.find(
+              (z: any) => z.type === 'chart' || z.role === 'chart' || (z.id && String(z.id).startsWith('chart'))
+            )
+            if (chartZone?.position?.width && chartZone?.position?.height) {
+              nextDimOverride = { width: chartZone.position.width, height: chartZone.position.height }
+            }
+          } else if (activeTemplate?.chartArea) {
+            nextDimOverride = { width: activeTemplate.chartArea.width, height: activeTemplate.chartArea.height }
           }
 
-          const chartStore = useChartStore.getState()
-          const chartConfig = chartStore.chartConfig as any
-
-          const captureDimensions = (): ChartDimensionState => ({
-            manualDimensions: chartConfig.manualDimensions,
-            responsive: chartConfig.responsive,
-            dynamicDimension: chartConfig.dynamicDimension,
-            width: chartConfig.width,
-            height: chartConfig.height,
-            maintainAspectRatio: chartConfig.maintainAspectRatio
+          set({
+            editorMode: 'template',
+            generateMode: 'format',
+            ...(activeTemplate ? { currentTemplate: activeTemplate, templateInBackground: activeTemplate } : {}),
+            dimensionOverride: nextDimOverride,
           })
 
-          if (mode === 'template') {
-            const activeTemplate =
-              state.currentTemplate ||
-              state.templateInBackground ||
-              null
+          // 2. Mount active template draft onto live canvas (parks standalone Chart Mode safely)
+          useTemplateWorkspaceStore.getState().mountActiveDraftToLiveCanvas()
 
-            if (!activeTemplate) {
-              return { editorMode: mode }
-            }
+          // 3. Sync /aichat thread if active
+          try {
+            const { useChatStore } = require("../chat-store")
+            useChatStore.getState().syncChatThreadForMode?.('template')
+          } catch {}
+          return
+        }
 
-            const dimensionBackup = state.chartDimensionBackup || captureDimensions()
+        if (mode === 'chart') {
+          // 1. Flush any unsaved canvas edits into the active Template Draft BEFORE switching
+          useTemplateWorkspaceStore.getState().flushLiveCanvasToActiveDraft()
 
-            // NO LONGER mutates chart store's chartConfig.
-            // Instead, set dimensionOverride — the rendering layer reads this.
-            return {
-              editorMode: mode,
-              currentTemplate: activeTemplate,
-              templateInBackground: activeTemplate,
-              chartDimensionBackup: dimensionBackup,
-              dimensionOverride: {
-                width: activeTemplate.chartArea.width,
-                height: activeTemplate.chartArea.height
-              }
-            }
-          }
+          // 2. Restore standalone Chart Mode workspace (leaves Template Drafts untouched, never mutates Chart dimensions)
+          useChartStore.getState().exitTemplateWorkspace()
+          useDecorationStore.getState().setActiveMode('chart')
 
-          if (mode === 'chart') {
-            // When switching back to chart mode from template mode,
-            // the chart inherits the exact width and height of the chart zone
-            // inside the active template or format layout.
-            let targetW: number | null = null
-            let targetH: number | null = null
+          set((state) => ({
+            editorMode: 'chart',
+            templateInBackground: state.currentTemplate,
+            dimensionOverride: null,
+          }))
 
-            // 1. Check format layout store
-            const formatStore = useFormatGalleryStore.getState()
-            const selectedFormatId = formatStore.selectedFormatId
-            if (selectedFormatId) {
-              const formatSnapshot = formatStore.selectedFormatSnapshot
-              const format = formatSnapshot || [...formatStore.formats, ...(formatStore.userFormats || [])].find(f => f.id === selectedFormatId)
-              if (format) {
-                const zones = format.skeleton?.zones || (format as any).zones || []
-                const chartZone = zones.find((z: any) => z.type === 'chart' || z.role === 'chart' || (z.id && String(z.id).startsWith('chart')))
-                if (chartZone?.position?.width && chartZone?.position?.height) {
-                  targetW = chartZone.position.width
-                  targetH = chartZone.position.height
-                }
-              }
-            }
-
-            // 2. Check template layout store
-            const activeTemplate = state.currentTemplate || state.templateInBackground
-            if (!targetW && activeTemplate?.chartArea) {
-              targetW = activeTemplate.chartArea.width
-              targetH = activeTemplate.chartArea.height
-            }
-
-            if (targetW && targetH) {
-              pendingChartConfigUpdate = {
-                ...chartConfig,
-                templateDimensions: true,
-                originalDimensions: false,
-                manualDimensions: true,
-                responsive: false,
-                dynamicDimension: false,
-                width: `${targetW}px`,
-                height: `${targetH}px`
-              }
-            }
-
-            return {
-              editorMode: mode,
-              templateInBackground: state.currentTemplate,
-              currentTemplate: state.currentTemplate,
-              chartDimensionBackup: state.chartDimensionBackup,
-              dimensionOverride: null // Clear the override
-            }
-          }
-
-          return { editorMode: mode }
-        })
-
-        // Apply side-effect to sibling store outside set() updater
-        if (pendingChartConfigUpdate) {
-          useChartStore.getState().updateChartConfig(pendingChartConfigUpdate)
+          // 3. Sync /aichat thread if active
+          try {
+            const { useChatStore } = require("../chat-store")
+            useChatStore.getState().syncChatThreadForMode?.('chart')
+          } catch {}
         }
       },
 

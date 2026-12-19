@@ -12,6 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 
 import { ResponsiveAnimationsPanel } from "@/components/panels/responsive-animations-panel"
 import { DatasetsSlicesPanel } from "@/components/panels/datasets-slices-panel"
+import { TemplateDataPanel } from "@/components/panels/template-panels/template-data-panel"
 import { TemplateListTab } from "@/components/panels/template-settings/template-list-tab"
 import { FileText, Layout, BarChart3, Edit3, Cloud, Sparkles, LayoutGrid, Palette } from "lucide-react"
 import { useFormatGalleryStore, ensureDefaultFormatSelected } from "@/lib/stores/format-gallery-store"
@@ -116,9 +117,9 @@ export function ConfigSidebar({ variant = "default" }: { variant?: "default" | "
                 <button
                   onClick={() => openGallery()}
                   className={cn(
-                    "flex-1 min-w-0 flex items-center justify-center gap-1.5 text-xs font-medium rounded-lg transition-all shadow-sm cursor-pointer",
+                    "flex-1 min-w-0 flex items-center justify-center gap-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer",
                     isModern
-                      ? "h-8 px-2.5 text-indigo-700 bg-indigo-50/80 hover:bg-indigo-100/80 border border-indigo-200/80"
+                      ? "h-8 px-2.5 text-[#7B4CE8] bg-violet-50 hover:bg-violet-100/70"
                       : "px-2 py-1.5 text-blue-600 bg-blue-50 hover:bg-blue-100 border border-blue-200"
                   )}
                   title="Formats"
@@ -132,9 +133,9 @@ export function ConfigSidebar({ variant = "default" }: { variant?: "default" | "
                 <button
                   onClick={() => openStyleGallery(chartType)}
                   className={cn(
-                    "flex-1 min-w-0 flex items-center justify-center gap-1.5 text-xs font-medium rounded-lg transition-all shadow-sm cursor-pointer",
+                    "flex-1 min-w-0 flex items-center justify-center gap-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer",
                     isModern
-                      ? "h-8 px-2.5 text-violet-700 bg-violet-50/80 hover:bg-violet-100/80 border border-violet-200/80"
+                      ? "h-8 px-2.5 text-[#7B4CE8] bg-violet-50 hover:bg-violet-100/70"
                       : "px-2 py-1.5 text-violet-600 bg-violet-50 hover:bg-violet-100 border border-violet-200"
                   )}
                   title="Chart Styles"
@@ -150,7 +151,7 @@ export function ConfigSidebar({ variant = "default" }: { variant?: "default" | "
             className={cn(
               "grid w-full grid-cols-3 gap-1 h-auto",
               isModern
-                ? "p-[3px] bg-slate-100/90 rounded-lg border border-slate-200/70"
+                ? "p-[3px] bg-slate-100/90 rounded-lg"
                 : "p-1 bg-gray-100 rounded-lg"
             )}
           >
@@ -203,7 +204,7 @@ export function ConfigSidebar({ variant = "default" }: { variant?: "default" | "
                 className={cn(
                   "flex items-center gap-0 flex-shrink-0",
                   isModern
-                    ? "h-8 p-[3px] bg-slate-100/90 rounded-lg border border-slate-200/70"
+                    ? "h-8 p-[3px] bg-slate-100/90 rounded-lg"
                     : "bg-gray-100 rounded-full p-[2px] border border-gray-200"
                 )}
               >
@@ -222,14 +223,8 @@ export function ConfigSidebar({ variant = "default" }: { variant?: "default" | "
                 >Chart</button>
                 <button
                   onClick={() => {
-                    useTemplateStore.getState().requestTemplateTransition(() => {
-                      if (!useFormatGalleryStore.getState().selectedFormatId) {
-                        ensureDefaultFormatSelected(chartType || 'bar')
-                        setActiveSidebarTab('templates')
-                      }
-                      useTemplateStore.getState().setGenerateMode('format')
-                      useTemplateStore.getState().performEditorModeChange('template')
-                    })
+                    useTemplateStore.getState().setGenerateMode('format')
+                    useTemplateStore.getState().performEditorModeChange('template')
                   }}
                   className={
                     isModern
@@ -320,13 +315,17 @@ export function ConfigSidebar({ variant = "default" }: { variant?: "default" | "
             </div>
 
             {/* Responsive Animations Panel */}
-            <ResponsiveAnimationsPanel />
+            <ResponsiveAnimationsPanel hideDimensions={editorMode === 'template'} />
           </div>
           )}
 
           {visitedTabs.has('datasets') && (
           <div className={`mt-3 ${activeSidebarTab === 'datasets' ? 'block' : 'hidden'}`}>
-            <DatasetsSlicesPanel showAppearanceTabs={true} />
+            {editorMode === 'template' ? (
+              <TemplateDataPanel />
+            ) : (
+              <DatasetsSlicesPanel showAppearanceTabs={true} />
+            )}
           </div>
           )}
 

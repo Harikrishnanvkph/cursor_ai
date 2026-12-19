@@ -278,9 +278,9 @@ export function GeneralTab({
             {chartMode === 'grouped' && (
                 <div className="flex items-center justify-between gap-2 bg-slate-50/80 px-3 py-2.5 border-b border-slate-200/70 min-w-0">
                     <div className="flex items-center gap-2 min-w-0">
-                        <span className="w-2 h-2 rounded-full bg-blue-600 shrink-0"></span>
+                        <span className="w-2 h-2 rounded-full bg-[#7B4CE8] shrink-0"></span>
                         <Label className="text-xs font-semibold text-slate-800 tracking-tight whitespace-nowrap">Datasets</Label>
-                        <span className="text-[10px] bg-blue-50 text-blue-700 border border-blue-200/70 px-1.5 py-0.5 rounded-full font-semibold leading-none">
+                        <span className="text-[10px] bg-violet-50 text-[#5E35B8] border border-violet-200/70 px-1.5 py-0.5 rounded-full font-semibold leading-none">
                             {filteredDatasets.length}
                         </span>
                     </div>
@@ -292,7 +292,7 @@ export function GeneralTab({
                             setIsCreatingNew(false);
                             handleOpenAddDatasetModal();
                         }}
-                        className="h-7 px-2.5 text-[11px] gap-1 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg shadow-2xs transition-all active:scale-95 shrink-0 cursor-pointer"
+                        className="h-7 px-2.5 text-[11px] gap-1 bg-[#7B4CE8] hover:bg-[#6A3CD8] text-white font-medium rounded-lg shadow-2xs transition-colors active:scale-95 shrink-0 cursor-pointer"
                     >
                         <Plus className="h-3.5 w-3.5 shrink-0" />
                         Dataset
@@ -311,10 +311,10 @@ export function GeneralTab({
                                 handleFocusActiveDataset();
                             }}
                             title={`Jump to ${activeDatasetName}`}
-                            className="min-w-0 flex-1 flex items-center justify-end gap-1 text-[11px] font-semibold text-blue-600 hover:text-blue-700 cursor-pointer"
+                            className="min-w-0 flex-1 flex items-center justify-end gap-1 text-[11px] font-semibold text-[#7B4CE8] hover:text-[#5E35B8] cursor-pointer"
                         >
                             <span className="truncate">{activeDatasetName}</span>
-                            <ChevronRight className="h-3 w-3 shrink-0 text-blue-400" />
+                            <ChevronRight className="h-3 w-3 shrink-0 text-[#7B4CE8]/70" />
                         </button>
                     </div>
                 )}
@@ -348,16 +348,16 @@ export function GeneralTab({
                                             handleActiveDatasetChange(actualIndex);
                                         }
                                     }}
-                                    className={`group relative p-2.5 rounded-xl transition-all cursor-pointer border ${isActive
-                                        ? 'bg-blue-50/60 border-blue-300/90 shadow-2xs ring-1 ring-blue-500/15'
-                                        : 'bg-white border-slate-200/75 hover:border-slate-300 hover:shadow-2xs'
+                                    className={`group relative p-2.5 rounded-xl transition-colors cursor-pointer border ${isActive
+                                        ? 'bg-violet-50/45 border-violet-300/90'
+                                        : 'bg-white border-slate-200/75 hover:border-slate-300'
                                         }`}
                                 >
                                     <div className="flex items-center gap-2.5 min-w-0">
                                         {/* Chart Type Badge */}
                                         <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors ${isActive
-                                            ? 'bg-blue-600 text-white shadow-2xs'
-                                            : 'bg-slate-100 text-slate-500 group-hover:bg-blue-50 group-hover:text-blue-600'
+                                            ? 'bg-[#7B4CE8] text-white'
+                                            : 'bg-slate-100 text-slate-500 group-hover:bg-violet-50 group-hover:text-[#7B4CE8]'
                                             }`}>
                                             {renderDatasetTypeIcon(type)}
                                         </div>
@@ -391,7 +391,7 @@ export function GeneralTab({
                                                 variant="ghost"
                                                 size="icon"
                                                 title="Edit dataset"
-                                                className="h-7 w-7 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg cursor-pointer"
+                                                className="h-7 w-7 text-slate-400 hover:text-[#7B4CE8] hover:bg-violet-50 rounded-lg cursor-pointer"
                                                 onClick={(e) => {
                                                     e.stopPropagation()
                                                     clearPendingModalReset()
@@ -441,10 +441,10 @@ export function GeneralTab({
                                 <div
                                     key={group.id}
                                     onClick={() => handleActiveGroupChange(group.id)}
-                                    className={`group relative p-2.5 rounded-xl transition-all cursor-pointer border ${
+                                    className={`group relative p-2.5 rounded-xl transition-colors cursor-pointer border ${
                                         isSelected
-                                            ? 'bg-blue-50/60 border-blue-300/90 ring-1 ring-blue-500/15 shadow-2xs'
-                                            : 'bg-white border-slate-200/75 hover:border-slate-300 hover:shadow-2xs'
+                                            ? 'bg-violet-50/45 border-violet-300/90'
+                                            : 'bg-white border-slate-200/75 hover:border-slate-300'
                                     }`}
                                 >
                                     {/* Top row: Title + badges + actions */}
@@ -454,7 +454,7 @@ export function GeneralTab({
                                                 {group.name}
                                             </span>
                                             {isSelected && (
-                                                <span className="text-[9px] font-semibold bg-blue-600 text-white px-1.5 py-0.5 rounded-full shrink-0">
+                                                <span className="text-[9px] font-semibold bg-[#7B4CE8] text-white px-1.5 py-0.5 rounded-full shrink-0">
                                                     Active
                                                 </span>
                                             )}
@@ -469,7 +469,7 @@ export function GeneralTab({
                                             <Button
                                                 variant="ghost"
                                                 size="icon"
-                                                className="h-6 w-6 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg cursor-pointer"
+                                                className="h-6 w-6 text-slate-400 hover:text-[#7B4CE8] hover:bg-violet-50 rounded-lg cursor-pointer"
                                                 title="Edit group"
                                                 aria-label="Edit group"
                                                 onClick={(e) => {
@@ -543,7 +543,7 @@ export function GeneralTab({
                             setIsCreatingNew(true);
                             handleOpenAddDatasetModal();
                         }}
-                        className="h-8 px-2.5 text-xs gap-1.5 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg shadow-2xs transition-all active:scale-95 cursor-pointer"
+                        className="h-8 px-2.5 text-xs gap-1.5 bg-[#7B4CE8] hover:bg-[#6A3CD8] text-white font-medium rounded-lg shadow-2xs transition-colors active:scale-95 cursor-pointer"
                     >
                         <Plus className="h-3.5 w-3.5 shrink-0" />
                         Add
@@ -570,9 +570,9 @@ export function GeneralTab({
                     <button
                         type="button"
                         onClick={() => handleChartModeChange('single')}
-                        className={`flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg text-xs transition-all cursor-pointer ${
+                        className={`flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg text-xs transition-colors cursor-pointer ${
                             chartMode === 'single'
-                                ? 'bg-white text-blue-600 font-semibold shadow-xs ring-1 ring-slate-200/70'
+                                ? 'bg-white text-[#7B4CE8] font-semibold shadow-2xs'
                                 : 'text-slate-500 hover:text-slate-800 font-medium'
                         }`}
                     >
@@ -582,9 +582,9 @@ export function GeneralTab({
                     <button
                         type="button"
                         onClick={() => handleChartModeChange('grouped')}
-                        className={`flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg text-xs transition-all cursor-pointer ${
+                        className={`flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg text-xs transition-colors cursor-pointer ${
                             chartMode === 'grouped'
-                                ? 'bg-white text-blue-600 font-semibold shadow-xs ring-1 ring-slate-200/70'
+                                ? 'bg-white text-[#7B4CE8] font-semibold shadow-2xs'
                                 : 'text-slate-500 hover:text-slate-800 font-medium'
                         }`}
                     >
@@ -612,7 +612,7 @@ export function GeneralTab({
                             <span>Groups</span>
                             <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-semibold leading-none ${
                                 groupedTab === 'groups'
-                                    ? 'bg-blue-50 text-blue-700 border border-blue-200/60'
+                                    ? 'bg-violet-50 text-[#5E35B8] border border-violet-200/60'
                                     : 'bg-slate-200/80 text-slate-600'
                             }`}>
                                 {groups.length}
@@ -621,9 +621,9 @@ export function GeneralTab({
                         <button
                             type="button"
                             onClick={() => setGroupedTab('datasets')}
-                            className={`flex items-center justify-center gap-1.5 py-1.5 rounded-lg transition-all cursor-pointer ${
+                            className={`flex items-center justify-center gap-1.5 py-1.5 rounded-lg transition-colors cursor-pointer ${
                                 groupedTab === 'datasets'
-                                    ? 'bg-white text-blue-600 shadow-xs font-semibold ring-1 ring-slate-200/70'
+                                    ? 'bg-white text-[#7B4CE8] shadow-2xs font-semibold'
                                     : 'text-slate-500 hover:text-slate-900'
                             }`}
                         >
@@ -631,7 +631,7 @@ export function GeneralTab({
                             <span>Datasets</span>
                             <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-semibold leading-none ${
                                 groupedTab === 'datasets'
-                                    ? 'bg-blue-50 text-blue-700 border border-blue-200/60'
+                                    ? 'bg-violet-50 text-[#5E35B8] border border-violet-200/60'
                                     : 'bg-slate-200/80 text-slate-600'
                             }`}>
                                 {filteredDatasets.length}
@@ -661,7 +661,7 @@ export function GeneralTab({
                                                             if (e.key === 'Escape') setIsEditingGroupName(false);
                                                         }}
                                                         autoFocus
-                                                        className="h-6 px-2 text-xs font-semibold bg-white border border-blue-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 flex-1 min-w-0"
+                                                        className="h-6 px-2 text-xs font-semibold bg-white border border-violet-300 rounded-md focus:outline-none focus:ring-1 focus:ring-[#7B4CE8] flex-1 min-w-0"
                                                     />
                                                     <button
                                                         type="button"
@@ -691,13 +691,13 @@ export function GeneralTab({
                                                             setEditingGroupNameValue(activeGroup?.name || '');
                                                             setIsEditingGroupName(true);
                                                         }}
-                                                        className="p-1 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-md transition-colors cursor-pointer"
+                                                        className="p-1 text-slate-400 hover:text-[#7B4CE8] hover:bg-violet-50 rounded-md transition-colors cursor-pointer"
                                                         title="Rename group"
                                                     >
                                                         <Pencil className="h-3 w-3" />
                                                     </button>
                                                     {activeGroup?.category && (
-                                                        <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200/60 font-medium shrink-0">
+                                                        <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-violet-50 text-[#5E35B8] border border-violet-200/60 font-medium shrink-0">
                                                             {activeGroup.category === 'coordinate' ? 'Coordinate' : 'Categorical'}
                                                         </span>
                                                     )}
@@ -926,9 +926,6 @@ export function GeneralTab({
 
                     setShowAddDatasetModal(false)
                     scheduleModalReset()
-                    if (useTemplateStore.getState().editorMode === 'template') {
-                        useTemplateStore.getState().setEditorMode('chart')
-                    }
                 }}
                 title={
                     isEditModeModal

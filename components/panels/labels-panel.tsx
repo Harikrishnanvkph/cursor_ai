@@ -259,7 +259,7 @@ export function LabelsPanel({ mode = 'labels' }: LabelsPanelProps) {
                                             ]);
                                         }
                                     }}
-                                    className={isModern ? "data-[state=checked]:bg-indigo-600" : "data-[state=checked]:bg-blue-600"}
+                                    className={isModern ? "data-[state=checked]:bg-[#7B4CE8]" : "data-[state=checked]:bg-blue-600"}
                                 />
                             </div>
 

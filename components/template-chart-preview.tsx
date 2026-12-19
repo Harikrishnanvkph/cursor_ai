@@ -6,6 +6,8 @@ import React, { useRef, useState, useEffect } from "react"
 import { useStore } from "zustand"
 import { useShallow } from "zustand/react/shallow"
 import { useTemplateStore } from "@/lib/template-store"
+import { useTemplateWorkspaceStore } from "@/lib/stores/template-workspace-store"
+import { TemplateWelcomeScreen } from "@/components/template-welcome-screen"
 import { useChartStore } from "@/lib/chart-store"
 import { useChartActions } from "@/lib/hooks/use-chart-actions"
 import { useChatStore } from "@/lib/chat-store"
@@ -141,6 +143,7 @@ export function TemplateChartPreview({
     selectedFormatSnapshot: s.selectedFormatSnapshot,
     loadFormats: s.loadFormats,
   })))
+  const activeDraftId = useTemplateWorkspaceStore(s => s.activeDraftId)
 
   // Hydrate format blueprints after page refresh:
   // The persisted snapshot is the primary source, but we also need the full format
@@ -182,6 +185,46 @@ export function TemplateChartPreview({
       useFormatGalleryStore.getState().setContentPackage(effectiveContentPackage)
     }
   }, [contentPackage, effectiveContentPackage])
+
+  // Live refresh unedited Content Bank fields whenever active draft's chart data changes
+  const lastDataSigRef = useRef<{ draftId: string | null; sig: string }>({ draftId: null, sig: '' })
+  React.useEffect(() => {
+    if (editorMode !== 'template' || !hasData) return
+    const sig = `${chartType}|${JSON.stringify(chartData?.labels || [])}|${JSON.stringify(
+      (chartData?.datasets || []).map((d: any) => [d.label, d.data])
+    )}`
+
+    // When switching drafts or initializing first load, record signature without clobbering hydrated package
+    if (lastDataSigRef.current.draftId !== activeDraftId || !lastDataSigRef.current.sig) {
+      lastDataSigRef.current = { draftId: activeDraftId, sig }
+      return
+    }
+    if (lastDataSigRef.current.sig === sig) return
+    lastDataSigRef.current = { draftId: activeDraftId, sig }
+
+    try {
+      const currentPkg = useFormatGalleryStore.getState().contentPackage
+      const refreshed = extractContentFromChartData(chartType, chartData as any, chartConfig)
+      if (!refreshed) return
+      const editedRoles = currentPkg?.editedRoles || {}
+      const merged = {
+        ...refreshed,
+        title: editedRoles.title && currentPkg?.title ? currentPkg.title : refreshed.title,
+        titles: editedRoles.title && currentPkg?.titles ? currentPkg.titles : refreshed.titles,
+        subtitle: editedRoles.subtitle && currentPkg?.subtitle ? currentPkg.subtitle : refreshed.subtitle,
+        subtitles: editedRoles.subtitle && currentPkg?.subtitles ? currentPkg.subtitles : refreshed.subtitles,
+        body: editedRoles.body && currentPkg?.body ? currentPkg.body : refreshed.body,
+        narratives: editedRoles.body && currentPkg?.narratives ? currentPkg.narratives : refreshed.narratives,
+        source: editedRoles.source && currentPkg?.source ? currentPkg.source : refreshed.source,
+        callout: editedRoles.callout && currentPkg?.callout ? currentPkg.callout : refreshed.callout,
+        editedRoles,
+        zoneOverrides: currentPkg?.zoneOverrides || {},
+      }
+      useFormatGalleryStore.getState().setContentPackage(merged)
+    } catch (err) {
+      console.warn('Live Content Bank refresh skipped:', err)
+    }
+  }, [editorMode, activeDraftId, hasData, chartType, chartData, chartConfig])
 
   const renderedFormat = React.useMemo(() => {
     if (!selectedFormatId || !effectiveContentPackage) return null
@@ -1773,6 +1816,10 @@ export function TemplateChartPreview({
                     bindingContext={liveBindingContext}
                   />
                 </BindingContextProvider>
+              ) : !activeDraftId && !currentTemplate && !templateInBackground && !selectedFormatId ? (
+                <div className="w-full h-full flex items-center justify-center bg-white rounded-xl overflow-hidden">
+                  <TemplateWelcomeScreen />
+                </div>
               ) : (
                 <div className="flex flex-col items-center justify-center w-full h-full p-8 text-center bg-white/70 dark:bg-slate-900/70 backdrop-blur-sm rounded-xl border border-dashed border-slate-300 dark:border-slate-700 min-h-[360px]">
                   <div className="w-12 h-12 rounded-xl bg-blue-50 dark:bg-blue-950/50 flex items-center justify-center text-blue-500 mb-3 shadow-inner">

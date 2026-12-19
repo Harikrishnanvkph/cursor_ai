@@ -860,6 +860,10 @@ function InteractiveZoneWrapper({
   const handleDoubleClick = useCallback((e: React.MouseEvent) => {
     e.stopPropagation()
     if (isEditing || isResizeMode) return
+    if (zoneType === 'chart') {
+      window.dispatchEvent(new CustomEvent('changeActiveTab', { detail: { tab: 'tpl_chart_general' } }))
+      return
+    }
     if (isBoundText) {
       toast.info("This text is bound to dynamic data. Click Unbind to edit freely.")
       return
@@ -867,7 +871,7 @@ function InteractiveZoneWrapper({
     if (isEditable) {
       setEditingZoneId(zoneId)
     }
-  }, [zoneId, isEditing, isResizeMode, isBoundText, isEditable, setEditingZoneId])
+  }, [zoneId, zoneType, isEditing, isResizeMode, isBoundText, isEditable, setEditingZoneId])
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault()
@@ -1244,6 +1248,35 @@ function InteractiveZoneWrapper({
         >
           {zoneDisplayName}
         </div>
+      )}
+
+      {/* Subtle Edit Chart pill when the Chart Zone is selected */}
+      {!isResizeMode && isSelected && zoneType === 'chart' && (
+        <button
+          type="button"
+          data-export-ignore="true"
+          onClick={(e) => {
+            e.stopPropagation()
+            window.dispatchEvent(new CustomEvent('changeActiveTab', { detail: { tab: 'tpl_chart_general' } }))
+          }}
+          style={{
+            position: 'absolute',
+            top: -22,
+            right: 0,
+            fontSize: 10,
+            fontWeight: 600,
+            color: '#ffffff',
+            backgroundColor: '#d97706',
+            borderRadius: 9999,
+            padding: '2px 8px',
+            boxShadow: '0 2px 6px rgba(0,0,0,0.18)',
+            cursor: 'pointer',
+            whiteSpace: 'nowrap',
+            zIndex: 55,
+          }}
+        >
+          Edit Chart
+        </button>
       )}
 
       {/* ═══ RESIZE MODE CONTROLS & SIDE HANDLES ═══ */}

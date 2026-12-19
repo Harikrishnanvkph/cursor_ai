@@ -23,10 +23,10 @@ interface WorkspaceAppMeta {
 
 const WORKSPACE_APPS: WorkspaceAppMeta[] = [
   {
-    key: "board",
-    label: "Dashboard",
-    description: "Manage saved charts & templates",
-    href: "/board",
+    key: "editor",
+    label: "Advanced Editor",
+    description: "Full canvas & infographic design",
+    href: "/editor",
   },
   {
     key: "aichat",
@@ -35,10 +35,10 @@ const WORKSPACE_APPS: WorkspaceAppMeta[] = [
     href: "/aichat",
   },
   {
-    key: "editor",
-    label: "Advanced Editor",
-    description: "Full canvas & infographic design",
-    href: "/editor",
+    key: "board",
+    label: "Dashboard",
+    description: "Manage saved charts & templates",
+    href: "/board",
   },
 ]
 
@@ -56,7 +56,7 @@ export function WorkspaceAppSwitcher({
   activeApp,
   labelBreakpoint = "lg",
 }: WorkspaceAppSwitcherProps) {
-  const currentApp = WORKSPACE_APPS.find((app) => app.key === activeApp) ?? WORKSPACE_APPS[2]
+  const currentApp = WORKSPACE_APPS.find((app) => app.key === activeApp) ?? WORKSPACE_APPS[0]
   const otherApps = WORKSPACE_APPS.filter((app) => app.key !== activeApp)
 
   return (
@@ -64,24 +64,24 @@ export function WorkspaceAppSwitcher({
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          className="h-8 px-2 flex items-center gap-2 rounded-lg border border-transparent hover:border-slate-200 hover:bg-slate-100 transition-colors group cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 flex-shrink-0"
+          className="h-8 px-2 flex items-center gap-2 rounded-lg bg-transparent hover:bg-white/15 transition-colors group cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-white/75 flex-shrink-0"
           title="Switch View"
         >
           <img
             src="/images/aichartor-icon-logo.png"
             alt="AIChartor"
-            className="w-5 h-5 object-contain shrink-0"
+            className="w-5 h-5 object-contain shrink-0 brightness-0 invert"
           />
           <span
             className={cn(
-              "text-sm font-semibold tracking-tight text-slate-800 whitespace-nowrap",
+              "text-sm font-semibold tracking-tight text-white whitespace-nowrap",
               labelBreakpoint === "phab" ? "hidden phab:inline" : "hidden lg:inline"
             )}
           >
             {currentApp.label}
           </span>
           <ChevronDown
-            className="w-3.5 h-3.5 text-slate-400 group-hover:text-slate-600 transition-colors shrink-0"
+            className="w-3.5 h-3.5 text-white/80 group-hover:text-white transition-colors shrink-0"
             strokeWidth={1.8}
           />
         </button>
@@ -90,14 +90,14 @@ export function WorkspaceAppSwitcher({
         align="start"
         className="w-64 p-1.5 rounded-xl bg-white border border-slate-200 shadow-lg z-50 font-sans"
       >
-        <DropdownMenuItem className="flex items-start justify-between px-3 py-2.5 rounded-lg cursor-default bg-indigo-50 text-indigo-700 focus:bg-indigo-50 focus:text-indigo-700">
+        <DropdownMenuItem className="flex items-start justify-between px-3 py-2.5 rounded-lg cursor-default bg-violet-50 text-[#5E35B8] focus:bg-violet-50 focus:text-[#5E35B8]">
           <div className="flex flex-col gap-0.5 min-w-0 pr-2">
             <span className="text-sm font-semibold leading-tight">{currentApp.label}</span>
             <span className="text-xs text-slate-500 font-normal leading-normal">
               {currentApp.description}
             </span>
           </div>
-          <Check className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" strokeWidth={1.8} />
+          <Check className="w-4 h-4 text-[#7B4CE8] shrink-0 mt-0.5" strokeWidth={1.8} />
         </DropdownMenuItem>
 
         <DropdownMenuSeparator className="my-1 bg-slate-200" />

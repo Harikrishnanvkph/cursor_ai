@@ -64,6 +64,40 @@ export {
 // Define the types for chartjs-plugin-datalabels
 
 
+export interface StandaloneChartSlice {
+  chartType: SupportedChartType;
+  chartData: ExtendedChartData;
+  chartConfig: ExtendedChartOptions;
+  chartMode: ChartMode;
+  activeDatasetIndex: number;
+  lastSingleModeActiveIndex?: number;
+  singleModeData: ExtendedChartData;
+  groupedModeData: ExtendedChartData;
+  uniformityMode: 'uniform' | 'mixed';
+  groups: ChartGroup[];
+  activeGroupId: string;
+  chartTitle: string | null;
+  legendFilter: {
+    datasets: Record<number, boolean>;
+    slices: Record<number, boolean>;
+  };
+  fillArea: boolean;
+  showBorder: boolean;
+  showImages: boolean;
+  showLabels: boolean;
+  hasJSON: boolean;
+  currentSnapshotId: string | null;
+  originalCloudDimensions: { width: string; height: string } | null;
+}
+
+export interface TemplateDraftChartPayload {
+  kind: 'single' | 'grouped';
+  chartType: SupportedChartType;
+  uniformityMode: 'uniform' | 'mixed';
+  chartData: ExtendedChartData;
+  chartConfig: ExtendedChartOptions;
+}
+
 interface ChartStore {
   // Global chart reference for sharing between components
   globalChartRef: React.MutableRefObject<any> | null
@@ -127,7 +161,18 @@ interface ChartStore {
 
   setActiveGroupId: (id: string) => void;
 
-
+  // Workspace isolation (Chart Mode vs Template Mode)
+  activeWorkspace: 'chart' | 'template';
+  parkedStandaloneWorkspace: StandaloneChartSlice | null;
+  enterTemplateWorkspace: (
+    draftChart: TemplateDraftChartPayload | null,
+    draftTitle?: string | null,
+    draftSnapshotId?: string | null,
+    draftId?: string | null
+  ) => void;
+  exitTemplateWorkspace: () => void;
+  resetStandaloneWorkspace: () => void;
+  clearTemplateDraftUndoBuffer: (draftId: string) => void;
 
   updateDataPoint: (datasetIndex: number, pointIndex: number, field: string, value: any) => void;
   pendingChartTypeChange: { targetType: SupportedChartType; currentType: SupportedChartType; direction: 'toScatter' | 'toCategorical' } | null;
@@ -196,6 +241,107 @@ function applyStyleToggle(state: any, toggleFn: keyof typeof ChartStyleService) 
 let flushPendingTemporalSnapshot = () => {};
 let discardPendingTemporalSnapshot = () => {};
 
+interface UndoSnapshotBuffer {
+  past: any[];
+  future: any[];
+}
+
+let standaloneUndoBuffer: UndoSnapshotBuffer = { past: [], future: [] };
+let activeTemplateUndoDraftId: string | null = null;
+const templateDraftUndoBuffers = new Map<string, UndoSnapshotBuffer>();
+const MAX_UNDO_DRAFT_BUFFERS = 4;
+const MAX_UNDO_STEPS_PER_BUFFER = 20;
+
+function extractStandaloneSlice(state: ChartStore): StandaloneChartSlice {
+  return {
+    chartType: state.chartType,
+    chartData: state.chartData,
+    chartConfig: state.chartConfig,
+    chartMode: state.chartMode,
+    activeDatasetIndex: state.activeDatasetIndex,
+    lastSingleModeActiveIndex: state.lastSingleModeActiveIndex,
+    singleModeData: state.singleModeData,
+    groupedModeData: state.groupedModeData,
+    uniformityMode: state.uniformityMode,
+    groups: state.groups,
+    activeGroupId: state.activeGroupId,
+    chartTitle: state.chartTitle,
+    legendFilter: state.legendFilter,
+    fillArea: state.fillArea,
+    showBorder: state.showBorder,
+    showImages: state.showImages,
+    showLabels: state.showLabels,
+    hasJSON: state.hasJSON,
+    currentSnapshotId: state.currentSnapshotId,
+    originalCloudDimensions: state.originalCloudDimensions,
+  };
+}
+
+function createEmptyStandaloneSlice(): StandaloneChartSlice {
+  return {
+    chartType: 'bar',
+    chartData: emptyChartData,
+    chartConfig: getDefaultConfigForType('bar'),
+    chartMode: 'single',
+    activeDatasetIndex: 0,
+    lastSingleModeActiveIndex: 0,
+    singleModeData: emptyChartData,
+    groupedModeData: emptyChartData,
+    uniformityMode: 'uniform',
+    groups: [DEFAULT_GROUP],
+    activeGroupId: DEFAULT_GROUP.id,
+    chartTitle: null,
+    legendFilter: { datasets: {}, slices: {} },
+    fillArea: true,
+    showBorder: true,
+    showImages: true,
+    showLabels: false,
+    hasJSON: false,
+    currentSnapshotId: null,
+    originalCloudDimensions: null,
+  };
+}
+
+function saveCurrentUndoBuffer(target: 'chart' | 'template', draftId: string | null) {
+  try {
+    const temporalApi = (useChartStore as any).temporal;
+    if (!temporalApi) return;
+    const tState = temporalApi.getState();
+    const buf: UndoSnapshotBuffer = {
+      past: Array.isArray(tState.pastStates) ? tState.pastStates.slice(-MAX_UNDO_STEPS_PER_BUFFER) : [],
+      future: Array.isArray(tState.futureStates) ? tState.futureStates.slice(-MAX_UNDO_STEPS_PER_BUFFER) : [],
+    };
+    if (target === 'chart') {
+      standaloneUndoBuffer = buf;
+    } else if (draftId) {
+      if (templateDraftUndoBuffers.has(draftId)) {
+        templateDraftUndoBuffers.delete(draftId);
+      }
+      templateDraftUndoBuffers.set(draftId, buf);
+      while (templateDraftUndoBuffers.size > MAX_UNDO_DRAFT_BUFFERS) {
+        const oldestKey = templateDraftUndoBuffers.keys().next().value;
+        if (oldestKey) templateDraftUndoBuffers.delete(oldestKey);
+        else break;
+      }
+    }
+  } catch (e) {}
+}
+
+function restoreUndoBuffer(target: 'chart' | 'template', draftId: string | null) {
+  try {
+    const temporalApi = (useChartStore as any).temporal;
+    if (!temporalApi) return;
+    const buf: UndoSnapshotBuffer =
+      target === 'chart'
+        ? standaloneUndoBuffer
+        : (draftId && templateDraftUndoBuffers.get(draftId)) || { past: [], future: [] };
+    temporalApi.setState({
+      pastStates: buf.past,
+      futureStates: buf.future,
+    });
+  } catch (e) {}
+}
+
 export const useChartStore = create<ChartStore>()(
   temporal(
     persist(
@@ -235,6 +381,146 @@ export const useChartStore = create<ChartStore>()(
       // Original cloud dimensions - null for new charts, set when loaded from cloud
       originalCloudDimensions: null,
       setOriginalCloudDimensions: (dimensions) => set({ originalCloudDimensions: dimensions }),
+
+      activeWorkspace: 'chart',
+      parkedStandaloneWorkspace: null,
+
+      clearTemplateDraftUndoBuffer: (draftId) => {
+        if (draftId) {
+          templateDraftUndoBuffers.delete(draftId);
+          if (activeTemplateUndoDraftId === draftId) {
+            activeTemplateUndoDraftId = null;
+          }
+        }
+      },
+
+      enterTemplateWorkspace: (draftChart, draftTitle = null, draftSnapshotId = null, draftId = null) => {
+        const temporalApi = (useChartStore as any).temporal?.getState?.();
+        if (temporalApi) temporalApi.pause();
+
+        try {
+          const state = get();
+          if (state.activeWorkspace === 'chart') {
+            saveCurrentUndoBuffer('chart', null);
+          } else {
+            saveCurrentUndoBuffer('template', activeTemplateUndoDraftId);
+          }
+
+          const parkedStandalone =
+            state.activeWorkspace === 'chart'
+              ? extractStandaloneSlice(state)
+              : (state.parkedStandaloneWorkspace || createEmptyStandaloneSlice());
+
+          if (!draftChart) {
+            const emptyConfig = getDefaultConfigForType('bar');
+            set({
+              activeWorkspace: 'template',
+              parkedStandaloneWorkspace: parkedStandalone,
+              chartType: 'bar',
+              chartData: emptyChartData,
+              chartConfig: emptyConfig,
+              chartMode: 'single',
+              activeDatasetIndex: 0,
+              lastSingleModeActiveIndex: 0,
+              singleModeData: emptyChartData,
+              groupedModeData: emptyChartData,
+              uniformityMode: 'uniform',
+              groups: [DEFAULT_GROUP],
+              activeGroupId: DEFAULT_GROUP.id,
+              chartTitle: null,
+              legendFilter: { datasets: {}, slices: {} },
+              fillArea: true,
+              showBorder: true,
+              showImages: true,
+              showLabels: false,
+              hasJSON: false,
+              currentSnapshotId: null,
+              originalCloudDimensions: null,
+            });
+            activeTemplateUndoDraftId = null;
+            restoreUndoBuffer('template', null);
+            return;
+          }
+
+          const kind = draftChart.kind === 'grouped' ? 'grouped' : 'single';
+          const resolvedConfig = draftChart.chartConfig || getDefaultConfigForType(draftChart.chartType || 'bar');
+          const visual = (resolvedConfig as any)?.visualSettings || {};
+          const resolvedGroup: ChartGroup = {
+            ...DEFAULT_GROUP,
+            name: draftTitle || 'Template Chart',
+            uniformityMode: draftChart.uniformityMode || 'uniform',
+            baseChartType: draftChart.chartType,
+            chartConfig: resolvedConfig,
+          };
+
+          set({
+            activeWorkspace: 'template',
+            parkedStandaloneWorkspace: parkedStandalone,
+            chartType: draftChart.chartType || 'bar',
+            chartData: draftChart.chartData || emptyChartData,
+            chartConfig: resolvedConfig,
+            chartMode: kind,
+            activeDatasetIndex: 0,
+            lastSingleModeActiveIndex: 0,
+            singleModeData: kind === 'single' ? (draftChart.chartData || emptyChartData) : emptyChartData,
+            groupedModeData: kind === 'grouped' ? (draftChart.chartData || emptyChartData) : emptyChartData,
+            uniformityMode: draftChart.uniformityMode || 'uniform',
+            groups: [resolvedGroup],
+            activeGroupId: DEFAULT_GROUP.id,
+            chartTitle: draftTitle ?? null,
+            legendFilter: { datasets: {}, slices: {} },
+            fillArea: visual.fillArea ?? true,
+            showBorder: visual.showBorder ?? true,
+            showImages: visual.showImages ?? true,
+            showLabels: visual.showLabels ?? false,
+            hasJSON: Boolean(draftChart.chartData?.datasets?.length),
+            currentSnapshotId: draftSnapshotId ?? null,
+            originalCloudDimensions: null,
+          });
+
+          activeTemplateUndoDraftId = draftId || null;
+          restoreUndoBuffer('template', activeTemplateUndoDraftId);
+        } finally {
+          if (temporalApi) temporalApi.resume();
+        }
+      },
+
+      exitTemplateWorkspace: () => {
+        const state = get();
+        if (state.activeWorkspace === 'chart') return;
+
+        const temporalApi = (useChartStore as any).temporal?.getState?.();
+        if (temporalApi) temporalApi.pause();
+
+        try {
+          saveCurrentUndoBuffer('template', activeTemplateUndoDraftId);
+          const restored = state.parkedStandaloneWorkspace || createEmptyStandaloneSlice();
+          set({
+            activeWorkspace: 'chart',
+            parkedStandaloneWorkspace: null,
+            ...restored,
+          });
+          activeTemplateUndoDraftId = null;
+          restoreUndoBuffer('chart', null);
+        } finally {
+          if (temporalApi) temporalApi.resume();
+        }
+      },
+
+      resetStandaloneWorkspace: () => {
+        const state = get();
+        standaloneUndoBuffer = { past: [], future: [] };
+        const emptySlice = createEmptyStandaloneSlice();
+        if (state.activeWorkspace === 'chart') {
+          useDecorationStore.getState().setShapes([], 'chart');
+          useDecorationStore.getState().clearShapeHistory();
+          set(emptySlice);
+          try { (useChartStore as any).temporal?.getState()?.clear(); } catch (e) {}
+        } else {
+          useDecorationStore.setState({ chartShapes: [] });
+          set({ parkedStandaloneWorkspace: emptySlice });
+        }
+      },
 
 
       // Pending chart type change for transition handling (scatter/bubble <-> categorical)
@@ -528,7 +814,7 @@ export const useChartStore = create<ChartStore>()(
           }, 0);
         }
       },
-      version: 6,
+      version: 7,
       migrate: (persistedState: any, version: number) => {
         let state = persistedState || {};
 
@@ -646,29 +932,46 @@ export const useChartStore = create<ChartStore>()(
           };
         }
 
+        // Migration for version 6 -> 7: Ensure chart-store always persists standalone Chart Mode state
+        if (version < 7) {
+          state = {
+            ...state,
+            activeWorkspace: 'chart',
+            parkedStandaloneWorkspace: null,
+          };
+        }
+
         return state;
       },
-      partialize: (state) => ({
-        chartType: state.chartType,
-        chartData: state.chartData,
-        chartConfig: state.chartConfig,
-        chartMode: state.chartMode,
-        activeDatasetIndex: state.activeDatasetIndex,
-        singleModeData: state.singleModeData,
-        groupedModeData: state.groupedModeData,
-        uniformityMode: state.uniformityMode,
-        groups: state.groups,
-        activeGroupId: state.activeGroupId,
-        chartTitle: state.chartTitle,
-        legendFilter: state.legendFilter,
-        fillArea: state.fillArea,
-        showBorder: state.showBorder,
-        showLabels: state.showLabels,
-        showImages: state.showImages,
-        hasJSON: state.hasJSON,
-        currentSnapshotId: state.currentSnapshotId,
-        originalCloudDimensions: state.originalCloudDimensions,
-      }),
+      partialize: (state) => {
+        // Always persist standalone Chart Mode data even if the browser closes while in Template Mode!
+        // Template Mode drafts are persisted independently by useTemplateWorkspaceStore.
+        const standalone =
+          state.activeWorkspace === 'template' && state.parkedStandaloneWorkspace
+            ? state.parkedStandaloneWorkspace
+            : state;
+        return {
+          chartType: standalone.chartType,
+          chartData: standalone.chartData,
+          chartConfig: standalone.chartConfig,
+          chartMode: standalone.chartMode,
+          activeDatasetIndex: standalone.activeDatasetIndex,
+          singleModeData: standalone.singleModeData,
+          groupedModeData: standalone.groupedModeData,
+          uniformityMode: standalone.uniformityMode,
+          groups: standalone.groups,
+          activeGroupId: standalone.activeGroupId,
+          chartTitle: standalone.chartTitle,
+          legendFilter: standalone.legendFilter,
+          fillArea: standalone.fillArea,
+          showBorder: standalone.showBorder,
+          showLabels: standalone.showLabels,
+          showImages: standalone.showImages,
+          hasJSON: standalone.hasJSON,
+          currentSnapshotId: standalone.currentSnapshotId,
+          originalCloudDimensions: standalone.originalCloudDimensions,
+        };
+      },
     }
   ),
   {
@@ -773,8 +1076,8 @@ if (typeof window !== 'undefined') {
   let prevState = useChartStore.getState();
 
   useChartStore.subscribe((state) => {
-    // Only run if activeMode is 'chart'
-    if (useDecorationStore.getState().activeMode !== 'chart') {
+    // Only run when Chart Mode workspace and decoration mode are active
+    if (state.activeWorkspace !== 'chart' || useDecorationStore.getState().activeMode !== 'chart') {
       prevState = state;
       return;
     }

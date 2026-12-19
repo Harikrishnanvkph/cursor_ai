@@ -119,6 +119,8 @@ interface ChartSetupDialogProps {
   initialActiveDatasetIndex?: number
   initialUniformityMode?: 'uniform' | 'mixed'
   confirmButtonText?: string
+  hideDimensions?: boolean
+  step1ConfirmText?: string
 }
 
 type ChartCategory = 'categorical' | 'coordinate' | '3d' | 'more'
@@ -316,6 +318,8 @@ export function ChartSetupDialog({
   initialActiveDatasetIndex,
   initialUniformityMode,
   confirmButtonText,
+  hideDimensions = false,
+  step1ConfirmText,
 }: ChartSetupDialogProps) {
   // ── Step State & Active Series Mode ──
   const [step, setStep] = useState<1 | 2>((startAtStep === 2 ? 2 : 1) as 1 | 2)
@@ -1387,7 +1391,7 @@ export function ChartSetupDialog({
             step === 2
               ? 'h-[min(740px,92vh)] max-w-[920px]'
               : isCustom
-                ? 'h-auto max-w-[760px]'
+                ? (hideDimensions ? 'h-auto max-w-[820px]' : 'h-auto max-w-[760px]')
                 : 'h-[min(740px,92vh)] max-w-[820px]'
           } ${isPasteOpen ? '!hidden invisible opacity-0 pointer-events-none' : ''}`}
         >
@@ -1420,9 +1424,11 @@ export function ChartSetupDialog({
                     </DialogTitle>
                     {step === 1 && (
                       <DialogDescription className="text-[11px] sm:text-xs text-gray-500 truncate mt-0.5">
-                        {isCustom
-                          ? "Pick single or grouped mode and set canvas size."
-                          : "Pick single or grouped series, choose chart type, and set canvas size."}
+                        {hideDimensions
+                          ? "Pick single or grouped mode, choose your chart type, then click Next to edit data."
+                          : isCustom
+                            ? "Pick single or grouped mode and set canvas size."
+                            : "Pick single or grouped series, choose chart type, and set canvas size."}
                       </DialogDescription>
                     )}
                   </div>
@@ -1478,7 +1484,7 @@ export function ChartSetupDialog({
                 </div>
               )}
 
-              {!isCustom && (
+              {(!isCustom || hideDimensions) && (
                 <ChartTypeSelectorCard
                   selectedChartType={datasets[0]?.type || 'bar'}
                   activeCategoryId={step1CategoryId}
@@ -1489,22 +1495,42 @@ export function ChartSetupDialog({
                 />
               )}
 
-              <CanvasDimensionsPicker
-                widthPx={widthPx}
-                heightPx={heightPx}
-                unit={unit}
-                widthInput={widthInput}
-                heightInput={heightInput}
-                isResponsive={isResponsive}
-                onSelectPreset={handleSelectPreset}
-                onToggleResponsive={() => setIsResponsive(prev => !prev)}
-                onUnitChange={handleUnitChange}
-                onWidthChange={handleWidthChange}
-                onWidthBlur={handleWidthBlur}
-                onHeightChange={handleHeightChange}
-                onHeightBlur={handleHeightBlur}
-                onSwapDimensions={handleSwapDimensions}
-              />
+              {hideDimensions && (
+                <div className="flex flex-wrap items-center gap-2.5 bg-white border border-gray-200 rounded-xl px-3.5 py-2.5 shadow-sm">
+                  <Label className="text-[11px] font-bold text-gray-500 uppercase tracking-wider whitespace-nowrap">
+                    {activeDatasetType === 'grouped' ? 'Group Name' : 'Chart Name'}
+                  </Label>
+                  <div className="relative flex-1 min-w-[200px]">
+                    <Input
+                      type="text"
+                      value={groupName}
+                      onChange={(e) => setGroupName(e.target.value)}
+                      placeholder={activeDatasetType === 'grouped' ? 'Enter group name...' : 'Enter chart title...'}
+                      className="h-8 pr-8 text-xs font-semibold text-gray-800 bg-slate-50/70 border-slate-200"
+                    />
+                    <Pencil className="absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400 pointer-events-none" />
+                  </div>
+                </div>
+              )}
+
+              {!hideDimensions && (
+                <CanvasDimensionsPicker
+                  widthPx={widthPx}
+                  heightPx={heightPx}
+                  unit={unit}
+                  widthInput={widthInput}
+                  heightInput={heightInput}
+                  isResponsive={isResponsive}
+                  onSelectPreset={handleSelectPreset}
+                  onToggleResponsive={() => setIsResponsive(prev => !prev)}
+                  onUnitChange={handleUnitChange}
+                  onWidthChange={handleWidthChange}
+                  onWidthBlur={handleWidthBlur}
+                  onHeightChange={handleHeightChange}
+                  onHeightBlur={handleHeightBlur}
+                  onSwapDimensions={handleSwapDimensions}
+                />
+              )}
             </div>
 
             <div className="px-4 sm:px-6 py-3 bg-gray-50/90 border-t border-gray-100 flex items-center justify-between gap-2 flex-shrink-0">
@@ -1518,7 +1544,7 @@ export function ChartSetupDialog({
                 }}
                 className="h-9 px-5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs sm:text-sm font-semibold shadow-sm hover:shadow transition-all"
               >
-                {isCustom ? "Next" : (confirmButtonText || "Create Chart")}
+                {isCustom ? (step1ConfirmText || "Next") : (confirmButtonText || "Create Chart")}
               </Button>
             </div>
           </>

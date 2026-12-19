@@ -55,7 +55,7 @@ export function GoalLinesTab({ chartConfig, onUpdate, hasY1InUse = false }: Goal
             : "p-3 bg-gradient-to-r from-blue-50 to-indigo-50/60 rounded-xl border border-blue-100 flex items-start gap-2.5"
         }
       >
-        <Target className={cn("w-4 h-4 mt-0.5 shrink-0", isModern ? "text-indigo-600" : "text-blue-600")} />
+        <Target className={cn("w-4 h-4 mt-0.5 shrink-0", isModern ? "text-[#7B4CE8]" : "text-blue-600")} />
         <div className={cn("text-xs space-y-0.5", isModern ? "text-slate-700" : "text-blue-950")}>
           <div className={cn("font-semibold", isModern ? "text-slate-800" : "text-blue-900")}>Scale-Locked Benchmark Lines</div>
           <p className={cn("text-[11px] leading-relaxed", isModern ? "text-slate-500" : "text-blue-700")}>
@@ -131,7 +131,7 @@ export function GoalLinesTab({ chartConfig, onUpdate, hasY1InUse = false }: Goal
                     onClick={() => updateYThreshold({ label: ql })}
                     className={`px-2 py-0.5 text-[10px] rounded-md border transition-all ${
                       yThreshold.label === ql
-                        ? "bg-blue-100 border-blue-300 text-blue-700 font-semibold"
+                        ? "bg-violet-50 border-violet-300 text-[#5E35B8] font-semibold"
                         : "bg-white border-gray-200 text-gray-600 hover:bg-gray-50"
                     }`}
                   >

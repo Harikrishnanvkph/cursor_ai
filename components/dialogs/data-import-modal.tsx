@@ -14,6 +14,11 @@ import { useChartStore, getDefaultConfigForType } from "@/lib/chart-store"
 import type { SupportedChartType, ExtendedChartDataset } from "@/lib/chart-defaults"
 import { useChartActions } from "@/lib/hooks/use-chart-actions"
 import { useTemplateStore } from "@/lib/template-store"
+import { useFormatGalleryStore } from "@/lib/stores/format-gallery-store"
+import { useTemplateWorkspaceStore } from "@/lib/stores/template-workspace-store"
+import { buildTemplateChartFromModel } from "@/lib/utils/template-chart-builder"
+import { extractContentFromChartData } from "@/lib/variant-engine"
+import { defaultFormats } from "@/lib/format-defaults"
 import {
   getChartLabel,
   isCoordinateChart,
@@ -67,14 +72,22 @@ interface DataImportModalProps {
   onOpenChange: (open: boolean) => void
   defaultChartType?: "timeline" | "line" | "area"
   insertMode?: "add" | "replace"
+  hideDimensions?: boolean
+  targetWorkspace?: "chart" | "template"
 }
 
 export function DataImportModal({
   open,
   onOpenChange,
   defaultChartType,
+  hideDimensions = false,
+  targetWorkspace,
 }: DataImportModalProps) {
   const { addDataset, addGroup, updateChartConfig } = useChartActions()
+  const editorMode = useTemplateStore((s) => s.editorMode)
+  const isTemplateImport =
+    targetWorkspace === "template" || (!targetWorkspace && editorMode === "template")
+  const shouldHideDimensions = Boolean(hideDimensions || isTemplateImport)
 
   const [step, setStep] = useState<1 | 2>(1)
 
@@ -261,6 +274,88 @@ export function DataImportModal({
     const finalTitle = chartTitle.trim() || tableSummary.suggestedTitle || "Imported Chart"
     const store = useChartStore.getState()
 
+    if (isTemplateImport) {
+      const wantGrouped =
+        !isCoord && finalModel.datasetNames.length > 1 && supportsGroupedSeries(selectedChartType)
+      const built = buildTemplateChartFromModel({
+        model: finalModel,
+        chartType: selectedChartType,
+        kind: wantGrouped ? "grouped" : "single",
+        uniformityMode: "uniform",
+        title: finalTitle,
+        selectedSeriesIndex,
+      })
+
+      const ws = useTemplateWorkspaceStore.getState()
+      if (ws.activeDraftId) {
+        useChartStore.setState({
+          chartType: selectedChartType,
+          chartMode: built.kind,
+          uniformityMode: "uniform",
+          chartData: built.chartData,
+          singleModeData: built.kind === "single" ? built.chartData : store.singleModeData,
+          groupedModeData: built.kind === "grouped" ? built.chartData : store.groupedModeData,
+          chartConfig: {
+            ...store.chartConfig,
+            ...built.chartConfig,
+            background: { type: "transparent", color: "transparent", opacity: 100 },
+          } as any,
+          activeDatasetIndex: 0,
+          activeGroupId: built.kind === "grouped" ? "default" : store.activeGroupId,
+          chartTitle: finalTitle,
+          hasJSON: true,
+        })
+        ws.updateActiveDraftTitle(finalTitle)
+        ws.flushLiveCanvasToActiveDraft()
+
+        // Refresh unedited Content Bank fields
+        try {
+          const fmtStore = useFormatGalleryStore.getState()
+          const currentPkg = fmtStore.contentPackage
+          const refreshed = extractContentFromChartData(
+            selectedChartType,
+            built.chartData as any,
+            built.chartConfig as any
+          )
+          if (refreshed) {
+            const editedRoles = currentPkg?.editedRoles || {}
+            fmtStore.setContentPackage({
+              ...refreshed,
+              title: editedRoles.title && currentPkg?.title ? currentPkg.title : refreshed.title,
+              titles: editedRoles.title && currentPkg?.titles ? currentPkg.titles : refreshed.titles,
+              subtitle: editedRoles.subtitle && currentPkg?.subtitle ? currentPkg.subtitle : refreshed.subtitle,
+              subtitles: editedRoles.subtitle && currentPkg?.subtitles ? currentPkg.subtitles : refreshed.subtitles,
+              body: editedRoles.body && currentPkg?.body ? currentPkg.body : refreshed.body,
+              narratives: editedRoles.body && currentPkg?.narratives ? currentPkg.narratives : refreshed.narratives,
+              source: editedRoles.source && currentPkg?.source ? currentPkg.source : refreshed.source,
+              callout: editedRoles.callout && currentPkg?.callout ? currentPkg.callout : refreshed.callout,
+              editedRoles,
+              zoneOverrides: currentPkg?.zoneOverrides || {},
+            })
+          }
+        } catch {}
+      } else {
+        const fmtStore = useFormatGalleryStore.getState()
+        const fallbackId =
+          fmtStore.selectedFormatId ||
+          fmtStore.userFormats[0]?.id ||
+          fmtStore.formats[0]?.id ||
+          defaultFormats[0].id
+        ws.createDraft({
+          title: finalTitle,
+          kind: built.kind,
+          chartType: selectedChartType,
+          chartData: built.chartData,
+          chartConfig: built.chartConfig,
+          formatId: fallbackId,
+        })
+      }
+
+      toast.success(`Imported data into Template Draft "${finalTitle}"`)
+      onOpenChange(false)
+      return
+    }
+
     if (isCoord) {
       const hasMultiNumericCols = finalModel.datasetValues.length >= 2
       const rawPoints =
@@ -312,9 +407,6 @@ export function DataImportModal({
       } as ExtendedChartDataset)
 
       useChartStore.getState().setHasJSON(true)
-      if (useTemplateStore.getState().editorMode === "template") {
-        useTemplateStore.getState().setEditorMode("chart")
-      }
       toast.success(
         `Imported ${data.length} coordinate points as ${getChartLabel(selectedChartType)} chart`
       )
@@ -411,10 +503,6 @@ export function DataImportModal({
       useChartStore.getState().setActiveGroupId(newGroupId)
       updateChartConfig(freshGroupConfig)
 
-      if (useTemplateStore.getState().editorMode === "template") {
-        useTemplateStore.getState().setEditorMode("chart")
-      }
-
       toast.success(
         `Imported ${finalModel.datasetNames.length} datasets (${sliceCount} points) as Grouped ${getChartLabel(
           selectedChartType
@@ -490,9 +578,6 @@ export function DataImportModal({
     } as ExtendedChartDataset)
 
     useChartStore.getState().setHasJSON(true)
-    if (useTemplateStore.getState().editorMode === "template") {
-      useTemplateStore.getState().setEditorMode("chart")
-    }
 
     toast.success(
       `Imported ${values.length.toLocaleString()} points as ${getChartLabel(selectedChartType)} chart`
@@ -715,23 +800,25 @@ export function DataImportModal({
                 }
               />
 
-              {/* Section 2: Modern Chart Dimensions + Manual Controls */}
-              <CanvasDimensionsPicker
-                widthPx={widthPx}
-                heightPx={heightPx}
-                unit={unit}
-                widthInput={widthInput}
-                heightInput={heightInput}
-                isResponsive={isResponsive}
-                onSelectPreset={handleSelectPreset}
-                onToggleResponsive={() => setIsResponsive((prev) => !prev)}
-                onUnitChange={handleUnitChange}
-                onWidthChange={handleWidthChange}
-                onWidthBlur={handleWidthBlur}
-                onHeightChange={handleHeightChange}
-                onHeightBlur={handleHeightBlur}
-                onSwapDimensions={handleSwapDimensions}
-              />
+              {/* Section 2: Modern Chart Dimensions + Manual Controls (omitted in Template Mode) */}
+              {!shouldHideDimensions && (
+                <CanvasDimensionsPicker
+                  widthPx={widthPx}
+                  heightPx={heightPx}
+                  unit={unit}
+                  widthInput={widthInput}
+                  heightInput={heightInput}
+                  isResponsive={isResponsive}
+                  onSelectPreset={handleSelectPreset}
+                  onToggleResponsive={() => setIsResponsive((prev) => !prev)}
+                  onUnitChange={handleUnitChange}
+                  onWidthChange={handleWidthChange}
+                  onWidthBlur={handleWidthBlur}
+                  onHeightChange={handleHeightChange}
+                  onHeightBlur={handleHeightBlur}
+                  onSwapDimensions={handleSwapDimensions}
+                />
+              )}
             </div>
 
             {/* ── Step 2 Footer ── */}

@@ -31,7 +31,7 @@ export function BackgroundTab({ chartConfig, handleConfigUpdate }: BackgroundTab
                     }
                 >
                     <div className="flex items-center gap-2 flex-1 min-w-0">
-                        <Layers className={cn("h-4 w-4 shrink-0", isModern ? "text-indigo-600" : "text-blue-900")} />
+                        <Layers className={cn("h-4 w-4 shrink-0", isModern ? "text-[#7B4CE8]" : "text-blue-900")} />
                         <h3 className={cn("font-semibold truncate", isModern ? "text-xs text-slate-800" : "text-sm text-blue-900")}>
                             Background Settings
                         </h3>
@@ -117,7 +117,7 @@ export function BackgroundTab({ chartConfig, handleConfigUpdate }: BackgroundTab
                         <div className="flex flex-col justify-end">
                             <Label className="text-xs font-medium mb-1.5 opacity-0 select-none">Image</Label>
                             <AddImageButton
-                                className="h-8 text-xs w-full bg-blue-50 border-blue-200 text-blue-700 hover:bg-blue-100 hover:text-blue-800"
+                                className="h-8 text-xs w-full bg-violet-50 border-violet-200 text-[#5E35B8] hover:bg-violet-100 hover:text-[#7B4CE8]"
                                 onSelectImage={async (result: AddImageResult) => {
                                     if (result.source === 'file' && result.file) {
                                         const file = result.file;
@@ -339,17 +339,17 @@ export function BackgroundTab({ chartConfig, handleConfigUpdate }: BackgroundTab
 
             {/* Chart Border */}
             <div className="space-y-3">
-                <div className="flex items-center justify-between p-3 bg-blue-50 rounded-lg border border-blue-100">
+                <div className="flex items-center justify-between px-3 py-2.5 bg-violet-50/55 rounded-xl border border-violet-200/70">
                     <div className="flex items-center gap-2">
-                        <svg className="h-4 w-4 text-blue-900" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <svg className="h-4 w-4 text-[#7B4CE8]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <rect x="3" y="3" width="18" height="18" rx="2" strokeWidth="2" />
                         </svg>
-                        <h3 className="text-sm font-semibold text-blue-900">Chart Border</h3>
+                        <h3 className="text-xs font-semibold text-slate-800">Chart Border</h3>
                     </div>
                     <Switch
                         checked={!!chartConfig.borderWidth && chartConfig.borderWidth > 0}
                         onCheckedChange={(checked) => handleConfigUpdate('borderWidth', checked ? 2 : 0)}
-                        className="data-[state=checked]:bg-blue-600"
+                        className="data-[state=checked]:bg-[#7B4CE8]"
                     />
                 </div>
 

@@ -25,6 +25,8 @@ import {
   Copy,
   ExternalLink,
   SquarePen,
+  LayoutTemplate,
+  Info,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import {
@@ -45,10 +47,12 @@ import { UpdatePresetDialog } from "@/components/chart-style-gallery/update-pres
 import { useAuth } from "@/components/auth/AuthProvider"
 import { useChartStore } from "@/lib/chart-store"
 import { useTemplateStore } from "@/lib/template-store"
-import { useFormatGalleryStore, ensureDefaultFormatSelected } from "@/lib/stores/format-gallery-store"
+import { useFormatGalleryStore } from "@/lib/stores/format-gallery-store"
+import { useTemplateWorkspaceStore } from "@/lib/stores/template-workspace-store"
 import { useChartStyleStore } from "@/lib/stores/chart-style-store"
 import { useSnapStateStore } from "@/lib/stores/snap-state-store"
-import { useUIStore } from "@/lib/stores/ui-store"
+import { ConvertToTemplateModal } from "@/components/dialogs/convert-to-template-modal"
+import { NewTemplateChartModal } from "@/components/dialogs/new-template-chart-modal"
 import { dataService } from "@/lib/data-service"
 import { toast } from "sonner"
 import type { useZoomPan } from "@/lib/hooks/use-zoom-pan"
@@ -102,12 +106,24 @@ export const ModernEditorTopBar = memo(function ModernEditorTopBar({
     }))
   )
 
-  const { editorMode, setEditorMode, shouldShowTemplate } = useTemplateStore(
+  const { editorMode, setEditorMode, shouldShowTemplate, currentTemplate } = useTemplateStore(
     useShallow(s => ({
       editorMode: s.editorMode,
       setEditorMode: s.setEditorMode,
       shouldShowTemplate: s.shouldShowTemplate,
+      currentTemplate: s.currentTemplate,
     }))
+  )
+
+  const { drafts, activeDraftId } = useTemplateWorkspaceStore(
+    useShallow(s => ({
+      drafts: s.drafts,
+      activeDraftId: s.activeDraftId,
+    }))
+  )
+  const activeDraft = useMemo(
+    () => (activeDraftId ? drafts.find(d => d.id === activeDraftId) || null : null),
+    [drafts, activeDraftId]
   )
 
   const { selectedFormatId, selectedFormatSnapshot, formats, userFormats } = useFormatGalleryStore(
@@ -123,13 +139,30 @@ export const ModernEditorTopBar = memo(function ModernEditorTopBar({
   const canUndo = pastStates.length > 0
   const canRedo = futureStates.length > 0
 
-  const hasSnap = useSnapStateStore(s => !!s.snapState)
+  const { snapState, chartSnapState, templateDraftSnaps } = useSnapStateStore(
+    useShallow(s => ({
+      snapState: s.snapState,
+      chartSnapState: s.chartSnapState,
+      templateDraftSnaps: s.templateDraftSnaps,
+    }))
+  )
+  const hasSnap = editorMode === "template"
+    ? Boolean(activeDraftId && templateDraftSnaps[activeDraftId])
+    : Boolean(chartSnapState || snapState)
   const captureCurrentState = useSnapStateStore(s => s.captureCurrentState)
   const restoreSnapState = useSnapStateStore(s => s.restoreSnapState)
 
   const [publishDialogOpen, setPublishDialogOpen] = useState(false)
+  const [convertModalOpen, setConvertModalOpen] = useState(false)
+  const [newTemplateChartOpen, setNewTemplateChartOpen] = useState(false)
+  const [docMenuOpen, setDocMenuOpen] = useState(false)
+  const [stateInfoOpen, setStateInfoOpen] = useState(false)
 
-  const isTemplateView = shouldShowTemplate() || (editorMode === "template" && !!selectedFormatId)
+  const isTemplateView = editorMode === "template" || shouldShowTemplate()
+  const hasActiveChart = hasJSON && hasData
+  const hasActiveWorkspaceData = editorMode === "template"
+    ? Boolean(activeDraft || currentTemplate || (selectedFormatId && hasJSON))
+    : hasActiveChart
 
   const activeFormat = useMemo(() => {
     if (!selectedFormatId) return null
@@ -187,94 +220,71 @@ export const ModernEditorTopBar = memo(function ModernEditorTopBar({
     }
   }
 
-  const controlsDisabled = !hasData
-  const hasActiveChart = hasJSON && hasData
+  const controlsDisabled = !hasActiveWorkspaceData
 
   return (
-    <header className="h-[52px] min-h-[52px] px-3 lg:px-4 bg-white border-b border-slate-200 flex items-center justify-between gap-2 lg:gap-4 flex-shrink-0 z-30 select-none w-full min-w-0 antialiased">
+    <header className="modern-studio-header h-[52px] min-h-[52px] px-3 lg:px-4 flex items-center justify-between gap-2 lg:gap-4 flex-shrink-0 z-30 select-none w-full min-w-0 antialiased text-white">
       {/* ════════════════════════════════════════════════════════════════
           ZONE 1 — LEFT: App Switcher, Mode Toggle & Chart Type Selector
       ════════════════════════════════════════════════════════════════ */}
-      <div className="flex items-center gap-1.5 flex-shrink-0">
+      <div className="flex items-center gap-2 flex-shrink-0">
         {/* Editor Switcher Dropdown */}
         <WorkspaceAppSwitcher activeApp={activeApp} labelBreakpoint="lg" />
 
-        {hasActiveChart && (
-          <>
-            <div className="h-4 w-px bg-slate-200 mx-0.5 flex-shrink-0" />
-
-            {/* Chart / Template Toggle & Chart Type Dropdown */}
-            <div
+        {/* Always-visible Chart / Template Mode Switcher + Chart Type Dropdown */}
+        <div className="flex items-center gap-1.5 flex-shrink-0">
+          {/* Chart / Template Segmented Control — borderless frosted glass pill */}
+          <div
+            role="tablist"
+            aria-label="Editor mode"
+            className="h-8 p-[3px] flex items-center bg-white/15 rounded-lg"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={editorMode === "chart"}
+              onClick={() => setEditorMode("chart")}
               className={cn(
-                "flex items-center gap-1.5 flex-shrink-0",
-                controlsDisabled && "opacity-40 pointer-events-none select-none"
+                "h-full px-2.5 lg:px-3 text-xs leading-none rounded-[6px] flex items-center transition-colors duration-150 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-white/80",
+                editorMode === "chart"
+                  ? "bg-white text-[#5E35B8] font-semibold shadow-sm"
+                  : "bg-transparent text-white/85 hover:text-white hover:bg-white/10 font-medium"
               )}
             >
-              {/* Chart / Template Segmented Control — exact h-8 */}
-              <div
-                role="tablist"
-                aria-label="Editor mode"
-                className="h-8 p-[3px] flex items-center bg-slate-100 rounded-lg border border-slate-200"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={editorMode === "chart"}
-                  disabled={controlsDisabled}
-                  onClick={() => setEditorMode("chart")}
-                  className={cn(
-                    "h-full px-2.5 lg:px-3 text-xs leading-none rounded-[6px] flex items-center transition-colors duration-150 cursor-pointer",
-                    editorMode === "chart"
-                      ? "bg-white text-slate-900 font-semibold ring-1 ring-slate-200 shadow-2xs"
-                      : "bg-transparent text-slate-600 hover:text-slate-900 font-medium"
-                  )}
-                >
-                  Chart
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={editorMode === "template"}
-                  disabled={controlsDisabled}
-                  onClick={() => {
-                    useTemplateStore.getState().requestTemplateTransition(() => {
-                      const templateStore = useTemplateStore.getState()
-                      const formatStore = useFormatGalleryStore.getState()
-                      if (!formatStore.selectedFormatId) {
-                        ensureDefaultFormatSelected(chartType || "bar")
-                        useUIStore.getState().setActiveSidebarTab("templates")
-                      }
-                      templateStore.setGenerateMode("format")
-                      templateStore.performEditorModeChange("template")
-                    })
-                  }}
-                  className={cn(
-                    "h-full px-2.5 lg:px-3 text-xs leading-none rounded-[6px] flex items-center transition-colors duration-150 cursor-pointer",
-                    editorMode === "template"
-                      ? "bg-white text-slate-900 font-semibold ring-1 ring-slate-200 shadow-2xs"
-                      : "bg-transparent text-slate-600 hover:text-slate-900 font-medium"
-                  )}
-                >
-                  Template
-                </button>
-              </div>
+              Chart
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={editorMode === "template"}
+              onClick={() => setEditorMode("template")}
+              className={cn(
+                "h-full px-2.5 lg:px-3 text-xs leading-none rounded-[6px] flex items-center transition-colors duration-150 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-white/80",
+                editorMode === "template"
+                  ? "bg-white text-[#5E35B8] font-semibold shadow-sm"
+                  : "bg-transparent text-white/85 hover:text-white hover:bg-white/10 font-medium"
+              )}
+            >
+              Template
+            </button>
+          </div>
 
-              {/* Chart Type Selector — matching h-8 modern variant */}
-              <ChartTypeSelector
-                value={chartType}
-                onChange={onChartTypeChange}
-                variant="modern"
-                disabled={controlsDisabled}
-              />
-            </div>
-          </>
-        )}
+          {/* Chart Type Selector — gated on active workspace having chart data */}
+          {hasActiveWorkspaceData && (
+            <ChartTypeSelector
+              value={chartType}
+              onChange={onChartTypeChange}
+              variant="modern"
+              disabled={controlsDisabled}
+            />
+          )}
+        </div>
       </div>
 
       {/* ════════════════════════════════════════════════════════════════
           ZONE 2 — CENTER: Document Title & Inline Rename
       ════════════════════════════════════════════════════════════════ */}
-      {hasActiveChart && (
+      {hasActiveWorkspaceData && (
         <div className="hidden sm:flex items-center justify-center min-w-0 flex-1 px-1 lg:px-3 overflow-hidden">
           {rename.isRenaming && rename.canEditTitle ? (
             <div className="flex items-center gap-1 w-full max-w-[320px] min-w-0">
@@ -285,7 +295,7 @@ export const ModernEditorTopBar = memo(function ModernEditorTopBar({
                 onChange={e => rename.setRenameValue(e.target.value)}
                 onKeyDown={rename.handleRenameKeyDown}
                 onBlur={() => rename.setIsRenaming(false)}
-                className="h-8 flex-1 min-w-0 font-semibold text-slate-900 text-[13px] bg-slate-50 border border-indigo-400 rounded-lg px-2.5 outline-none focus:ring-2 focus:ring-indigo-500/20"
+                className="h-8 flex-1 min-w-0 font-semibold text-slate-900 text-[13px] bg-white border-0 rounded-lg px-2.5 outline-none focus:ring-2 focus:ring-white/80 shadow-sm"
                 disabled={rename.isSavingRename}
               />
               <button
@@ -293,7 +303,7 @@ export const ModernEditorTopBar = memo(function ModernEditorTopBar({
                 onMouseDown={e => e.preventDefault()}
                 onClick={rename.handleSaveRename}
                 disabled={rename.isSavingRename}
-                className="h-8 w-8 flex items-center justify-center hover:bg-emerald-50 rounded-lg text-emerald-600 flex-shrink-0 cursor-pointer"
+                className="h-8 w-8 flex items-center justify-center bg-white/20 hover:bg-white/30 rounded-lg text-white flex-shrink-0 cursor-pointer transition-colors"
                 title="Save Title"
               >
                 {rename.isSavingRename ? (
@@ -307,16 +317,16 @@ export const ModernEditorTopBar = memo(function ModernEditorTopBar({
             <button
               type="button"
               onClick={rename.handleStartRename}
-              className="group h-8 px-2.5 flex items-center gap-1.5 min-w-0 max-w-full rounded-lg hover:bg-slate-100/80 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+              className="group h-8 px-2.5 flex items-center gap-1.5 min-w-0 max-w-full rounded-lg hover:bg-white/15 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-white/75"
               title={`Click to rename (${rename.chartTitle})`}
             >
-              <span className="font-semibold text-slate-800 text-[13px] truncate">
+              <span className="font-semibold text-white text-[13px] truncate">
                 {rename.chartTitle}
               </span>
-              <Pencil className="h-3 w-3 text-slate-400 opacity-0 group-hover:opacity-100 group-hover:text-slate-600 transition-opacity flex-shrink-0" />
+              <Pencil className="h-3 w-3 text-white/70 opacity-0 group-hover:opacity-100 group-hover:text-white transition-opacity flex-shrink-0" />
             </button>
           ) : (
-            <span className="font-medium text-slate-400 text-[13px] truncate px-2">
+            <span className="font-medium text-white/80 text-[13px] truncate px-2">
               {rename.chartTitle}
             </span>
           )}
@@ -327,7 +337,7 @@ export const ModernEditorTopBar = memo(function ModernEditorTopBar({
           ZONE 3 — RIGHT: Undo/Redo, + Add / New Chat, Save, Share, Export, Overflow & Profile
       ════════════════════════════════════════════════════════════════ */}
       <div className="flex items-center justify-end gap-1.5 flex-shrink-0">
-        {hasActiveChart && (
+        {hasActiveWorkspaceData && (
           <>
             {/* Undo / Redo */}
             <div className="flex items-center gap-0.5 flex-shrink-0">
@@ -338,10 +348,10 @@ export const ModernEditorTopBar = memo(function ModernEditorTopBar({
                 title="Undo (Ctrl+Z)"
                 aria-label="Undo"
                 className={cn(
-                  "h-8 w-8 flex items-center justify-center rounded-lg text-slate-600 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-indigo-500",
+                  "h-8 w-8 flex items-center justify-center rounded-lg text-white/90 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-white/75",
                   !hasData || !canUndo
-                    ? "opacity-30 cursor-not-allowed"
-                    : "hover:bg-slate-100 hover:text-slate-900"
+                    ? "opacity-35 cursor-not-allowed"
+                    : "hover:bg-white/15 hover:text-white"
                 )}
               >
                 <Undo2 className="w-4 h-4" strokeWidth={1.8} />
@@ -353,34 +363,43 @@ export const ModernEditorTopBar = memo(function ModernEditorTopBar({
                 title="Redo (Ctrl+Y)"
                 aria-label="Redo"
                 className={cn(
-                  "h-8 w-8 flex items-center justify-center rounded-lg text-slate-600 transition-colors duration-150 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-indigo-500",
+                  "h-8 w-8 flex items-center justify-center rounded-lg text-white/90 transition-colors duration-150 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-white/75",
                   !hasData || !canRedo
-                    ? "opacity-30 cursor-not-allowed"
-                    : "hover:bg-slate-100 hover:text-slate-900"
+                    ? "opacity-35 cursor-not-allowed"
+                    : "hover:bg-white/15 hover:text-white"
                 )}
               >
                 <Redo2 className="w-4 h-4" strokeWidth={1.8} />
               </button>
             </div>
-            <div className="h-4 w-px bg-slate-200 mx-0.5 flex-shrink-0" />
           </>
         )}
 
-        {/* Add Chart / Group (Editor when active) or New Chat (AI Chat always visible) */}
+        {/* Add Chart / Group (Chart Mode) or New Template Chart (Template Mode) or New Chat (AI Chat) */}
         {activeApp === "aichat" ? (
           <button
             type="button"
             onClick={onNewChatClick}
             className={cn(
-              hasActiveChart ? "hidden lg:inline-flex" : "inline-flex",
-              "h-8 px-2.5 flex-shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-slate-700 font-medium text-xs transition-colors duration-150 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+              hasActiveWorkspaceData ? "hidden lg:inline-flex" : "inline-flex",
+              "h-8 px-2.5 flex-shrink-0 items-center justify-center gap-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white font-medium text-xs transition-colors duration-150 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-white/75"
             )}
             title="Start a new AI chart conversation"
           >
-            <SquarePen className="w-3.5 h-3.5 text-slate-600 shrink-0" strokeWidth={1.8} />
+            <SquarePen className="w-3.5 h-3.5 text-white/90 shrink-0" strokeWidth={1.8} />
             <span>New Chat</span>
           </button>
-        ) : hasActiveChart ? (
+        ) : editorMode === "template" ? (
+          <button
+            type="button"
+            onClick={() => setNewTemplateChartOpen(true)}
+            className="hidden lg:inline-flex h-8 px-2.5 flex-shrink-0 items-center justify-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-medium text-xs transition-colors duration-150 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-white/75"
+            title="Create a new chart mapped to a template draft"
+          >
+            <SquarePen className="w-3.5 h-3.5 text-white/90 shrink-0" strokeWidth={1.8} />
+            <span>New Draft</span>
+          </button>
+        ) : hasActiveWorkspaceData ? (
           <button
             type="button"
             onClick={() => {
@@ -388,28 +407,28 @@ export const ModernEditorTopBar = memo(function ModernEditorTopBar({
               window.dispatchEvent(new CustomEvent(mode === "grouped" ? "openNewGroupModal" : "openAddDatasetModal"))
             }}
             disabled={!hasJSON}
-            className="hidden lg:inline-flex h-8 px-2.5 flex-shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-slate-700 font-medium text-xs transition-colors duration-150 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+            className="hidden lg:inline-flex h-8 px-2.5 flex-shrink-0 items-center justify-center gap-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white font-medium text-xs transition-colors duration-150 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-white/75"
             title={!hasJSON ? "Create a chart first to add datasets or groups" : "Add Single or Grouped Chart"}
           >
-            <SquarePen className="w-3.5 h-3.5 text-slate-600 shrink-0" strokeWidth={1.8} />
+            <SquarePen className="w-3.5 h-3.5 text-white/90 shrink-0" strokeWidth={1.8} />
             <span>Add</span>
           </button>
         ) : null}
 
-        {hasActiveChart && (
+        {hasActiveWorkspaceData && (
           <>
             {/* Save */}
             <button
           type="button"
           onClick={onSaveClick}
-          disabled={!hasJSON || isSaving}
-          className="h-8 px-2.5 lg:px-3 flex-shrink-0 flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-slate-700 font-medium text-xs transition-colors duration-150 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+          disabled={!hasActiveWorkspaceData || isSaving}
+          className="h-8 px-2.5 lg:px-3 flex-shrink-0 flex items-center justify-center gap-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white font-medium text-xs transition-colors duration-150 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-white/75"
           title="Save chart to online database"
         >
           {isSaving ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-600 shrink-0" />
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-white shrink-0" />
           ) : (
-            <CloudCheck className="w-3.5 h-3.5 text-slate-600 shrink-0" strokeWidth={1.8} />
+            <CloudCheck className="w-3.5 h-3.5 text-white/90 shrink-0" strokeWidth={1.8} />
           )}
           <span className="hidden md:inline">Save</span>
         </button>
@@ -420,12 +439,12 @@ export const ModernEditorTopBar = memo(function ModernEditorTopBar({
             <button
               type="button"
               disabled={isSharingLink || !currentSnapshotId}
-              className="hidden xl:flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors duration-150 disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:bg-transparent cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+              className="hidden xl:flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg text-white/90 hover:bg-white/15 hover:text-white transition-colors duration-150 disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:bg-transparent cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-white/75"
               title={!currentSnapshotId ? "Save chart first to share" : "Share chart link"}
               aria-label="Share"
             >
               {isSharingLink ? (
-                <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
+                <Loader2 className="w-4 h-4 animate-spin text-white" />
               ) : (
                 <Share2 className="w-4 h-4" strokeWidth={1.8} />
               )}
@@ -449,18 +468,16 @@ export const ModernEditorTopBar = memo(function ModernEditorTopBar({
           </DropdownMenuContent>
         </DropdownMenu>
 
-        <div className="h-4 w-px bg-slate-200 mx-0.5 flex-shrink-0" />
-
-        {/* Export Primary CTA — single bold brand accent */}
+        {/* Export Primary CTA — single high-contrast solid white pill */}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
               type="button"
               disabled={controlsDisabled}
-              className="h-8 px-3 lg:px-3.5 flex-shrink-0 flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs transition-colors duration-150 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1"
+              className="h-8 px-3 lg:px-3.5 flex-shrink-0 flex items-center justify-center gap-1.5 rounded-lg bg-white hover:bg-[#F5F2FF] text-[#5E35B8] font-semibold text-xs shadow-sm transition-colors duration-150 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-white/80"
               title="Export Image / Data"
             >
-              <Download className="w-3.5 h-3.5 shrink-0" strokeWidth={1.8} />
+              <Download className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
               <span>Export</span>
             </button>
           </DropdownMenuTrigger>
@@ -471,7 +488,7 @@ export const ModernEditorTopBar = memo(function ModernEditorTopBar({
 
             <DropdownMenuSub>
               <DropdownMenuSubTrigger className="flex items-center gap-2 px-2.5 py-2 text-xs font-medium cursor-pointer rounded-md hover:bg-slate-100">
-                <FileImage className="h-4 w-4 text-indigo-600" />
+                <FileImage className="h-4 w-4 text-[#7B4CE8]" />
                 <span>PNG Image</span>
               </DropdownMenuSubTrigger>
               <DropdownMenuSubContent className="w-64 p-1.5 z-[110]">
@@ -480,16 +497,16 @@ export const ModernEditorTopBar = memo(function ModernEditorTopBar({
                 </div>
                 <DropdownMenuItem
                   onClick={() => triggerPngExport(4)}
-                  className="flex items-center justify-between py-2 cursor-pointer focus:bg-indigo-50"
+                  className="flex items-center justify-between py-2 cursor-pointer focus:bg-violet-50"
                 >
                   <div className="flex items-center gap-2">
-                    <Sparkles className="h-4 w-4 text-indigo-600 shrink-0" />
+                    <Sparkles className="h-4 w-4 text-[#7B4CE8] shrink-0" />
                     <div className="flex flex-col">
                       <span className="font-semibold text-xs text-slate-900">Crystal Clear (4x)</span>
                       <span className="text-[10px] text-slate-500">Maximum clarity · Print-ready</span>
                     </div>
                   </div>
-                  <span className="text-[9px] font-bold bg-indigo-100 text-indigo-700 px-1.5 py-0.5 rounded shrink-0">
+                  <span className="text-[9px] font-bold bg-violet-100 text-[#5E35B8] px-1.5 py-0.5 rounded shrink-0">
                     UHD
                   </span>
                 </DropdownMenuItem>
@@ -635,12 +652,18 @@ export const ModernEditorTopBar = memo(function ModernEditorTopBar({
         </DropdownMenu>
 
         {/* Document Menu (Ellipsis) — Clean, non-duplicated document actions ONLY */}
-        <DropdownMenu>
+        <DropdownMenu
+          open={docMenuOpen}
+          onOpenChange={(open) => {
+            setDocMenuOpen(open)
+            if (!open) setStateInfoOpen(false)
+          }}
+        >
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              disabled={!hasJSON && activeApp !== "aichat"}
-              className="h-8 w-8 flex-shrink-0 flex items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+              disabled={!hasActiveWorkspaceData && activeApp !== "aichat"}
+              className="h-8 w-8 flex-shrink-0 flex items-center justify-center rounded-lg text-white/90 hover:bg-white/15 hover:text-white transition-colors disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-white/75"
               title="Document Actions"
               aria-label="Document Actions"
             >
@@ -651,7 +674,7 @@ export const ModernEditorTopBar = memo(function ModernEditorTopBar({
             align="end"
             className="w-60 p-1.5 z-[100] rounded-xl bg-white border border-slate-200 shadow-lg"
           >
-            {/* Compact-screen Add / New Chat actions (hidden on lg+ where main button is visible) */}
+            {/* Compact-screen Add / Convert / New Chat actions */}
             <div className="lg:hidden">
               {activeApp === "aichat" ? (
                 <>
@@ -659,8 +682,22 @@ export const ModernEditorTopBar = memo(function ModernEditorTopBar({
                     onClick={onNewChatClick}
                     className="flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium cursor-pointer rounded-lg text-slate-700 hover:bg-slate-50"
                   >
-                    <SquarePen className="h-4 w-4 text-indigo-600 shrink-0" strokeWidth={1.8} />
+                    <SquarePen className="h-4 w-4 text-[#7B4CE8] shrink-0" strokeWidth={1.8} />
                     <span>New Chat</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator className="my-1 bg-slate-100" />
+                </>
+              ) : editorMode === "template" ? (
+                <>
+                  <div className="px-2 py-1 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                    Workspace
+                  </div>
+                  <DropdownMenuItem
+                    onClick={() => setNewTemplateChartOpen(true)}
+                    className="flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium cursor-pointer rounded-lg text-slate-700 hover:bg-slate-50"
+                  >
+                    <SquarePen className="h-4 w-4 text-[#7B4CE8] shrink-0" strokeWidth={1.8} />
+                    <span>New Template Draft</span>
                   </DropdownMenuItem>
                   <DropdownMenuSeparator className="my-1 bg-slate-100" />
                 </>
@@ -676,7 +713,7 @@ export const ModernEditorTopBar = memo(function ModernEditorTopBar({
                     }}
                     className="flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium cursor-pointer rounded-lg text-slate-700 hover:bg-slate-50"
                   >
-                    <SquarePen className="h-4 w-4 text-indigo-600 shrink-0" strokeWidth={1.8} />
+                    <SquarePen className="h-4 w-4 text-[#7B4CE8] shrink-0" strokeWidth={1.8} />
                     <span>Add Chart / Group</span>
                   </DropdownMenuItem>
                   <DropdownMenuSeparator className="my-1 bg-slate-100" />
@@ -684,68 +721,125 @@ export const ModernEditorTopBar = memo(function ModernEditorTopBar({
               )}
             </div>
 
-            {/* Share actions (always accessible, especially on < xl) */}
-            <div className="px-2 py-1 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
-              Document
-            </div>
-            <DropdownMenuItem
-              disabled={isSharingLink || !currentSnapshotId}
-              onClick={onCopyShareLink}
-              className="flex items-center justify-between gap-2 px-2.5 py-2 text-xs font-medium cursor-pointer rounded-lg text-slate-700 hover:bg-slate-50"
-            >
-              <div className="flex items-center gap-2.5">
-                <Copy className="h-3.5 w-3.5 text-slate-500 shrink-0" strokeWidth={1.8} />
-                <span>Copy Share Link</span>
-              </div>
+            {/* Convert to Template inside Document Menu (always reachable on lg too) */}
+            {editorMode === "chart" && hasActiveChart && (
+              <>
+                <DropdownMenuItem
+                  onClick={() => setConvertModalOpen(true)}
+                  className="flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium cursor-pointer rounded-lg text-slate-700 hover:bg-violet-50 hover:text-[#5E35B8]"
+                >
+                  <LayoutTemplate className="h-4 w-4 text-[#7B4CE8] shrink-0" strokeWidth={1.8} />
+                  <span>Convert to Template</span>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator className="my-1 bg-slate-100" />
+              </>
+            )}
+
+            {/* Share Link actions (Copy & Open buttons side by side) */}
+            <div className="px-2 pt-1 pb-1.5 flex items-center justify-between gap-2">
+              <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                Share Link
+              </span>
               {!currentSnapshotId && (
                 <span className="text-[10px] text-slate-400 font-normal">Save first</span>
               )}
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              disabled={isSharingLink || !currentSnapshotId}
-              onClick={onOpenShareLink}
-              className="flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium cursor-pointer rounded-lg text-slate-700 hover:bg-slate-50"
-            >
-              <ExternalLink className="h-3.5 w-3.5 text-slate-500 shrink-0" strokeWidth={1.8} />
-              <span>Open Share Link</span>
-            </DropdownMenuItem>
-
-            {/* State Management (Snap / Reset) */}
-            <DropdownMenuSeparator className="my-1 bg-slate-100" />
-            <div className="px-2 py-1 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
-              State Management
             </div>
-            <DropdownMenuItem
-              disabled={!hasData}
-              onClick={() => captureCurrentState("manual", null, "Manual Snapshot")}
-              className="flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium cursor-pointer rounded-lg text-slate-700 hover:bg-slate-50"
-              title="Saves current state as snapshot baseline"
-            >
-              <Camera className="h-3.5 w-3.5 text-indigo-500 shrink-0" strokeWidth={1.8} />
-              <div className="flex flex-col">
+            <div className="grid grid-cols-2 gap-1.5 px-1 pb-1">
+              <button
+                type="button"
+                disabled={isSharingLink || !currentSnapshotId}
+                onClick={() => {
+                  setDocMenuOpen(false)
+                  onCopyShareLink()
+                }}
+                className="h-8 px-2 rounded-lg border border-slate-200/80 bg-slate-50/70 hover:bg-slate-100 hover:border-slate-300/80 text-slate-700 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-slate-50/70 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#7B4CE8]"
+                title={!currentSnapshotId ? "Save chart first to share" : "Copy Share Link"}
+              >
+                <Copy className="h-3.5 w-3.5 text-slate-500 shrink-0" strokeWidth={1.8} />
+                <span>Copy</span>
+              </button>
+              <button
+                type="button"
+                disabled={isSharingLink || !currentSnapshotId}
+                onClick={() => {
+                  setDocMenuOpen(false)
+                  onOpenShareLink()
+                }}
+                className="h-8 px-2 rounded-lg border border-slate-200/80 bg-slate-50/70 hover:bg-slate-100 hover:border-slate-300/80 text-slate-700 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-slate-50/70 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#7B4CE8]"
+                title={!currentSnapshotId ? "Save chart first to share" : "Open Share Link"}
+              >
+                <ExternalLink className="h-3.5 w-3.5 text-slate-500 shrink-0" strokeWidth={1.8} />
+                <span>Open</span>
+              </button>
+            </div>
+
+            {/* State Management (Snap & Reset in same row with toggleable Info) */}
+            <DropdownMenuSeparator className="my-1.5 bg-slate-100" />
+            <div className="px-2 pt-0.5 pb-1.5 flex items-center justify-between gap-2">
+              <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                State Management
+              </span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  setStateInfoOpen((prev) => !prev)
+                }}
+                aria-expanded={stateInfoOpen}
+                aria-label="What are Snap and Reset?"
+                title="What are Snap and Reset?"
+                className={cn(
+                  "h-5 w-5 rounded-md flex items-center justify-center transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#7B4CE8]",
+                  stateInfoOpen
+                    ? "bg-violet-50 text-[#7B4CE8]"
+                    : "text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                )}
+              >
+                <Info className="h-3.5 w-3.5" strokeWidth={1.8} />
+              </button>
+            </div>
+            {stateInfoOpen && (
+              <div className="mx-1 mb-1.5 p-2 rounded-lg bg-violet-50/60 border border-violet-200/60 text-[11px] leading-snug text-slate-600 space-y-1">
+                <p>
+                  <strong className="font-semibold text-slate-800">Snap:</strong> Saves the current chart state as a baseline snapshot.
+                </p>
+                <p>
+                  <strong className="font-semibold text-slate-800">Reset:</strong> Restores the chart back to your last saved Snap baseline.
+                </p>
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-1.5 px-1 pb-1">
+              <button
+                type="button"
+                disabled={!hasData}
+                onClick={() => {
+                  captureCurrentState("manual", null, "Manual Snapshot")
+                  setDocMenuOpen(false)
+                }}
+                className="h-8 px-2 rounded-lg border border-slate-200/80 bg-slate-50/70 hover:bg-violet-50 hover:border-violet-200 hover:text-[#5E35B8] text-slate-700 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-slate-50/70 disabled:hover:border-slate-200/80 disabled:hover:text-slate-700 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#7B4CE8]"
+                title="Save current state as baseline snapshot"
+              >
+                <Camera className="h-3.5 w-3.5 text-[#7B4CE8] shrink-0" strokeWidth={1.8} />
                 <span>Snap</span>
-                <span className="text-[10px] text-slate-400 font-normal">Save baseline snapshot</span>
-              </div>
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              disabled={!hasData || !hasSnap}
-              onClick={() => {
-                const success = restoreSnapState()
-                if (!success) {
-                  toast.error("Failed to restore snap state.")
-                }
-              }}
-              className="flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium cursor-pointer rounded-lg text-slate-700 hover:bg-amber-50/70"
-              title="Restore saved baseline snapshot"
-            >
-              <RotateCcw className="h-3.5 w-3.5 text-amber-500 shrink-0" strokeWidth={1.8} />
-              <div className="flex flex-col">
+              </button>
+              <button
+                type="button"
+                disabled={!hasData || !hasSnap}
+                onClick={() => {
+                  const success = restoreSnapState()
+                  if (!success) {
+                    toast.error("Failed to restore snap state.")
+                  }
+                  setDocMenuOpen(false)
+                }}
+                className="h-8 px-2 rounded-lg border border-slate-200/80 bg-slate-50/70 hover:bg-amber-50 hover:border-amber-200 hover:text-amber-800 text-slate-700 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-slate-50/70 disabled:hover:border-slate-200/80 disabled:hover:text-slate-700 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#7B4CE8]"
+                title={hasSnap ? "Restore saved baseline snapshot" : "No baseline snapshot saved yet"}
+              >
+                <RotateCcw className="h-3.5 w-3.5 text-amber-500 shrink-0" strokeWidth={1.8} />
                 <span>Reset</span>
-                <span className="text-[10px] text-slate-400 font-normal">
-                  {hasSnap ? "Restore baseline snapshot" : "No baseline snapshot"}
-                </span>
-              </div>
-            </DropdownMenuItem>
+              </button>
+            </div>
 
             {/* Admin-only Style Preset publishing */}
             {!isTemplateView && user?.is_admin && hasJSON && (
@@ -766,7 +860,7 @@ export const ModernEditorTopBar = memo(function ModernEditorTopBar({
             {/* Destructive Action — safely separated in Document Menu */}
             <DropdownMenuItem
               onClick={onClearClick}
-              disabled={!hasJSON}
+              disabled={!hasActiveWorkspaceData}
               className="flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium cursor-pointer rounded-lg text-red-600 hover:bg-red-50 focus:bg-red-50 focus:text-red-700"
             >
               <Trash2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
@@ -780,15 +874,24 @@ export const ModernEditorTopBar = memo(function ModernEditorTopBar({
           </>
         )}
 
-        {(hasActiveChart || activeApp === "aichat") && (
-          <div className="h-4 w-px bg-slate-200 mx-0.5 flex-shrink-0" />
-        )}
-
         {/* Profile Avatar & Settings */}
-        <div className="flex items-center justify-center flex-shrink-0">
-          <SimpleProfileDropdown size="sm" />
+        <div className="flex items-center justify-center flex-shrink-0 pl-0.5">
+          <SimpleProfileDropdown size="sm" onColorHeader />
         </div>
       </div>
+
+      {/* Convert Chart to Template Modal (Phase 6) */}
+      <ConvertToTemplateModal
+        open={convertModalOpen}
+        onOpenChange={setConvertModalOpen}
+      />
+
+      {/* New Template Draft Modal */}
+      <NewTemplateChartModal
+        open={newTemplateChartOpen}
+        onOpenChange={setNewTemplateChartOpen}
+        initialMode="create"
+      />
 
       {/* Admin Style Preset Dialogs */}
       {user?.is_admin && hasJSON && (

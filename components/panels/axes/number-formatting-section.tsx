@@ -57,16 +57,16 @@ export function NumberFormattingSection({
     }
 
     return (
-        <div className={cn("rounded-xl border border-slate-200/80 bg-white overflow-hidden shadow-2xs transition-all", className)}>
+        <div className={cn("rounded-xl border border-slate-200/70 bg-white overflow-hidden", className)}>
             <div
                 className={cn(
-                    "flex items-center justify-between px-3.5 py-2.5 cursor-pointer select-none transition-colors",
-                    dropdownOpen ? "bg-slate-50/80 border-b border-slate-100" : "bg-slate-50/40 hover:bg-slate-50/80"
+                    "flex items-center justify-between px-3 py-2.5 cursor-pointer select-none transition-colors",
+                    dropdownOpen ? "bg-slate-50/80 border-b border-slate-100" : "hover:bg-slate-50/70"
                 )}
                 onClick={() => setDropdownOpen(!dropdownOpen)}
             >
                 <div className="flex items-center gap-2">
-                    <span className="w-2 h-2 bg-blue-600 rounded-full" />
+                    <span className="w-1.5 h-1.5 bg-[#7B4CE8] rounded-full shrink-0" />
                     <h3 className="text-xs font-semibold text-slate-800">{title}</h3>
                 </div>
                 <button
@@ -152,14 +152,14 @@ export function NumberFormattingSection({
 
                             {/* Custom Currency Symbol Input */}
                             {isCustom && (
-                                <div className="space-y-1 bg-white p-2 rounded border border-blue-200">
-                                    <Label className="text-xs font-medium text-blue-700">Custom Symbol or Unit</Label>
+                                <div className="space-y-1 bg-white p-2 rounded-lg border border-violet-200/80">
+                                    <Label className="text-xs font-medium text-[#5E35B8]">Custom Symbol or Unit</Label>
                                     <Input
                                         type="text"
                                         placeholder="e.g. CHF, kr, zł, R$, ₿"
                                         value={currencySymbol}
                                         onChange={(e) => handleFormatUpdate('currencySymbol', e.target.value)}
-                                        className="h-8 text-xs bg-white border-gray-200 focus-visible:ring-blue-500"
+                                        className="h-8 text-xs bg-white border-slate-200 focus-visible:ring-[#7B4CE8]"
                                         maxLength={10}
                                         autoFocus
                                     />
@@ -189,45 +189,45 @@ export function NumberFormattingSection({
                         </div>
 
                         <div className="flex flex-col justify-end">
-                            <div className="flex items-center justify-between h-8 px-2 bg-white rounded border border-gray-200">
-                                <Label className="text-xs text-gray-700 cursor-pointer" htmlFor="compact-num-toggle">Compact K/M</Label>
+                            <div className="flex items-center justify-between gap-2 h-8 px-2 bg-slate-50/70 rounded-lg border border-slate-200/70">
+                                <Label className="text-xs text-slate-700 cursor-pointer whitespace-nowrap" htmlFor="compact-num-toggle">Compact</Label>
                                 <Switch
                                     id="compact-num-toggle"
                                     checked={compact || preset === 'compact'}
                                     disabled={preset === 'compact'}
                                     onCheckedChange={(checked) => handleFormatUpdate('compact', checked)}
                                     size="sm"
-                      className="data-[state=checked]:bg-blue-600"
+                                    className="data-[state=checked]:bg-[#7B4CE8] shrink-0"
                                 />
                             </div>
                         </div>
                     </div>
 
                     {/* Toggles: Commas and Tooltip Sync */}
-                    <div className="space-y-2 pt-1 border-t border-blue-100">
+                    <div className="space-y-2 pt-2 border-t border-slate-100">
                         <div className="flex items-center justify-between">
-                            <Label className="text-xs text-gray-700">Use Commas (1,000s)</Label>
+                            <Label className="text-xs text-slate-700">Use Commas (1,000s)</Label>
                             <Switch
                                 checked={useGrouping}
                                 onCheckedChange={(checked) => handleFormatUpdate('useGrouping', checked)}
                                 size="sm"
-                      className="data-[state=checked]:bg-blue-600"
+                                className="data-[state=checked]:bg-[#7B4CE8]"
                             />
                         </div>
 
                         {!hideSyncTooltip && (
-                            <div className="flex items-center justify-between">
+                            <div className="flex items-center justify-between gap-2">
                                 <div>
-                                    <Label className="text-xs text-gray-700 font-medium text-blue-900">Sync Format to Tooltips</Label>
+                                    <Label className="text-xs text-slate-700 font-medium">Sync Format to Tooltips</Label>
                                     {tooltipDescription && (
-                                        <p className="text-[10px] text-gray-500">{tooltipDescription}</p>
+                                        <p className="text-[10px] text-slate-500">{tooltipDescription}</p>
                                     )}
                                 </div>
                                 <Switch
                                     checked={syncTooltip}
                                     onCheckedChange={(checked) => handleFormatUpdate('syncTooltip', checked)}
                                     size="sm"
-                      className="data-[state=checked]:bg-blue-600"
+                                    className="data-[state=checked]:bg-[#7B4CE8] shrink-0"
                                 />
                             </div>
                         )}
