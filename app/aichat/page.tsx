@@ -25,6 +25,7 @@ import { useChartStyleStore } from "@/lib/stores/chart-style-store"
 import { useSettingsStore } from "@/lib/stores/settings-store"
 import { useUIStore } from "@/lib/stores/ui-store"
 import { useDecorationStore } from "@/lib/stores/decoration-store"
+import { useSnapStateStore } from "@/lib/stores/snap-state-store"
 import { useChartActions } from "@/lib/hooks/use-chart-actions"
 import { useChartExport } from "@/lib/hooks/use-chart-export"
 import { useZoomPan } from "@/lib/hooks/use-zoom-pan"
@@ -91,6 +92,7 @@ function AiChatPageContent() {
     currentChartState,
     isProcessing,
     continueConversation,
+    retryPrompt,
     startNewConversation,
     clearMessages,
     setMessages,
@@ -104,6 +106,7 @@ function AiChatPageContent() {
     currentChartState: s.currentChartState,
     isProcessing: s.isProcessing,
     continueConversation: s.continueConversation,
+    retryPrompt: s.retryPrompt,
     startNewConversation: s.startNewConversation,
     clearMessages: s.clearMessages,
     setMessages: s.setMessages,
@@ -167,6 +170,7 @@ function AiChatPageContent() {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const hasRestoredRef = useRef(false)
   const lastSyncedChartStateRef = useRef<string | null>(null)
+  const lastHealedChartRef = useRef<any>(null)
   const hasMountSyncedRef = useRef(false)
   const lastShownChartKeyRef = useRef<string | null>(null)
 
@@ -347,25 +351,49 @@ function AiChatPageContent() {
       if (err?.code === 'AI_CREDITS_EXHAUSTED' || err?.message?.toLowerCase().includes('credit')) {
         setIsUpgradeOpen(true)
       }
-      setInput(userInput)
       toast.error(err.message || "Failed to process request")
-
-      if (textareaRef.current) {
-        setTimeout(() => {
-          if (textareaRef.current) {
-            textareaRef.current.style.height = "36px"
-            const maxHeight = 100
-            textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, maxHeight)}px`
-            textareaRef.current.style.overflowY = textareaRef.current.scrollHeight > maxHeight ? "auto" : "hidden"
-          }
-        }, 50)
-      }
     }
 
     setTimeout(() => {
       messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
     }, 100)
   }, [input, isProcessing, continueConversation, isChatDisabled, setInput, textareaRef, user, aiCreditsRemaining, aiCreditsLimit])
+
+  const handleRetryPrompt = useCallback(async (prompt: string) => {
+    if (!prompt.trim() || isProcessing || isChatDisabled) return
+    const templateStore = useTemplateStore.getState()
+    const formatStore = useFormatGalleryStore.getState()
+    const isTemplate =
+      templateStore.editorMode === 'template' ||
+      templateStore.generateMode === 'template' ||
+      templateStore.generateMode === 'format' ||
+      Boolean(formatStore.selectedFormatId) ||
+      Boolean(templateStore.currentTemplate)
+    const requiredCredits = isTemplate ? 2 : 1
+
+    if (user && aiCreditsRemaining < requiredCredits) {
+      setIsUpgradeOpen(true)
+      toast.error(
+        isTemplate
+          ? `Template mode requires 2 AI credits, but you have ${aiCreditsRemaining} remaining. Top up your AI credits to continue!`
+          : `You have reached your limit of ${aiCreditsLimit} AI credits. Top up your AI credits to continue!`
+      )
+      return
+    }
+
+    try {
+      await retryPrompt(prompt)
+    } catch (err: any) {
+      if (err?.code === 'AI_CREDITS_EXHAUSTED' || err?.message?.toLowerCase().includes('credit')) {
+        setIsUpgradeOpen(true)
+      }
+      toast.error(err.message || "Failed to process request")
+    }
+
+    setTimeout(() => {
+      messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+    }, 100)
+  }, [isProcessing, isChatDisabled, retryPrompt, user, aiCreditsRemaining, aiCreditsLimit])
 
   const handleTemplateClick = useCallback(() => {
     setInput(chartTemplate)
@@ -416,10 +444,11 @@ function AiChatPageContent() {
       useChartStyleStore.getState().closeGallery()
       useFormatGalleryStore.getState().closeGallery()
     } catch {}
-    startNewConversation()
-    setShowActiveBanner(false)
+    // Switch mode FIRST so syncChatThreadForMode never overwrites the freshly cleared thread
     useTemplateStore.getState().setEditorMode('chart')
     useTemplateStore.getState().setGenerateMode('chart')
+    startNewConversation()
+    setShowActiveBanner(false)
     lastShownChartKeyRef.current = null
   }, [startNewConversation])
 
@@ -430,16 +459,19 @@ function AiChatPageContent() {
       useFormatGalleryStore.getState().closeGallery()
     } catch {}
     clearMessages()
-    resetChart()
+    useChartStore.getState().resetStandaloneWorkspace()
     setHasJSON(false)
     setShowActiveBanner(false)
     useChartStore.getState().setCurrentSnapshotId(null)
     useFormatGalleryStore.getState().resetGallery()
+    useTemplateWorkspaceStore.getState().clearAllDrafts()
     useTemplateStore.getState().clearAllTemplateState()
+    useSnapStateStore.getState().clearSnapState('chart')
+    useSnapStateStore.getState().clearSnapState('template')
     useTemplateStore.getState().setEditorMode('chart')
     useTemplateStore.getState().setGenerateMode('chart')
     lastShownChartKeyRef.current = null
-  }, [clearMessages, resetChart, setHasJSON])
+  }, [clearMessages, setHasJSON])
 
   // Auto-scroll to bottom when new messages arrive
   const prevMessagesCountRef = useRef(messages.length)
@@ -450,11 +482,31 @@ function AiChatPageContent() {
     prevMessagesCountRef.current = messages.length
   }, [messages])
 
-  // Track currentChartState changes and set hasJSON flag
+  // Track currentChartState changes and self-heal live chart store if a generated chart is missing from canvas
   useEffect(() => {
     if (currentChartState) {
       const ds = currentChartState.chartData?.datasets
       const chartStateHash = `${currentChartState.chartType}_${ds?.length || 0}_${currentChartState.chartData?.labels?.length || 0}`
+
+      if (
+        editorMode === 'chart' &&
+        Array.isArray(ds) &&
+        ds.length > 0 &&
+        (chartData?.datasets?.length ?? 0) === 0 &&
+        lastHealedChartRef.current !== currentChartState
+      ) {
+        lastHealedChartRef.current = currentChartState
+        const liveStore = useChartStore.getState()
+        if (liveStore.activeWorkspace !== 'chart') {
+          liveStore.exitTemplateWorkspace()
+        }
+        useChartStore.getState().setFullChart({
+          ...currentChartState,
+          replaceMode: true,
+          preserveHistory: true,
+        })
+        setHasJSON(true)
+      }
 
       if (lastSyncedChartStateRef.current !== chartStateHash) {
         lastSyncedChartStateRef.current = chartStateHash
@@ -462,13 +514,28 @@ function AiChatPageContent() {
       }
     } else {
       lastSyncedChartStateRef.current = null
+      lastHealedChartRef.current = null
     }
-  }, [currentChartState, setHasJSON])
+  }, [currentChartState, editorMode, chartData?.datasets?.length, hasJSON, setHasJSON])
 
   const hasActiveChart = currentChartState !== null && hasJSON
   const hasVisualContent = Boolean(
     (chartData?.datasets?.length > 0 && hasJSON) ||
     (editorMode === 'template' && (Boolean(activeDraft) || currentTemplate || templateInBackground))
+  )
+  const hasConversationMessages = useMemo(
+    () => messages.some(m =>
+      m.role === 'user' || (
+        m.role === 'assistant' && !(
+          m.content.includes('Hi! Describe the chart') ||
+          m.content.includes('Please attach a template') ||
+          m.content.includes('Select a template from the options') ||
+          m.content.includes('Describe your chart content') ||
+          m.content.includes('Please select a format')
+        )
+      )
+    ),
+    [messages]
   )
 
   // Active banner tracking via in-memory ref
@@ -644,6 +711,7 @@ function AiChatPageContent() {
           exports={exports}
           hasJSON={hasJSON}
           hasData={hasVisualContent}
+          hasChatMessages={hasConversationMessages}
           isSaving={isSaving}
           isSharingLink={isSharingLink}
           currentSnapshotId={currentSnapshotId}
@@ -666,6 +734,7 @@ function AiChatPageContent() {
             input={input}
             setInput={setInput}
             onSend={handleSend}
+            onRetry={handleRetryPrompt}
             onInputChange={handleInputChange}
             onPaste={handlePaste}
             onNewChat={handleModernNewChat}
@@ -841,6 +910,8 @@ function AiChatPageContent() {
         input={input}
         setInput={setInput}
         handleSend={handleSend}
+        onRetry={handleRetryPrompt}
+        hasConversationMessages={hasConversationMessages}
         handleInputChange={handleInputChange}
         handlePaste={handlePaste}
         textareaRef={textareaRef}
@@ -890,6 +961,8 @@ function AiChatPageContent() {
         input={input}
         setInput={setInput}
         handleSend={handleSend}
+        onRetry={handleRetryPrompt}
+        hasConversationMessages={hasConversationMessages}
         handleInputChange={handleInputChange}
         handlePaste={handlePaste}
         textareaRef={textareaRef}

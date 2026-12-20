@@ -407,6 +407,7 @@ export class ChartStateService {
             currentSnapshotId: id !== undefined ? id || null : state.currentSnapshotId,
             chartTitle: finalTitle,
             originalCloudDimensions: id ? state.originalCloudDimensions : null,
+            ...(replaceMode ? { legendFilter: { datasets: {}, slices: {} } } : {}),
         };
     }
 

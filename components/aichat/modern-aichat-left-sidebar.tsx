@@ -35,6 +35,7 @@ export interface ModernAiChatLeftSidebarProps {
   input: string
   setInput: (value: string) => void
   onSend: (e?: React.FormEvent) => void
+  onRetry?: (prompt: string) => void
   onInputChange?: (e: React.ChangeEvent<HTMLTextAreaElement>) => void
   onPaste?: () => void
   onNewChat: () => void
@@ -77,6 +78,7 @@ export function ModernAiChatLeftSidebar({
   input,
   setInput,
   onSend,
+  onRetry,
   onInputChange,
   onPaste,
   onNewChat,
@@ -357,6 +359,8 @@ export function ModernAiChatLeftSidebar({
                     input={input}
                     setInput={setInput}
                     onSend={onSend}
+                    onRetry={onRetry}
+                    onClearChat={onNewChat}
                     isProcessing={isProcessing}
                     hasActiveChart={hasActiveChart}
                     showActiveBanner={showActiveBanner}

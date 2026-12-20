@@ -88,6 +88,8 @@ export interface MobileAiChatViewProps {
   isSaving: boolean
   handleSaveChart: (name: string) => Promise<void>
   handleSaveToCloudClick: () => void
+  onRetry?: (prompt: string) => void
+  hasConversationMessages?: boolean
 }
 
 export function MobileAiChatView({

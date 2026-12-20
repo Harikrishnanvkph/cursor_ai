@@ -12,6 +12,7 @@ import type { ChartOptions } from 'chart.js';
 import { extractContentFromChartData, suggestChartTypes } from './variant-engine';
 import { useChartStyleStore } from './stores/chart-style-store';
 import { reconcilePointIdentity } from './data-binding/data-normalizer';
+import { defaultFormats } from './format-defaults';
 
 // Helper function to get the initial chat greeting
 const getInitialMessage = (): ChatMessage => {
@@ -91,6 +92,7 @@ export type ChatMessage = {
   role: 'assistant' | 'user';
   content: string;
   timestamp: number;
+  isError?: boolean;
   chartSnapshot?: ChartSnapshot;
   action?: 'create' | 'modify' | 'update' | 'reset';
   changes?: string[];
@@ -100,6 +102,24 @@ export type ChatMessage = {
   searchQuery?: string | null;
   searchProvider?: string | null;
   searchSources?: Array<{ title: string; url: string; siteName?: string }> | null;
+};
+
+const isGreetingOrErrorMessage = (m: ChatMessage): boolean => {
+  if (m.role !== 'assistant') return false;
+  if (m.isError) return true;
+  const c = m.content || '';
+  return (
+    c.includes('Hi! Describe the chart') ||
+    c.includes('Please attach a template') ||
+    c.includes('Select a template from the options') ||
+    c.includes('Describe your chart content') ||
+    c.includes('Please select a format') ||
+    c.includes('Failed to fetch') ||
+    c.includes("Sorry, I couldn't process that") ||
+    c.includes('Request timed out') ||
+    c.includes("Couldn't reach the AI server") ||
+    c === 'Generation stopped.'
+  );
 };
 
 export type ChartSnapshot = {
@@ -204,7 +224,9 @@ interface ChatStore {
   setMessages: (msgs: ChatMessage[]) => void;
   clearMessages: () => void;
   startNewConversation: (keepChartData?: boolean) => void;
+  removeTrailingErrorMessages: () => void;
   continueConversation: (input: string) => Promise<void>;
+  retryPrompt: (prompt: string) => Promise<void>;
   updateChartState: (snapshot: ChartSnapshot) => void;
 }
 
@@ -327,6 +349,10 @@ export const useChatStore = create<ChatStore>()(
           const tplMode = useTemplateStore.getState().editorMode;
           if (tplMode === 'template') {
             useTemplateWorkspaceStore.getState().clearActiveDraft();
+            try {
+              useFormatGalleryStore.getState().clearSelection();
+            } catch {}
+            useTemplateStore.getState().clearAllTemplateState();
           } else {
             useChartStore.getState().resetStandaloneWorkspace();
           }
@@ -345,6 +371,32 @@ export const useChatStore = create<ChatStore>()(
 
       setBackendConversationId: (id) => set({ backendConversationId: id }),
 
+      removeTrailingErrorMessages: () => {
+        const msgs = [...get().messages];
+        while (msgs.length > 0 && msgs[msgs.length - 1].role === 'assistant' && isGreetingOrErrorMessage(msgs[msgs.length - 1])) {
+          if (msgs[msgs.length - 1].content.includes('Hi! Describe the chart')) break;
+          msgs.pop();
+        }
+        set({ messages: msgs });
+      },
+
+      retryPrompt: async (prompt: string) => {
+        const trimmed = prompt.trim();
+        if (!trimmed || get().isProcessing) return;
+        const msgs = [...get().messages];
+        // Pop trailing error assistant bubble(s)
+        while (msgs.length > 0 && msgs[msgs.length - 1].role === 'assistant' && (msgs[msgs.length - 1].isError || isGreetingOrErrorMessage(msgs[msgs.length - 1]))) {
+          if (msgs[msgs.length - 1].content.includes('Hi! Describe the chart')) break;
+          msgs.pop();
+        }
+        // If the preceding user message is identical to the retried prompt, pop it so continueConversation doesn't duplicate it
+        if (msgs.length > 0 && msgs[msgs.length - 1].role === 'user' && msgs[msgs.length - 1].content.trim() === trimmed) {
+          msgs.pop();
+        }
+        set({ messages: msgs });
+        await get().continueConversation(trimmed);
+      },
+
       continueConversation: async (input: string) => {
         const { currentChartState, currentConversationId, messages, selectedModel } = get();
         const originalMessages = messages;
@@ -359,15 +411,9 @@ export const useChatStore = create<ChatStore>()(
         set({ messages: messagesWithUser, isProcessing: true });
 
         // Build compact history (last 5, no snapshots, truncate long messages)
-        // Exclude initial assistant greeting placeholders so the model gets clean history
+        // Exclude initial assistant greeting placeholders and failed error turns so the model gets clean history
         const compactHistory = messages
-          .filter(m => !(m.role === 'assistant' && (
-            m.content.includes('Hi! Describe the chart') ||
-            m.content.includes('Please attach a template') ||
-            m.content.includes('Select a template from the options') ||
-            m.content.includes('Describe your chart content') ||
-            m.content.includes('Please select a format')
-          )))
+          .filter(m => !isGreetingOrErrorMessage(m))
           .slice(-5)
           .map(({ role, content, timestamp }) => ({
             role,
@@ -531,13 +577,21 @@ export const useChatStore = create<ChatStore>()(
           });
 
           // Handle clarification / no-change responses — do NOT update the chart
-          // Detection: AI returned no chartData, OR the changes array is empty (no actual modifications).
-          // This prevents reverting manual editor changes (e.g., user switched bar→line)
-          // when the AI just asks for clarification or returns unchanged data.
+          // Detection: AI returned no valid chartData, OR a modify returned empty changes against an existing live chart.
+          // Never drop valid chart data when the canvas is currently empty!
           const hasNoChanges = !result.changes || result.changes.length === 0;
-          const hasNoChartData = !result.chartType || !result.chartData;
+          const hasValidChartData = Boolean(
+            result.chartType &&
+            Array.isArray(result.chartData?.datasets) &&
+            result.chartData.datasets.length > 0
+          );
+          const liveChartSnap = useChartStore.getState();
+          const hasLiveCanvasChart = Boolean(
+            liveChartSnap.hasJSON &&
+            (liveChartSnap.chartData?.datasets?.length ?? 0) > 0
+          );
 
-          if (hasNoChartData || (hasNoChanges && result.action === 'modify')) {
+          if (!hasValidChartData || (hasNoChanges && result.action === 'modify' && hasLiveCanvasChart && !result.chartConfig)) {
             const clarificationMsg: ChatMessage = {
               role: 'assistant',
               content: result.user_message || 'Could you provide more details?',
@@ -678,18 +732,33 @@ export const useChatStore = create<ChatStore>()(
             searchSources: result._metadata?.searchSources || null
           };
 
-          // Build the full conversation using fresh messages state
-          const liveMsgs = get().messages;
-          const updatedMessages = liveMsgs.includes(userMsg)
-            ? [...liveMsgs, assistantMsg]
-            : [...liveMsgs, userMsg, assistantMsg];
+          // Determine target workspace BEFORE switching modes or committing chat state
+          // so performEditorModeChange -> syncChatThreadForMode never parks away the brand-new reply!
+          const isTemplateResponse =
+            templateStore.generateMode === 'format' ||
+            templateStore.generateMode === 'template' ||
+            Boolean(formatStructureData);
+          const targetEditorMode: 'template' | 'chart' = isTemplateResponse ? 'template' : 'chart';
+
+          // Capture current outgoing messages BEFORE any mode switch
+          const preSwitchLiveMsgs = get().messages;
+          const updatedMessages = preSwitchLiveMsgs.includes(userMsg)
+            ? [...preSwitchLiveMsgs, assistantMsg]
+            : [...preSwitchLiveMsgs, userMsg, assistantMsg];
+
+          // Switch mode FIRST if needed so thread sync completes before we commit the new reply & chart
+          if (templateStore.editorMode !== targetEditorMode) {
+            templateStore.performEditorModeChange(targetEditorMode);
+          }
+
+          // Commit the assistant message & chart snapshot into the active target thread
           set({
             messages: updatedMessages,
             currentChartState: assistantMsg.chartSnapshot,
             isProcessing: false
           });
 
-          // Update chart store
+          // Update chart store using fresh state AFTER any mode switch
           if (assistantMsg.chartSnapshot) {
             const chartStore = useChartStore.getState();
             const currentConfig = chartStore.chartConfig;
@@ -821,7 +890,6 @@ export const useChatStore = create<ChatStore>()(
             }
 
             // Route AI response into isolated Template Workspace vs Chart Workspace
-            const isTemplateResponse = templateStore.generateMode === 'format' || templateStore.editorMode === 'template';
             if (isTemplateResponse) {
               try {
                 const formatStore = useFormatGalleryStore.getState();
@@ -860,13 +928,13 @@ export const useChatStore = create<ChatStore>()(
                   formatStore.selectedFormatId ||
                   activeDraft?.template.formatId ||
                   formatStore.formats[0]?.id ||
+                  defaultFormats[0]?.id ||
                   '';
+
+                const isDesktopOrTabletView = typeof window !== 'undefined' ? window.innerWidth >= 768 : true;
 
                 if (result.action === 'modify' && activeDraft) {
                   // Update active draft in Template Workspace
-                  if (templateStore.editorMode !== 'template') {
-                    templateStore.performEditorModeChange('template');
-                  }
                   chartStore.setFullChart({
                     ...assistantMsg.chartSnapshot,
                     replaceMode: true,
@@ -881,12 +949,10 @@ export const useChatStore = create<ChatStore>()(
                   tplWorkspace.flushLiveCanvasToActiveDraft();
                 } else {
                   // Create a new mapped Template Draft (never touching Chart Mode!)
-                  if (templateStore.editorMode !== 'template') {
-                    templateStore.performEditorModeChange('template');
-                  }
                   templateStore.setGenerateMode('format');
+                  let draftCreatedOk = false;
 
-                  if (formatStore.selectedFormatId) {
+                  if (fallbackFormatId) {
                     const created = tplWorkspace.createDraft({
                       title: aiTitle || 'AI Template',
                       kind: resolvedKind,
@@ -897,39 +963,74 @@ export const useChatStore = create<ChatStore>()(
                       contentPackage,
                       replaceDraftId: tplWorkspace.drafts.length >= 8 ? tplWorkspace.drafts[tplWorkspace.drafts.length - 1]?.id : null,
                     });
+                    draftCreatedOk = created.ok;
                     if (created.ok) {
-                      formatStore.closeGallery();
+                      if (formatStore.selectedFormatId) {
+                        formatStore.closeGallery();
+                      } else if (isDesktopOrTabletView) {
+                        formatStore.openGallery();
+                      }
                     }
-                  } else if (fallbackFormatId) {
-                    tplWorkspace.createDraft({
-                      title: aiTitle || 'AI Template',
-                      kind: resolvedKind,
-                      chartType: finalChartType,
-                      chartData: reconciledChartData,
-                      chartConfig: assistantMsg.chartSnapshot.chartConfig as any,
-                      formatId: fallbackFormatId,
-                      contentPackage,
-                      replaceDraftId: tplWorkspace.drafts.length >= 8 ? tplWorkspace.drafts[tplWorkspace.drafts.length - 1]?.id : null,
+                  }
+
+                  // Safety fallback: NEVER drop a generated chart if draft creation failed or no format existed
+                  if (!draftCreatedOk) {
+                    if (contentPackage) {
+                      formatStore.setContentPackage(contentPackage);
+                    }
+                    useChartStore.getState().setFullChart({
+                      ...assistantMsg.chartSnapshot,
+                      replaceMode: true,
+                      name: aiTitle,
                     });
-                    formatStore.openGallery();
+                    useChartStore.getState().setHasJSON(true);
                   }
                 }
               } catch (e) {
                 console.warn('Could not update template workspace from AI:', e);
+                // Safety fallback: preserve chart in live store so user work is never lost
+                useChartStore.getState().setFullChart({
+                  ...assistantMsg.chartSnapshot,
+                  replaceMode: true,
+                  name: aiTitle,
+                });
+                useChartStore.getState().setHasJSON(true);
               }
             } else {
-              // Chart Mode AI response: ensure we are in Chart Mode and never touch Template Drafts
-              if (templateStore.editorMode !== 'chart') {
-                templateStore.performEditorModeChange('chart');
+              // Chart Mode AI response: guarantee activeWorkspace is 'chart' BEFORE writing
+              // so no stale parkedStandaloneWorkspace can ever overwrite the new chart
+              if (useChartStore.getState().activeWorkspace !== 'chart') {
+                useChartStore.getState().exitTemplateWorkspace();
               }
 
-              chartStore.setFullChart({
+              const liveChartStore = useChartStore.getState();
+              liveChartStore.setFullChart({
                 ...assistantMsg.chartSnapshot,
                 replaceMode: true,
                 name: aiTitle,
                 ...(isModifyAction ? { conversationId: modifyCloudId, id: modifySnapshotId } : {}),
               });
-              chartStore.setHasJSON(true);
+              liveChartStore.setHasJSON(true);
+
+              // Safety guarantee: verify the datasets actually landed in the live store
+              if (
+                (useChartStore.getState().chartData?.datasets?.length ?? 0) === 0 &&
+                (assistantMsg.chartSnapshot.chartData?.datasets?.length ?? 0) > 0
+              ) {
+                useChartStore.setState({
+                  chartType: finalChartType,
+                  chartData: assistantMsg.chartSnapshot.chartData,
+                  singleModeData: assistantMsg.chartSnapshot.chartData,
+                  chartConfig: assistantMsg.chartSnapshot.chartConfig as any,
+                  chartMode: 'single',
+                  activeDatasetIndex: 0,
+                  chartTitle: aiTitle || 'Untitled Chart',
+                  hasJSON: true,
+                  activeWorkspace: 'chart',
+                  parkedStandaloneWorkspace: null,
+                  legendFilter: { datasets: {}, slices: {} },
+                });
+              }
 
               try {
                 const { useSnapStateStore } = require('@/lib/stores/snap-state-store');
@@ -943,7 +1044,8 @@ export const useChatStore = create<ChatStore>()(
                 useChartStore.getState().setCurrentSnapshotId(null);
               }
 
-              if (result.action === 'create' && templateStore.generateMode === 'chart') {
+              const isDesktopOrTablet = typeof window !== 'undefined' ? window.innerWidth >= 768 : true;
+              if (isDesktopOrTablet && result.action === 'create' && templateStore.generateMode === 'chart') {
                 try {
                   const styleStore = useChartStyleStore.getState();
                   const userPrompt = (input || "").toLowerCase();
@@ -982,7 +1084,23 @@ export const useChatStore = create<ChatStore>()(
 
         } catch (error: any) {
           if (error?.name === 'AbortError' && !timedOut) {
-            set({ isProcessing: false });
+            if (get().currentConversationId === currentConversationId) {
+              const liveMsgs = get().messages;
+              const stoppedMsg: ChatMessage = {
+                role: 'assistant',
+                content: 'Generation stopped.',
+                timestamp: Date.now(),
+                isError: true,
+              };
+              set({
+                messages: liveMsgs.includes(userMsg)
+                  ? [...liveMsgs, stoppedMsg]
+                  : [...liveMsgs, userMsg, stoppedMsg],
+                isProcessing: false,
+              });
+            } else {
+              set({ isProcessing: false });
+            }
             return;
           }
           if (get().currentConversationId !== currentConversationId) {
@@ -994,29 +1112,33 @@ export const useChatStore = create<ChatStore>()(
 
           // Provide more specific error messages based on error type
           let errorMessage = "Sorry, I couldn't process that. Please try again.";
+          const rawMsg = typeof error?.message === 'string' ? error.message : '';
 
-          if (timedOut || error.message?.includes('timeout') || error.name === 'TimeoutError') {
+          if (timedOut || rawMsg.toLowerCase().includes('timeout') || error.name === 'TimeoutError') {
             errorMessage = "Request timed out. The AI service is taking longer than usual. Please try again.";
-          } else if (error.message?.includes('Empty response from AI service')) {
+          } else if (/failed to fetch|networkerror|load failed|err_network|econnrefused|network request failed/i.test(rawMsg)) {
+            errorMessage = "Couldn't reach the AI server. Check your connection and try again.";
+          } else if (rawMsg.includes('Empty response from AI service')) {
             errorMessage = "The AI service returned an empty response. This might be due to rate limiting or a temporary service issue. Please try again in a moment.";
-          } else if (error.message?.includes('Failed to parse') && error.message?.includes('JSON')) {
+          } else if (rawMsg.includes('Failed to parse') && rawMsg.includes('JSON')) {
             errorMessage = "The AI service returned an invalid response format. Please try rephrasing your request or try again later.";
-          } else if (error.message?.includes('Authentication')) {
+          } else if (rawMsg.includes('Authentication')) {
             errorMessage = "Authentication failed. Please sign in again.";
-          } else if (error.message?.includes('rate limit')) {
+          } else if (rawMsg.toLowerCase().includes('rate limit')) {
             errorMessage = "Too many requests. Please wait a moment before trying again.";
-          } else if (error.message?.includes('API key')) {
+          } else if (rawMsg.includes('API key')) {
             errorMessage = "There's an issue with the AI service configuration. Please try again later.";
-          } else if (error.message && error.message !== "Failed to process request") {
+          } else if (rawMsg && rawMsg !== "Failed to process request") {
             // Use the actual error message if it's descriptive
-            errorMessage = error.message;
+            errorMessage = rawMsg;
           }
 
           // Retain the user's prompt in the chat log and append an assistant error response
           const errorMsg: ChatMessage = {
             role: 'assistant',
             content: errorMessage,
-            timestamp: Date.now()
+            timestamp: Date.now(),
+            isError: true,
           };
           const liveMsgs = get().messages;
           set({

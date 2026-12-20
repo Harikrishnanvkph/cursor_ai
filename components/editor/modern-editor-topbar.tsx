@@ -69,6 +69,7 @@ interface ModernEditorTopBarProps {
   exports: ReturnType<typeof useChartExport>
   hasJSON: boolean
   hasData: boolean
+  hasChatMessages?: boolean
   isSaving: boolean
   isSharingLink: boolean
   currentSnapshotId: string | null
@@ -87,6 +88,7 @@ export const ModernEditorTopBar = memo(function ModernEditorTopBar({
   exports,
   hasJSON,
   hasData,
+  hasChatMessages = false,
   isSaving,
   isSharingLink,
   currentSnapshotId,
@@ -377,18 +379,31 @@ export const ModernEditorTopBar = memo(function ModernEditorTopBar({
 
         {/* Add Chart / Group (Chart Mode) or New Template Chart (Template Mode) or New Chat (AI Chat) */}
         {activeApp === "aichat" ? (
-          <button
-            type="button"
-            onClick={onNewChatClick}
-            className={cn(
-              hasActiveWorkspaceData ? "hidden lg:inline-flex" : "inline-flex",
-              "h-8 px-2.5 flex-shrink-0 items-center justify-center gap-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white font-medium text-xs transition-colors duration-150 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-white/75"
+          <div className="flex items-center gap-1.5 flex-shrink-0">
+            {!hasActiveWorkspaceData && hasChatMessages && onNewChatClick && (
+              <button
+                type="button"
+                onClick={onNewChatClick}
+                className="h-8 px-2.5 flex-shrink-0 inline-flex items-center justify-center gap-1.5 rounded-lg bg-white/10 hover:bg-rose-500/80 text-white font-medium text-xs transition-colors duration-150 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-white/75"
+                title="Clear failed or active chat"
+              >
+                <Trash2 className="w-3.5 h-3.5 text-white/90 shrink-0" strokeWidth={1.8} />
+                <span className="hidden sm:inline">Clear Chat</span>
+              </button>
             )}
-            title="Start a new AI chart conversation"
-          >
-            <SquarePen className="w-3.5 h-3.5 text-white/90 shrink-0" strokeWidth={1.8} />
-            <span>New Chat</span>
-          </button>
+            <button
+              type="button"
+              onClick={onNewChatClick}
+              className={cn(
+                hasActiveWorkspaceData ? "hidden lg:inline-flex" : "inline-flex",
+                "h-8 px-2.5 flex-shrink-0 items-center justify-center gap-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white font-medium text-xs transition-colors duration-150 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-white/75"
+              )}
+              title="Start a new AI chart conversation"
+            >
+              <SquarePen className="w-3.5 h-3.5 text-white/90 shrink-0" strokeWidth={1.8} />
+              <span>New Chat</span>
+            </button>
+          </div>
         ) : editorMode === "template" ? (
           <button
             type="button"

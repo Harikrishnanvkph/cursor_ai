@@ -47,6 +47,7 @@ export function AiChatSidebar({ leftSidebarOpen, setLeftSidebarOpen }: AiChatSid
     currentChartState,
     isProcessing,
     continueConversation,
+    retryPrompt,
     startNewConversation,
     setMessages,
     selectedModel,
@@ -58,6 +59,7 @@ export function AiChatSidebar({ leftSidebarOpen, setLeftSidebarOpen }: AiChatSid
     currentChartState: s.currentChartState,
     isProcessing: s.isProcessing,
     continueConversation: s.continueConversation,
+    retryPrompt: s.retryPrompt,
     startNewConversation: s.startNewConversation,
     setMessages: s.setMessages,
     selectedModel: s.selectedModel,
@@ -139,24 +141,47 @@ export function AiChatSidebar({ leftSidebarOpen, setLeftSidebarOpen }: AiChatSid
       if (err?.code === 'AI_CREDITS_EXHAUSTED' || err?.message?.toLowerCase().includes('credit')) {
         setIsUpgradeOpen(true)
       }
-      setInput(userInput)
       toast.error(err.message || "Failed to process request")
-
-      // Update textarea height to fit the restored text
-      if (textareaRef.current) {
-        setTimeout(() => {
-          if (textareaRef.current) {
-            textareaRef.current.style.height = "34px"
-            textareaRef.current.style.overflowY = "hidden"
-          }
-        }, 50)
-      }
     }
 
     setTimeout(() => {
       messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
     }, 100)
   }, [input, isProcessing, continueConversation, isChatDisabled, setInput, textareaRef, user, aiCreditsRemaining, aiCreditsLimit])
+
+  const handleRetryPrompt = useCallback(async (prompt: string) => {
+    if (!prompt.trim() || isProcessing || isChatDisabled) return
+    const templateStore = useTemplateStore.getState()
+    const formatStore = useFormatGalleryStore.getState()
+    const isTemplate =
+      templateStore.editorMode === 'template' ||
+      templateStore.generateMode === 'template' ||
+      templateStore.generateMode === 'format' ||
+      Boolean(formatStore.selectedFormatId) ||
+      Boolean(templateStore.currentTemplate)
+    const requiredCredits = isTemplate ? 2 : 1
+
+    if (user && aiCreditsRemaining < requiredCredits) {
+      setIsUpgradeOpen(true)
+      toast.error(
+        isTemplate
+          ? `Template mode requires 2 AI credits, but you have ${aiCreditsRemaining} remaining. Top up your AI credits to continue!`
+          : `You have reached your limit of ${aiCreditsLimit} AI credits. Top up your AI credits to continue!`
+      )
+      return
+    }
+    try {
+      await retryPrompt(prompt)
+    } catch (err: any) {
+      if (err?.code === 'AI_CREDITS_EXHAUSTED' || err?.message?.toLowerCase().includes('credit')) {
+        setIsUpgradeOpen(true)
+      }
+      toast.error(err.message || "Failed to process request")
+    }
+    setTimeout(() => {
+      messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+    }, 100)
+  }, [isProcessing, isChatDisabled, retryPrompt, user, aiCreditsRemaining, aiCreditsLimit])
 
   // Auto-adjust textarea to 1 row (34px) or 2 rows max (58px) depending on content height needed
   const adjustTextareaHeight = useCallback(() => {
@@ -370,6 +395,8 @@ export function AiChatSidebar({ leftSidebarOpen, setLeftSidebarOpen }: AiChatSid
               input={input}
               setInput={setInput}
               onSend={handleSend}
+              onRetry={handleRetryPrompt}
+              onClearChat={handleNewConversation}
               isProcessing={isProcessing}
               hasActiveChart={hasActiveChart}
               showActiveBanner={false}

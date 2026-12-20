@@ -269,6 +269,8 @@ function isSnapshotModifiedFromCatalog(
 
 // Guard to prevent mount mutations from triggering passive idle flush
 let isMountingDraft = false
+// Ensure hydration reconciliation runs strictly once per app session
+let hasReconciledWorkspaceOnHydration = false
 // In-memory extra series backup when toggling Grouped -> Single -> Grouped within the same session
 const groupedExtraSeriesBackup = new Map<string, any[]>()
 
@@ -975,6 +977,8 @@ export const useTemplateWorkspaceStore = create<TemplateWorkspaceStore>()(
       },
 
       reconcileWorkspaceOnHydration: () => {
+        if (hasReconciledWorkspaceOnHydration) return
+        hasReconciledWorkspaceOnHydration = true
         const state = get()
         const tplStore = getTemplateStoreLazy().getState()
         const chartStore = useChartStore.getState()

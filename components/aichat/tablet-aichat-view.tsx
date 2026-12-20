@@ -15,9 +15,11 @@ import { PromptTemplate, ChatWindow } from "@/components/aichat"
 import { ChatSettingsPopover } from "@/components/aichat/chat-settings-popover"
 import { UpgradeProDialog } from "@/components/dialogs/upgrade-pro-dialog"
 import { SaveChartDialog } from "@/components/ui/save-chart-dialog"
+import { ClearChartDialog } from "@/components/dialogs/clear-chart-dialog"
 import { ModeChangeConfirmDialog } from "@/components/dialogs/mode-change-confirm-dialog"
 import { useChatStore } from "@/lib/chat-store"
 import { useTemplateStore } from "@/lib/template-store"
+import { useTemplateWorkspaceStore } from "@/lib/stores/template-workspace-store"
 import { useShallow } from "zustand/react/shallow"
 import { dataService } from "@/lib/data-service"
 import { toast } from "sonner"
@@ -36,6 +38,8 @@ export interface TabletAiChatViewProps {
   input: string
   setInput: (input: string) => void
   handleSend: (e?: React.FormEvent) => void
+  onRetry?: (prompt: string) => void
+  hasConversationMessages?: boolean
   handleInputChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => void
   handlePaste: () => void
   textareaRef: React.RefObject<HTMLTextAreaElement | null>
@@ -84,6 +88,8 @@ export function TabletAiChatView({
   input,
   setInput,
   handleSend,
+  onRetry,
+  hasConversationMessages = false,
   handleInputChange,
   handlePaste,
   textareaRef,
@@ -122,15 +128,19 @@ export function TabletAiChatView({
   const [tabletRightSidebarOpen, setTabletRightSidebarOpen] = useState(false)
   const [tabletRightSidebarContent, setTabletRightSidebarContent] = useState<'messages' | 'tools' | 'history' | null>(null)
   const [isSharingLink, setIsSharingLink] = useState(false)
+  const [clearDialogOpen, setClearDialogOpen] = useState(false)
 
   const { editorMode, currentTemplate, templateInBackground } = useTemplateStore(useShallow(s => ({
     editorMode: s.editorMode,
     currentTemplate: s.currentTemplate,
     templateInBackground: s.templateInBackground,
   })))
+  const activeDraft = useTemplateWorkspaceStore(s =>
+    s.activeDraftId ? s.drafts.find(d => d.id === s.activeDraftId) || null : null
+  )
   const hasVisualContent = Boolean(
     (chartData?.datasets?.length > 0 && hasJSON) ||
-    (editorMode === 'template' && (currentTemplate || templateInBackground))
+    (editorMode === 'template' && (Boolean(activeDraft) || currentTemplate || templateInBackground))
   )
 
   const handleTabletIconClick = useCallback((contentType: 'messages' | 'tools' | 'history') => {
@@ -225,16 +235,19 @@ export function TabletAiChatView({
               </button>
             )}
 
-            {/* Clear Workspace Button */}
-            {hasActiveChart && (
+            {/* Clear Workspace / Chat Button (always visible whenever chart OR messages exist, including failed fetches) */}
+            {(hasVisualContent || hasConversationMessages) && (
               <button
                 onClick={() => {
-                  if (window.confirm("Are you sure you want to clear the current workspace and chat?")) {
-                    handleResetChart()
+                  if (hasVisualContent) {
+                    setClearDialogOpen(true)
+                  } else {
+                    handleNewConversation()
+                    toast.success("Chat cleared")
                   }
                 }}
                 className="p-2 rounded-xl text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 border border-transparent hover:border-red-200 dark:hover:border-red-900/50 transition-colors cursor-pointer"
-                title="Clear Workspace"
+                title={hasVisualContent ? "Clear Workspace" : "Clear Chat"}
               >
                 <Trash2 className="w-4 h-4" />
               </button>
@@ -481,6 +494,8 @@ export function TabletAiChatView({
                     input={input}
                     setInput={setInput}
                     onSend={handleSend}
+                    onRetry={onRetry}
+                    onClearChat={handleNewConversation}
                     isProcessing={isProcessing}
                     hasActiveChart={hasActiveChart}
                     showActiveBanner={showActiveBanner}
@@ -510,6 +525,15 @@ export function TabletAiChatView({
           </div>
         </div>
       )}
+
+      {/* Clear Workspace Dialog for Tablet */}
+      <ClearChartDialog
+        open={clearDialogOpen}
+        onOpenChange={setClearDialogOpen}
+        onSuccess={() => {
+          handleResetChart()
+        }}
+      />
 
       {/* Save Dialog Popup for Tablet */}
       <SaveChartDialog
