@@ -1766,7 +1766,9 @@ export function TemplateChartPreview({
               style={{
                 width: width,
                 height: height,
-                transform: `translate3d(${panX}px, ${panY}px, 0px) scale(${exactScale})`,
+                transform: isDragging
+                  ? `translate3d(${panX}px, ${panY}px, 0px) scale(${exactScale})`
+                  : `translate(${panX}px, ${panY}px) scale(${exactScale})`,
                 transformOrigin: 'top left',
                 willChange: isDragging ? 'transform' : 'auto',
                 backfaceVisibility: isDragging ? 'hidden' : 'visible',

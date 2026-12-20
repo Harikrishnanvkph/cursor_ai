@@ -116,6 +116,8 @@ function ChartStyleGalleryContent() {
       const target = e.target as HTMLElement
       // Don't close if clicking the Styles button itself (toggle handles that)
       if (target.closest('[data-styles-toggle]')) return
+      // Don't close if clicking inside the full-screen ChartStyleGalleryPage overlay
+      if (target.closest('[data-style-gallery-page]')) return
       // Don't close if clicking inside a Dialog portal/content modal
       if (target.closest('[role="dialog"]') || target.closest('[data-radix-portal]')) return
 

@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo, useRef, useEffect, useCallback } from "react"
 import dynamic from "next/dynamic"
+import { useStore } from "zustand"
 import { useShallow } from "zustand/react/shallow"
 import { useRouter } from "next/navigation"
 import {
@@ -31,9 +32,13 @@ import {
   X,
   ArrowUpRight,
   ChevronRight,
+  ChevronDown,
   Copy,
   ExternalLink,
   Share2,
+  Undo2,
+  Redo2,
+  ScanSearch,
 } from "lucide-react"
 import {
   Sheet,
@@ -62,7 +67,9 @@ import { useTemplateStore } from "@/lib/template-store"
 import { useTemplateWorkspaceStore } from "@/lib/stores/template-workspace-store"
 import { useFormatGalleryStore } from "@/lib/stores/format-gallery-store"
 import { useChartStyleStore } from "@/lib/stores/chart-style-store"
+import { useLoupeStore } from "@/lib/stores/loupe-store"
 import { useUIStore } from "@/lib/stores/ui-store"
+import { ChartBgColorPicker } from "@/components/chart-preview/chart-bg-color-picker"
 import { PanelErrorBoundary } from "@/components/ui/panel-error-boundary"
 import { useChartRename } from "@/lib/hooks/use-chart-rename"
 import { useChartExport } from "@/lib/hooks/use-chart-export"
@@ -201,6 +208,7 @@ export function MobileModernAiChat({
   const [studioExpanded, setStudioExpanded] = useState(false)
   const [tuneSheetOpen, setTuneSheetOpen] = useState(false)
   const [recentsOpen, setRecentsOpen] = useState(false)
+  const [docSheetOpen, setDocSheetOpen] = useState(false)
   const [actionsSheetOpen, setActionsSheetOpen] = useState(false)
   const [optionsSheetOpen, setOptionsSheetOpen] = useState(false)
   const [exportSheetOpen, setExportSheetOpen] = useState(false)
@@ -215,6 +223,17 @@ export function MobileModernAiChat({
 
   const canvasBgType = useUIStore((s) => s.canvasBgType)
   const canvasBgColor = useUIStore((s) => s.canvasBgColor)
+
+  const { undo: temporalUndo, redo: temporalRedo, pastStates, futureStates } = useStore(useChartStore.temporal)
+  const canUndo = pastStates.length > 0
+  const canRedo = futureStates.length > 0
+
+  const { isLoupeActive, toggleLoupe } = useLoupeStore(
+    useShallow((s) => ({
+      isLoupeActive: s.isLoupeActive,
+      toggleLoupe: s.toggleLoupe,
+    }))
+  )
 
   const {
     editorMode,
@@ -486,6 +505,7 @@ export function MobileModernAiChat({
     handleNewConversation()
     setStudioExpanded(false)
     setTuneSheetOpen(false)
+    setDocSheetOpen(false)
     setActionsSheetOpen(false)
   }, [handleNewConversation])
 
@@ -517,27 +537,18 @@ export function MobileModernAiChat({
         {hasVisualContent && (
           <button
             type="button"
-            onClick={() => setActionsSheetOpen(true)}
-            className="h-8 px-2.5 max-w-[46vw] rounded-full bg-slate-100/80 hover:bg-slate-200/70 text-xs font-semibold text-slate-800 truncate min-w-0 transition-colors cursor-pointer"
-            title="Document options"
+            onClick={() => setDocSheetOpen(true)}
+            className="h-8 px-2.5 max-w-[46vw] rounded-full bg-slate-100/80 hover:bg-slate-200/70 text-xs font-semibold text-slate-800 flex items-center gap-1 min-w-0 transition-colors cursor-pointer"
+            title="Document settings"
           >
-            {chartSummary.title}
+            <span className="truncate min-w-0">{chartSummary.title}</span>
+            <ChevronDown className="w-3 h-3 text-slate-500 shrink-0" />
           </button>
         )}
 
         {/* Right: Always-reachable New Chat / Clear escape hatch */}
         <div className="flex items-center gap-1 shrink-0">
-          {!hasActivity ? (
-            <button
-              type="button"
-              onClick={() => setRecentsOpen(true)}
-              className="h-8 w-8 rounded-lg flex items-center justify-center text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
-              title="Recent Charts"
-              aria-label="Recent Charts"
-            >
-              <Clock className="w-4 h-4" strokeWidth={1.9} />
-            </button>
-          ) : (
+          {hasActivity && (
             <>
               <button
                 type="button"
@@ -621,10 +632,12 @@ export function MobileModernAiChat({
                 {hasVisualContent && (
                   <button
                     type="button"
-                    onClick={() => setActionsSheetOpen(true)}
-                    className="h-8 px-2.5 max-w-[44vw] rounded-full bg-slate-100/70 hover:bg-slate-200/60 text-xs font-semibold text-slate-800 truncate min-w-0 cursor-pointer transition-colors"
+                    onClick={() => setDocSheetOpen(true)}
+                    className="h-8 px-2.5 max-w-[44vw] rounded-full bg-slate-100/70 hover:bg-slate-200/60 text-xs font-semibold text-slate-800 flex items-center gap-1 min-w-0 cursor-pointer transition-colors"
+                    title="Document settings"
                   >
-                    {chartSummary.title}
+                    <span className="truncate min-w-0">{chartSummary.title}</span>
+                    <ChevronDown className="w-3 h-3 text-slate-500 shrink-0" />
                   </button>
                 )}
 
@@ -731,6 +744,7 @@ export function MobileModernAiChat({
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
+                    data-styles-toggle
                     onClick={() => {
                       if (editorMode === "template") {
                         openGallery()
@@ -751,12 +765,13 @@ export function MobileModernAiChat({
                     type="button"
                     onClick={() => {
                       setStudioExpanded(true)
-                      setTuneSheetOpen(true)
+                      setTuneSheetOpen(false)
+                      setShowActiveBanner(false)
                     }}
                     className="h-8 px-2.5 rounded-lg text-[11px] font-semibold text-slate-700 hover:bg-slate-100 flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
-                    <SlidersHorizontal className="w-3.5 h-3.5 text-[#7B4CE8]" />
-                    <span>Tune</span>
+                    <Maximize2 className="w-3.5 h-3.5 text-[#7B4CE8]" />
+                    <span>View</span>
                   </button>
                   <button
                     type="button"
@@ -770,11 +785,12 @@ export function MobileModernAiChat({
 
                 <button
                   type="button"
-                  onClick={() => setStudioExpanded(true)}
-                  className="h-8 px-2.5 rounded-lg bg-violet-50 hover:bg-violet-100 text-[11px] font-semibold text-[#5E35B8] flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                  onClick={() => router.push("/editor")}
+                  className="h-8 px-2.5 rounded-lg bg-violet-50 hover:bg-violet-100 text-[11px] font-semibold text-[#5E35B8] flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                  title="Open in Advanced Editor"
                 >
-                  <span>Studio</span>
-                  <Maximize2 className="w-3 h-3" />
+                  <Edit3 className="w-3.5 h-3.5 text-[#7B4CE8]" />
+                  <span>Editor</span>
                 </button>
               </div>
             )}
@@ -852,6 +868,7 @@ export function MobileModernAiChat({
                   <div className="flex items-center gap-1 shrink-0">
                     <button
                       type="button"
+                      data-styles-toggle
                       onClick={() => {
                         if (editorMode === "template") {
                           openGallery()
@@ -1278,7 +1295,129 @@ export function MobileModernAiChat({
         </SheetContent>
       </Sheet>
 
-      {/* 4. Document Actions Sheet (···) */}
+      {/* 4a. Document Settings Sheet (Center Title Pill) */}
+      <Sheet open={docSheetOpen} onOpenChange={setDocSheetOpen}>
+        <SheetContent
+          side="bottom"
+          onOpenAutoFocus={(e) => e.preventDefault()}
+          className="rounded-t-2xl max-h-[82dvh] overflow-y-auto overflow-x-hidden p-4 pb-safe bg-white border-t border-slate-200 z-[110] font-sans w-full max-w-2xl mx-auto"
+        >
+          <SheetHeader className="text-left pr-8 pb-3 border-b border-slate-100 space-y-1">
+            <SheetTitle className="text-sm font-semibold text-slate-900">
+              Document Settings
+            </SheetTitle>
+            <SheetDescription asChild>
+              <div>
+                <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 text-[11px] font-medium text-slate-600 tabular-nums">
+                  {chartSummary.aspectLabel} · {chartSummary.dimsText}
+                </span>
+              </div>
+            </SheetDescription>
+          </SheetHeader>
+
+          {hasVisualContent && (
+            <div className="pt-4 space-y-4">
+              {/* Inline Title Rename */}
+              {rename.canEditTitle && (
+                <div className="space-y-1.5">
+                  <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    Title
+                  </label>
+                  <div className="flex items-center gap-1.5 h-10 w-full rounded-xl border border-slate-200/90 bg-slate-50/70 focus-within:bg-white focus-within:border-[#7B4CE8] focus-within:ring-2 focus-within:ring-[#7B4CE8]/15 px-3 pr-1.5 transition-colors overflow-hidden">
+                    <input
+                      type="text"
+                      value={rename.isRenaming ? rename.renameValue : rename.chartTitle}
+                      onFocus={() => {
+                        if (!rename.isRenaming) rename.handleStartRename()
+                      }}
+                      onChange={(e) => rename.setRenameValue(e.target.value)}
+                      onKeyDown={rename.handleRenameKeyDown}
+                      className="mobile-input-no-zoom flex-1 min-w-0 w-full bg-transparent text-slate-900 font-medium placeholder:text-slate-400 focus:outline-none truncate"
+                      placeholder="Chart title..."
+                      disabled={rename.isSavingRename}
+                    />
+                    {rename.isRenaming && (
+                      <button
+                        type="button"
+                        onClick={rename.handleSaveRename}
+                        disabled={rename.isSavingRename}
+                        className="shrink-0 h-7 px-2.5 rounded-lg bg-[#7B4CE8] hover:bg-[#6A3CD8] text-white text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-60"
+                      >
+                        {rename.isSavingRename ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Check className="w-3 h-3" strokeWidth={2.4} />
+                        )}
+                        <span>Save</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Editor Mode Segmented Toggle */}
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Editor Mode
+                </label>
+                <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100/90 border border-slate-200/60">
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchWorkspaceMode("chart")}
+                    className={cn(
+                      "h-9 rounded-lg text-xs font-semibold transition-all cursor-pointer",
+                      editorMode === "chart"
+                        ? "bg-white text-[#7B4CE8] shadow-2xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    )}
+                  >
+                    Chart
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchWorkspaceMode("template")}
+                    className={cn(
+                      "h-9 rounded-lg text-xs font-semibold transition-all cursor-pointer",
+                      editorMode === "template"
+                        ? "bg-white text-[#7B4CE8] shadow-2xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    )}
+                  >
+                    Template
+                  </button>
+                </div>
+              </div>
+
+              {/* Chart Type Picker Row */}
+              <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDocSheetOpen(false)
+                    setChartTypeSheetOpen(true)
+                  }}
+                  className="w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-lg border border-slate-200/60 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 transition-colors cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <span className="w-7 h-7 rounded-lg bg-violet-50 text-[#7B4CE8] flex items-center justify-center shrink-0">
+                      <BarChart2 className="w-3.5 h-3.5" />
+                    </span>
+                    <span className="truncate">Chart Type</span>
+                  </span>
+                  <span className="flex items-center gap-1.5 shrink-0">
+                    <span className="px-2 py-0.5 rounded-md bg-slate-100 text-[11px] font-medium text-slate-600">
+                      {getChartTypeName(chartType)}
+                    </span>
+                    <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
+        </SheetContent>
+      </Sheet>
+
+      {/* 4b. Chart / Chat Actions Sheet (···) */}
       <Sheet open={actionsSheetOpen} onOpenChange={setActionsSheetOpen}>
         <SheetContent
           side="bottom"
@@ -1286,196 +1425,176 @@ export function MobileModernAiChat({
           className="rounded-t-2xl max-h-[85dvh] overflow-y-auto overflow-x-hidden p-4 pb-safe bg-white border-t border-slate-200 z-[110] font-sans w-full max-w-2xl mx-auto"
         >
           <SheetHeader className="text-left pr-8 pb-3 border-b border-slate-100">
-            <SheetTitle className="text-sm font-semibold text-slate-900 truncate">
-              {hasVisualContent ? chartSummary.title : "Chat Actions"}
+            <SheetTitle className="text-sm font-semibold text-slate-900">
+              {hasVisualContent ? "Chart Actions" : "Chat Actions"}
             </SheetTitle>
-            <SheetDescription className="text-xs text-slate-500">
+            <SheetDescription className="sr-only">
               {hasVisualContent
-                ? `${chartSummary.typeLabel} · ${chartSummary.aspectLabel} · ${chartSummary.dimsText}`
-                : "History, editor shortcut, and chat actions"}
+                ? "Undo, redo, canvas controls, share link, and clear workspace"
+                : "Generation options and clear chat"}
             </SheetDescription>
           </SheetHeader>
 
-          <div className="pt-4 space-y-3">
-            {/* Inline Rename (only when a chart exists) */}
-            {hasVisualContent && rename.canEditTitle && (
-              <div className="flex items-center gap-1.5 h-10 w-full rounded-xl border border-slate-200/90 bg-slate-50/70 focus-within:bg-white focus-within:border-[#7B4CE8] focus-within:ring-2 focus-within:ring-[#7B4CE8]/15 px-3 pr-1.5 transition-colors overflow-hidden">
-                <input
-                  type="text"
-                  value={rename.isRenaming ? rename.renameValue : rename.chartTitle}
-                  onFocus={() => {
-                    if (!rename.isRenaming) rename.handleStartRename()
-                  }}
-                  onChange={(e) => rename.setRenameValue(e.target.value)}
-                  onKeyDown={rename.handleRenameKeyDown}
-                  className="mobile-input-no-zoom flex-1 min-w-0 w-full bg-transparent text-slate-900 font-medium placeholder:text-slate-400 focus:outline-none truncate"
-                  placeholder="Chart title..."
-                  disabled={rename.isSavingRename}
-                />
-                {rename.isRenaming && (
+          {hasVisualContent ? (
+            <div className="pt-3.5 space-y-4">
+              {/* 1. Undo / Redo */}
+              <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100/90 border border-slate-200/60">
+                <button
+                  type="button"
+                  disabled={!canUndo}
+                  onClick={() => temporalUndo()}
+                  className={cn(
+                    "h-9 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all",
+                    canUndo
+                      ? "bg-white text-slate-800 shadow-2xs hover:bg-slate-50 cursor-pointer"
+                      : "text-slate-400 cursor-not-allowed"
+                  )}
+                >
+                  <Undo2 className="w-3.5 h-3.5" />
+                  <span>Undo</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!canRedo}
+                  onClick={() => temporalRedo()}
+                  className={cn(
+                    "h-9 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all",
+                    canRedo
+                      ? "bg-white text-slate-800 shadow-2xs hover:bg-slate-50 cursor-pointer"
+                      : "text-slate-400 cursor-not-allowed"
+                  )}
+                >
+                  <Redo2 className="w-3.5 h-3.5" />
+                  <span>Redo</span>
+                </button>
+              </div>
+
+              {/* 2. Workspace & Canvas */}
+              <div className="space-y-1.5">
+                <div className="px-0.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    Workspace &amp; Canvas
+                  </span>
+                </div>
+                <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-2">
+                  <div className="rounded-lg border border-slate-200/70 bg-white overflow-hidden divide-y divide-slate-100">
+                    <div className="p-0.5">
+                      <ChartBgColorPicker variant="dropdown-item" />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        toggleLoupe()
+                        setActionsSheetOpen(false)
+                      }}
+                      className="w-full flex items-center justify-between px-3 py-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <ScanSearch className="w-4 h-4 text-[#7B4CE8] shrink-0" />
+                        <span>Loupe View</span>
+                      </span>
+                      <span
+                        className={cn(
+                          "text-[10px] font-semibold px-2 py-0.5 rounded-full uppercase tracking-wide",
+                          isLoupeActive
+                            ? "bg-violet-100 text-[#5E35B8]"
+                            : "bg-slate-100 text-slate-500"
+                        )}
+                      >
+                        {isLoupeActive ? "ON" : "OFF"}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* 3. Share Link */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between px-0.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                    <Share2 className="w-3 h-3" />
+                    <span>Share Link</span>
+                  </span>
+                  {!currentSnapshotId && (
+                    <span className="text-[11px] text-slate-400">Save to cloud first</span>
+                  )}
+                </div>
+                <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-2 grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    onClick={rename.handleSaveRename}
-                    disabled={rename.isSavingRename}
-                    className="shrink-0 h-7 px-2.5 rounded-lg bg-[#7B4CE8] hover:bg-[#6A3CD8] text-white text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-60"
+                    disabled={!currentSnapshotId || isSharingLink}
+                    onClick={() => {
+                      setActionsSheetOpen(false)
+                      handleCopyShareLink()
+                    }}
+                    className="h-10 rounded-lg border border-slate-200/70 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center justify-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
                   >
-                    {rename.isSavingRename ? (
-                      <Loader2 className="w-3 h-3 animate-spin" />
+                    {isSharingLink ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     ) : (
-                      <Check className="w-3 h-3" strokeWidth={2.4} />
+                      <Copy className="w-3.5 h-3.5 text-slate-500" />
                     )}
-                    <span>Save</span>
+                    <span>Copy Link</span>
                   </button>
-                )}
+                  <button
+                    type="button"
+                    disabled={!currentSnapshotId || isSharingLink}
+                    onClick={() => {
+                      setActionsSheetOpen(false)
+                      handleOpenShareLink()
+                    }}
+                    className="h-10 rounded-lg border border-slate-200/70 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center justify-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 text-slate-500" />
+                    <span>Open Share</span>
+                  </button>
+                </div>
               </div>
-            )}
 
-            {/* Chart / Template Mode Toggle (only when a chart exists) */}
-            {hasVisualContent && (
-              <div className="grid grid-cols-2 p-1 rounded-xl bg-slate-100 border border-slate-200/60">
-                <button
-                  type="button"
-                  onClick={() => handleSwitchWorkspaceMode("chart")}
-                  className={cn(
-                    "h-9 rounded-lg text-xs font-semibold transition-colors cursor-pointer",
-                    editorMode === "chart"
-                      ? "bg-white text-[#7B4CE8] shadow-2xs"
-                      : "text-slate-600"
-                  )}
-                >
-                  Chart Mode
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSwitchWorkspaceMode("template")}
-                  className={cn(
-                    "h-9 rounded-lg text-xs font-semibold transition-colors cursor-pointer",
-                    editorMode === "template"
-                      ? "bg-white text-[#7B4CE8] shadow-2xs"
-                      : "text-slate-600"
-                  )}
-                >
-                  Template Mode
-                </button>
-              </div>
-            )}
-
-            {/* Action Rows */}
-            <div className="space-y-1">
-              {hasVisualContent && (
+              {/* 4. Clear Workspace */}
+              <div className="border-t border-slate-100 pt-2">
                 <button
                   type="button"
                   onClick={() => {
                     setActionsSheetOpen(false)
-                    setChartTypeSheetOpen(true)
-                  }}
-                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-slate-50 text-xs font-medium text-slate-800 cursor-pointer"
-                >
-                  <span className="flex items-center gap-2.5">
-                    <BarChart2 className="w-4 h-4 text-[#7B4CE8]" />
-                    <span>Change Chart Type</span>
-                  </span>
-                  <span className="text-[11px] text-slate-500 flex items-center gap-1">
-                    {getChartTypeName(chartType)}
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => {
-                  setActionsSheetOpen(false)
-                  setRecentsOpen(true)
-                }}
-                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-slate-50 text-xs font-medium text-slate-800 cursor-pointer"
-              >
-                <span className="flex items-center gap-2.5">
-                  <Clock className="w-4 h-4 text-slate-500" />
-                  <span>Recent Charts &amp; History</span>
-                </span>
-                <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setActionsSheetOpen(false)
-                  router.push("/editor")
-                }}
-                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-slate-50 text-xs font-medium text-slate-800 cursor-pointer"
-              >
-                <span className="flex items-center gap-2.5">
-                  <Edit3 className="w-4 h-4 text-slate-500" />
-                  <span>Open in Advanced Editor</span>
-                </span>
-                <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
-              </button>
-
-              {/* Share Link Actions (only when a chart exists) */}
-              {hasVisualContent && (
-                <div className="pt-2 space-y-1.5">
-                  <div className="flex items-center justify-between px-1">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                      <Share2 className="w-3 h-3" />
-                      <span>Share Link</span>
-                    </span>
-                    {!currentSnapshotId && (
-                      <span className="text-[11px] text-slate-400">Save to cloud first</span>
-                    )}
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      disabled={!currentSnapshotId || isSharingLink}
-                      onClick={() => {
-                        setActionsSheetOpen(false)
-                        handleCopyShareLink()
-                      }}
-                      className="h-10 rounded-xl border border-slate-200/80 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 flex items-center justify-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                    >
-                      {isSharingLink ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5 text-slate-500" />
-                      )}
-                      <span>Copy Link</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!currentSnapshotId || isSharingLink}
-                      onClick={() => {
-                        setActionsSheetOpen(false)
-                        handleOpenShareLink()
-                      }}
-                      className="h-10 rounded-xl border border-slate-200/80 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 flex items-center justify-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5 text-slate-500" />
-                      <span>Open Share</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              <div className="my-1 border-t border-slate-100" />
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (hasVisualContent) {
-                    setActionsSheetOpen(false)
                     setClearDialogOpen(true)
-                  } else {
-                    handleClearOrNewChat()
-                  }
-                }}
-                className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl hover:bg-rose-50 text-xs font-semibold text-rose-600 cursor-pointer"
-              >
-                <Trash2 className="w-4 h-4" />
-                <span>{hasVisualContent ? "Clear Workspace" : "Clear Chat"}</span>
-              </button>
+                  }}
+                  className="w-full h-10 rounded-xl text-rose-600 hover:bg-rose-50 text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>Clear Workspace</span>
+                </button>
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="pt-3.5 space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setActionsSheetOpen(false)
+                  setOptionsSheetOpen(true)
+                }}
+                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl border border-slate-200/80 bg-slate-50/50 hover:bg-slate-100/70 text-xs font-semibold text-slate-800 transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5">
+                  <SlidersHorizontal className="w-4 h-4 text-[#7B4CE8]" />
+                  <span>AI &amp; Generation Options</span>
+                </span>
+                <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+              </button>
+
+              <div className="border-t border-slate-100 pt-2">
+                <button
+                  type="button"
+                  onClick={handleClearOrNewChat}
+                  className="w-full h-10 rounded-xl text-rose-600 hover:bg-rose-50 text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>Clear Chat</span>
+                </button>
+              </div>
+            </div>
+          )}
         </SheetContent>
       </Sheet>
 

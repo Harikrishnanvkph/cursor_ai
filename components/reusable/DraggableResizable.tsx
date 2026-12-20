@@ -87,6 +87,9 @@ export function DraggableResizable({
   const startMouse = useRef({ x: 0, y: 0 })
   const startRect = useRef({ x, y, width, height })
   const lastEmittedRef = useRef<{ x: number; y: number; width: number; height: number } | null>(null)
+  const pendingMoveRectRef = useRef<{ x: number; y: number; width: number; height: number } | null>(null)
+  const pendingTransformClearRef = useRef(false)
+  const activePointerIdRef = useRef<number | null>(null)
   const hasMovedRef = useRef(false)
   const rafRef = useRef<number | null>(null)
   const pendingPointerRef = useRef<{ x: number; y: number; ctrlKey: boolean; altKey: boolean } | null>(null)
@@ -94,6 +97,20 @@ export function DraggableResizable({
   const setCursor = (cursor: string) => {
     document.body.style.cursor = cursor
   }
+
+  const clearDragTransform = useCallback(() => {
+    const el = containerRef.current
+    if (!el) return
+    el.style.transform = ""
+    el.style.willChange = ""
+  }, [])
+
+  // Remove imperative move transform in the same frame React paints the committed left/top.
+  React.useLayoutEffect(() => {
+    if (!pendingTransformClearRef.current) return
+    pendingTransformClearRef.current = false
+    clearDragTransform()
+  })
 
   const clampRect = useCallback((rect: { x: number; y: number; width: number; height: number }) => {
     const nwidth = Math.round(Math.max(minWidth, Math.min(rect.width, bounds.width)))
@@ -110,19 +127,22 @@ export function DraggableResizable({
     cb(next)
   }, [])
 
-  const beginGesture = (e: React.MouseEvent, handle: ResizeHandle | null) => {
+  const beginGesture = (e: React.PointerEvent, handle: ResizeHandle | null) => {
+    activePointerIdRef.current = e.pointerId
     startMouse.current = { x: e.clientX, y: e.clientY }
     startRect.current = { x, y, width, height }
     lastEmittedRef.current = { x, y, width, height }
+    pendingMoveRectRef.current = null
     hasMovedRef.current = false
     if (handle) setIsResizing(handle)
     else setIsDragging(true)
   }
 
-  const onMouseDownDrag = (e: React.MouseEvent) => {
-    if (disabled || e.button !== 0) return
+  const onPointerDownDrag = (e: React.PointerEvent) => {
+    if (disabled || !e.isPrimary) return
+    if (e.pointerType === "mouse" && e.button !== 0) return
     e.stopPropagation()
-    e.preventDefault()
+    if (e.pointerType === "mouse") e.preventDefault()
     // Select-first: unselected elements only select on click without initiating move/resize
     if (!selected) {
       onSelect?.(e)
@@ -133,10 +153,11 @@ export function DraggableResizable({
     beginGesture(e, null)
   }
 
-  const onMouseDownResize = (handle: ResizeHandle) => (e: React.MouseEvent) => {
-    if (disabled || locked || e.button !== 0) return
+  const onPointerDownResize = (handle: ResizeHandle) => (e: React.PointerEvent) => {
+    if (disabled || locked || !e.isPrimary) return
+    if (e.pointerType === "mouse" && e.button !== 0) return
     e.stopPropagation()
-    e.preventDefault()
+    if (e.pointerType === "mouse") e.preventDefault()
     if (!selected) onSelect?.(e)
     beginGesture(e, handle)
   }
@@ -166,7 +187,16 @@ export function DraggableResizable({
       const next = curSnapRect
         ? curSnapRect(raw, 'move', { altKey }) || raw
         : { ...raw, x: magneticSnap(raw.x, curGrid, altKey), y: magneticSnap(raw.y, curGrid, altKey) }
-      emit(curClampRect(next), curOnChange)
+      const clamped = curClampRect(next)
+      const prev = pendingMoveRectRef.current ?? lastEmittedRef.current
+      if (!prev || prev.x !== clamped.x || prev.y !== clamped.y || prev.width !== clamped.width || prev.height !== clamped.height) {
+        pendingMoveRectRef.current = clamped
+        const el = containerRef.current
+        if (el) {
+          el.style.willChange = "transform"
+          el.style.transform = `translate3d(${clamped.x - start.x}px, ${clamped.y - start.y}px, 0)`
+        }
+      }
     } else if (isResizing) {
       const effectiveRatio =
         curAspectRatio && curAspectRatio > 0
@@ -233,7 +263,10 @@ export function DraggableResizable({
         })
       }
     }
-    const onMouseMove = (e: MouseEvent) => scheduleUpdate(e.clientX, e.clientY, e.ctrlKey, e.altKey)
+    const onPointerMove = (e: PointerEvent) => {
+      if (activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) return
+      scheduleUpdate(e.clientX, e.clientY, e.ctrlKey, e.altKey)
+    }
     const onKeyToggle = (e: KeyboardEvent) => {
       if (e.key === "Alt" && isResizing) e.preventDefault()
       if (e.repeat || !hasMovedRef.current || !pendingPointerRef.current) return
@@ -241,7 +274,8 @@ export function DraggableResizable({
         scheduleUpdate(pendingPointerRef.current.x, pendingPointerRef.current.y, e.ctrlKey, e.altKey)
       }
     }
-    const onMouseUp = (e: MouseEvent) => {
+    const onPointerUp = (e: PointerEvent) => {
+      if (activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) return
       if (rafRef.current !== null) {
         cancelAnimationFrame(rafRef.current)
         rafRef.current = null
@@ -250,7 +284,18 @@ export function DraggableResizable({
         if (!hasMovedRef.current) latestRef.current.onInteractionStart?.()
         computeAndEmit(e.clientX, e.clientY, e.ctrlKey, e.altKey)
       }
+      if (isDragging) {
+        const finalRect = pendingMoveRectRef.current
+        pendingMoveRectRef.current = null
+        if (finalRect) {
+          pendingTransformClearRef.current = true
+          latestRef.current.emitIfChanged(finalRect, latestRef.current.onChange)
+        } else {
+          clearDragTransform()
+        }
+      }
       if (hasMovedRef.current) latestRef.current.onInteractionEnd?.()
+      activePointerIdRef.current = null
       hasMovedRef.current = false
       pendingPointerRef.current = null
       lastEmittedRef.current = null
@@ -258,8 +303,9 @@ export function DraggableResizable({
       setIsResizing(null)
       setCursor("")
     }
-    document.addEventListener("mousemove", onMouseMove)
-    document.addEventListener("mouseup", onMouseUp)
+    window.addEventListener("pointermove", onPointerMove)
+    window.addEventListener("pointerup", onPointerUp)
+    window.addEventListener("pointercancel", onPointerUp)
     window.addEventListener("keydown", onKeyToggle)
     window.addEventListener("keyup", onKeyToggle)
     document.body.style.userSelect = "none"
@@ -268,18 +314,20 @@ export function DraggableResizable({
         cancelAnimationFrame(rafRef.current)
         rafRef.current = null
       }
+      if (!pendingTransformClearRef.current) clearDragTransform()
       if (hasMovedRef.current) latestRef.current.onInteractionEnd?.()
-      document.removeEventListener("mousemove", onMouseMove)
-      document.removeEventListener("mouseup", onMouseUp)
+      window.removeEventListener("pointermove", onPointerMove)
+      window.removeEventListener("pointerup", onPointerUp)
+      window.removeEventListener("pointercancel", onPointerUp)
       window.removeEventListener("keydown", onKeyToggle)
       window.removeEventListener("keyup", onKeyToggle)
       document.body.style.userSelect = ""
       setCursor("")
     }
-  }, [computeAndEmit, isDragging, isResizing])
+  }, [computeAndEmit, isDragging, isResizing, clearDragTransform])
 
   const accent = accentColor || "#2563eb" // default blue
-  const handleClass = "absolute w-2 h-2 border border-white rounded shadow"
+  const handleClass = "absolute w-2 h-2 border border-white rounded shadow after:content-[''] after:absolute after:-inset-2"
   const restingCursor = disabled ? undefined : (locked || !selected ? "default" : "move")
 
   return (
@@ -287,8 +335,16 @@ export function DraggableResizable({
       ref={containerRef}
       data-locked={locked ? "true" : undefined}
       className={"absolute select-none " + (className || "")}
-      style={{ left: x, top: y, width, height, cursor: restingCursor, ...style }}
-      onMouseDown={disabled ? undefined : onMouseDownDrag}
+      style={{
+        left: x,
+        top: y,
+        width,
+        height,
+        cursor: restingCursor,
+        touchAction: (selected && !disabled && !locked) ? "none" : undefined,
+        ...style,
+      }}
+      onPointerDown={disabled ? undefined : onPointerDownDrag}
       onContextMenu={onContextMenu}
     >
       {/* Content */}
@@ -307,15 +363,15 @@ export function DraggableResizable({
       {/* Resize handles */}
       {selected && !disabled && !locked && (
         <>
-          <div className={`${handleClass}`} style={{ left: -4, top: -4, cursor: "nwse-resize", backgroundColor: accent }} onMouseDown={onMouseDownResize("nw")} />
-          <div className={`${handleClass}`} style={{ right: -4, top: -4, cursor: "nesw-resize", backgroundColor: accent }} onMouseDown={onMouseDownResize("ne")} />
-          <div className={`${handleClass}`} style={{ left: -4, bottom: -4, cursor: "nesw-resize", backgroundColor: accent }} onMouseDown={onMouseDownResize("sw")} />
-          <div className={`${handleClass}`} style={{ right: -4, bottom: -4, cursor: "nwse-resize", backgroundColor: accent }} onMouseDown={onMouseDownResize("se")} />
+          <div className={`${handleClass}`} style={{ left: -4, top: -4, cursor: "nwse-resize", touchAction: "none", backgroundColor: accent }} onPointerDown={onPointerDownResize("nw")} />
+          <div className={`${handleClass}`} style={{ right: -4, top: -4, cursor: "nesw-resize", touchAction: "none", backgroundColor: accent }} onPointerDown={onPointerDownResize("ne")} />
+          <div className={`${handleClass}`} style={{ left: -4, bottom: -4, cursor: "nesw-resize", touchAction: "none", backgroundColor: accent }} onPointerDown={onPointerDownResize("sw")} />
+          <div className={`${handleClass}`} style={{ right: -4, bottom: -4, cursor: "nwse-resize", touchAction: "none", backgroundColor: accent }} onPointerDown={onPointerDownResize("se")} />
 
-          <div className={`${handleClass}`} style={{ left: "50%", top: -4, transform: "translateX(-50%)", cursor: "ns-resize", backgroundColor: accent }} onMouseDown={onMouseDownResize("n")} />
-          <div className={`${handleClass}`} style={{ right: -4, top: "50%", transform: "translateY(-50%)", cursor: "ew-resize", backgroundColor: accent }} onMouseDown={onMouseDownResize("e")} />
-          <div className={`${handleClass}`} style={{ left: "50%", bottom: -4, transform: "translateX(-50%)", cursor: "ns-resize", backgroundColor: accent }} onMouseDown={onMouseDownResize("s")} />
-          <div className={`${handleClass}`} style={{ left: -4, top: "50%", transform: "translateY(-50%)", cursor: "ew-resize", backgroundColor: accent }} onMouseDown={onMouseDownResize("w")} />
+          <div className={`${handleClass}`} style={{ left: "50%", top: -4, transform: "translateX(-50%)", cursor: "ns-resize", touchAction: "none", backgroundColor: accent }} onPointerDown={onPointerDownResize("n")} />
+          <div className={`${handleClass}`} style={{ right: -4, top: "50%", transform: "translateY(-50%)", cursor: "ew-resize", touchAction: "none", backgroundColor: accent }} onPointerDown={onPointerDownResize("e")} />
+          <div className={`${handleClass}`} style={{ left: "50%", bottom: -4, transform: "translateX(-50%)", cursor: "ns-resize", touchAction: "none", backgroundColor: accent }} onPointerDown={onPointerDownResize("s")} />
+          <div className={`${handleClass}`} style={{ left: -4, top: "50%", transform: "translateY(-50%)", cursor: "ew-resize", touchAction: "none", backgroundColor: accent }} onPointerDown={onPointerDownResize("w")} />
         </>
       )}
     </div>

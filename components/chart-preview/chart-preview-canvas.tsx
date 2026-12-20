@@ -1,6 +1,6 @@
 "use client"
 
-import React, { RefObject, useState, useEffect } from "react"
+import React, { RefObject, useState } from "react"
 import ChartGenerator from "@/lib/chart_generator"
 import { parseDimension } from "@/lib/utils/dimension-utils"
 import { DecorationShapeRenderer } from "@/components/decorations/DecorationShapeRenderer"
@@ -35,7 +35,7 @@ export const ChartPreviewCanvas = React.memo(({
     elevatedArtboard = false,
     zoomPan,
 }: ChartPreviewCanvasProps) => {
-    const { zoom, panMode, isDragging, panOffset, handleMouseDown, attachTouchHandlers } = zoomPan;
+    const { zoom, panMode, isDragging, panOffset, handleMouseDown } = zoomPan;
     const decorationShapes = useDecorationStore(s => s.shapes);
     const hasDecorations = decorationShapes.length > 0;
     const drawingMode = useDecorationStore(s => s.drawingMode);
@@ -45,13 +45,6 @@ export const ChartPreviewCanvas = React.memo(({
     const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
     const [overlayEl, setOverlayEl] = useState<HTMLDivElement | null>(null);
     const containerRef = React.useRef<HTMLDivElement>(null);
-
-    // Attach pinch-to-zoom touch handlers for mobile
-    useEffect(() => {
-        if (!attachTouchHandlers) return;
-        const el = chartContainerRef.current;
-        return attachTouchHandlers(el);
-    }, [attachTouchHandlers, chartContainerRef]);
 
     React.useLayoutEffect(() => {
         const el = chartContainerRef.current;
@@ -106,7 +99,9 @@ export const ChartPreviewCanvas = React.memo(({
                     style={{
                         width: '100%', height: '100%',
                         top: 0, left: 0, right: 0, bottom: 0,
-                        transform: `translate3d(${Math.round((rWidth - displayWidth) / 2) + Math.round(panOffset.x)}px, ${Math.round((rHeight - displayHeight) / 2) + Math.round(panOffset.y)}px, 0px) scale(${exactScale})`,
+                        transform: isDragging
+                            ? `translate3d(${Math.round((rWidth - displayWidth) / 2) + Math.round(panOffset.x)}px, ${Math.round((rHeight - displayHeight) / 2) + Math.round(panOffset.y)}px, 0px) scale(${exactScale})`
+                            : `translate(${Math.round((rWidth - displayWidth) / 2) + Math.round(panOffset.x)}px, ${Math.round((rHeight - displayHeight) / 2) + Math.round(panOffset.y)}px) scale(${exactScale})`,
                         transformOrigin: 'top left',
                         willChange: isDragging ? 'transform' : 'auto',
                         backfaceVisibility: isDragging ? 'hidden' : 'visible',
@@ -204,7 +199,9 @@ export const ChartPreviewCanvas = React.memo(({
                 style={{
                     width: `${chartWidth}px`,
                     height: `${chartHeight}px`,
-                    transform: `translate3d(${Math.round(panOffset.x)}px, ${Math.round(panOffset.y)}px, 0px) scale(${exactScale})`,
+                    transform: isDragging
+                        ? `translate3d(${Math.round(panOffset.x)}px, ${Math.round(panOffset.y)}px, 0px) scale(${exactScale})`
+                        : `translate(${Math.round(panOffset.x)}px, ${Math.round(panOffset.y)}px) scale(${exactScale})`,
                     transformOrigin: 'top left',
                     willChange: isDragging ? 'transform' : 'auto',
                     backfaceVisibility: isDragging ? 'hidden' : 'visible',

@@ -417,77 +417,130 @@ export function ChartStyleGalleryPage() {
     (filters.searchQuery ? 1 : 0)
 
   return (
-    <div className="flex flex-col flex-1 h-full bg-gradient-to-br from-gray-50 to-white w-full overflow-hidden">
-      {/* Header — mirrors FormatGallery header */}
-      <div className="flex flex-shrink-0 items-center justify-between max-md:flex-wrap px-5 max-md:px-3 py-3 max-md:py-2.5 max-md:gap-2 border-b border-gray-200 bg-white z-10">
-        <div className="flex items-center gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-violet-500 to-fuchsia-500 flex items-center justify-center shadow-inner">
-              <Palette className="w-4 h-4 text-white" />
-            </div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-base font-bold text-gray-900 leading-tight">Chart Gallery</h2>
-              {/* Sync Button */}
-              <button
-                onClick={async () => {
-                  if (isLoading || syncCooldown > 0) return;
-                  await loadPresets(true)
-                  setSyncCooldown(10)
-                }}
-                disabled={isLoading || syncCooldown > 0}
-                title={syncCooldown > 0 ? `Synced` : "Sync latest presets"}
-                className="ml-2 p-1.5 rounded-md text-gray-400 hover:text-violet-600 hover:bg-violet-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {isLoading ? (
-                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-violet-500" />
-                ) : syncCooldown > 0 ? (
-                  <Check className="w-3.5 h-3.5 text-green-500" />
-                ) : (
-                  <RefreshCw className="w-3.5 h-3.5" />
-                )}
-              </button>
-            </div>
+    <div
+      data-style-gallery-page
+      className="flex flex-col flex-1 h-full bg-slate-50/40 w-full overflow-hidden antialiased"
+    >
+      {/* Unified Modern Studio Header (wraps gracefully on <= 767px) */}
+      <div className="flex flex-shrink-0 items-center justify-between max-md:flex-wrap px-4 max-md:px-3 py-2.5 max-md:gap-2 border-b border-slate-200/70 bg-white/95 backdrop-blur-md z-10">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 rounded-xl bg-violet-50 border border-violet-200/80 flex items-center justify-center shrink-0">
+            <Palette className="w-4 h-4 text-[#7B4CE8]" />
+          </div>
+          <div className="flex items-center gap-2 min-w-0">
+            <h2 className="text-[14px] font-semibold tracking-tight text-slate-900 leading-none truncate">
+              Chart Gallery
+            </h2>
+            <span className="inline-flex items-center h-5 px-1.5 rounded-md bg-slate-100 border border-slate-200/80 text-[11px] font-semibold text-slate-600 tabular-nums leading-none shrink-0">
+              {filteredPresets.length}
+            </span>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 max-md:w-full max-md:justify-between">
+        <div className="flex items-center gap-1.5 max-md:order-3 max-md:w-full max-md:justify-between">
           {/* Search */}
           <div className="relative max-md:flex-1">
-            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
+            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
             <input
               type="text"
               placeholder="Search styles..."
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              className="mobile-input-no-zoom pl-8 pr-3 py-1.5 text-xs border border-gray-200 rounded-lg bg-gray-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-violet-300 focus:border-transparent w-40 max-md:w-full transition-all"
+              className="mobile-input-no-zoom h-8 pl-8 pr-7 text-xs font-medium text-slate-800 placeholder:text-slate-400 placeholder:font-normal border border-slate-200/90 rounded-lg bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#7B4CE8]/20 focus:border-[#7B4CE8] w-44 max-md:w-full transition-colors"
             />
+            {searchInput && (
+              <button
+                type="button"
+                onClick={() => setSearchInput('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                aria-label="Clear search"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
 
           {/* Filter toggle */}
           <button
+            type="button"
             onClick={() => setShowFilters(!showFilters)}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all border ${
+            className={`h-8 flex items-center gap-1.5 px-2.5 rounded-lg text-xs font-semibold transition-colors border cursor-pointer shrink-0 ${
               showFilters || activeFilterCount > 0
-                ? 'bg-violet-50 text-violet-600 border-violet-200'
-                : 'bg-gray-50 text-gray-500 border-gray-200 hover:bg-gray-100'
+                ? 'bg-violet-50 text-[#5E35B8] border-violet-200/90'
+                : 'bg-white text-slate-600 border-slate-200/90 hover:bg-slate-50 hover:text-slate-900'
             }`}
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
-            Filters
+            <span>Filters</span>
             {activeFilterCount > 0 && (
-              <span className="w-4 h-4 rounded-full bg-violet-500 text-white text-[9px] flex items-center justify-center font-bold">
+              <span className="w-4 h-4 rounded-full bg-[#7B4CE8] text-white text-[9px] flex items-center justify-center font-bold tabular-nums">
                 {activeFilterCount}
               </span>
             )}
           </button>
 
-          <div className="h-5 w-px bg-gray-200 mx-1" />
-
-          {/* Close button */}
+          {/* Sync button (desktop inline) */}
           <button
+            type="button"
+            onClick={async () => {
+              if (isLoading || syncCooldown > 0) return;
+              await loadPresets(true)
+              setSyncCooldown(10)
+            }}
+            disabled={isLoading || syncCooldown > 0}
+            title={syncCooldown > 0 ? 'Synced' : 'Sync latest presets'}
+            aria-label="Sync presets"
+            className="hidden md:flex h-8 w-8 items-center justify-center rounded-lg border border-transparent text-slate-500 hover:text-[#7B4CE8] hover:bg-violet-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shrink-0"
+          >
+            {isLoading ? (
+              <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#7B4CE8]" />
+            ) : syncCooldown > 0 ? (
+              <Check className="w-3.5 h-3.5 text-emerald-600" />
+            ) : (
+              <RefreshCw className="w-3.5 h-3.5" />
+            )}
+          </button>
+
+          {/* Close button (desktop inline) */}
+          <button
+            type="button"
             onClick={closeGallery}
-            className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-400 hover:text-gray-600 transition-colors bg-white shadow-sm border border-gray-200"
+            className="hidden md:flex h-8 w-8 items-center justify-center rounded-lg bg-white border border-slate-200/90 text-slate-500 hover:text-slate-900 hover:bg-slate-50 transition-colors cursor-pointer shrink-0"
             title="Close Gallery"
+            aria-label="Close Gallery"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Mobile Sync + Close pinned top-right */}
+        <div className="flex md:hidden items-center gap-1 shrink-0 max-md:order-2">
+          <button
+            type="button"
+            onClick={async () => {
+              if (isLoading || syncCooldown > 0) return;
+              await loadPresets(true)
+              setSyncCooldown(10)
+            }}
+            disabled={isLoading || syncCooldown > 0}
+            title={syncCooldown > 0 ? 'Synced' : 'Sync latest presets'}
+            aria-label="Sync presets"
+            className="h-8 w-8 flex items-center justify-center rounded-lg text-slate-500 hover:text-[#7B4CE8] hover:bg-violet-50 transition-colors disabled:opacity-50 cursor-pointer"
+          >
+            {isLoading ? (
+              <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#7B4CE8]" />
+            ) : syncCooldown > 0 ? (
+              <Check className="w-3.5 h-3.5 text-emerald-600" />
+            ) : (
+              <RefreshCw className="w-3.5 h-3.5" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={closeGallery}
+            className="h-8 w-8 flex items-center justify-center rounded-lg bg-slate-100 hover:bg-slate-200/70 text-slate-600 hover:text-slate-900 transition-colors cursor-pointer"
+            title="Close Gallery"
+            aria-label="Close Gallery"
           >
             <X className="w-4 h-4" />
           </button>
@@ -496,19 +549,20 @@ export function ChartStyleGalleryPage() {
 
       {/* Filters Bar */}
       {showFilters && (
-        <div className="px-5 py-3 border-b border-gray-100 bg-gray-50/50 flex flex-col gap-3 flex-shrink-0">
+        <div className="px-4 max-md:px-3 py-3 border-b border-slate-200/70 bg-slate-50/80 flex flex-col gap-3 flex-shrink-0">
           {/* Chart Type */}
           <div className="flex flex-col gap-1.5">
-            <span className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider">Chart Type</span>
+            <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Chart Type</span>
             <div className="flex gap-1.5 flex-wrap">
               {CHART_TYPE_OPTIONS.map(opt => (
                 <button
                   key={opt.value}
+                  type="button"
                   onClick={() => setFilters({ chartType: (opt.value || 'all') as any })}
-                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium border transition-all ${
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
                     (filters.chartType || 'all') === opt.value
-                      ? 'bg-violet-50 text-violet-600 border-violet-200 shadow-sm'
-                      : 'bg-white text-gray-400 border-gray-200 hover:border-gray-300'
+                      ? 'bg-violet-50 text-[#5E35B8] border-violet-200/90'
+                      : 'bg-white text-slate-600 border-slate-200/80 hover:border-slate-300 hover:text-slate-900'
                   }`}
                 >
                   {opt.icon}
@@ -520,19 +574,19 @@ export function ChartStyleGalleryPage() {
 
           {/* Aspect Ratio */}
           <div className="flex flex-col gap-1.5">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider">Aspect Ratio</span>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Aspect Ratio</span>
               {filters.aspectRatio !== 'all' && (
                 <button
                   type="button"
                   onClick={() => setAdaptToAspectRatio(prev => !prev)}
-                  className={`text-[10px] px-2 py-0.5 rounded-full border font-semibold transition-all ${
+                  className={`text-[10px] px-2.5 py-0.5 rounded-full border font-semibold transition-colors cursor-pointer ${
                     adaptToAspectRatio
-                      ? 'bg-violet-600 text-white border-violet-600 shadow-sm'
-                      : 'bg-white text-gray-500 border-gray-200 hover:border-gray-300'
+                      ? 'bg-[#7B4CE8] text-white border-[#7B4CE8]'
+                      : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
                   }`}
                 >
-                  {adaptToAspectRatio ? `Auto-Adapting All to ${filters.aspectRatio}` : `Native ${filters.aspectRatio} Only`}
+                  {adaptToAspectRatio ? `Auto-Adapt: ${filters.aspectRatio}` : `Native ${filters.aspectRatio}`}
                 </button>
               )}
             </div>
@@ -540,11 +594,12 @@ export function ChartStyleGalleryPage() {
               {ASPECT_RATIO_OPTIONS.map(opt => (
                 <button
                   key={opt.value}
+                  type="button"
                   onClick={() => setFilters({ aspectRatio: opt.value })}
-                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium border transition-all ${
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
                     (filters.aspectRatio || 'all') === opt.value
-                      ? 'bg-violet-50 text-violet-600 border-violet-200 shadow-sm'
-                      : 'bg-white text-gray-400 border-gray-200 hover:border-gray-300'
+                      ? 'bg-violet-50 text-[#5E35B8] border-violet-200/90'
+                      : 'bg-white text-slate-600 border-slate-200/80 hover:border-slate-300 hover:text-slate-900'
                   }`}
                 >
                   {opt.icon}
@@ -556,16 +611,17 @@ export function ChartStyleGalleryPage() {
 
           {/* Category */}
           <div className="flex flex-col gap-1.5">
-            <span className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider">Category</span>
+            <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Category</span>
             <div className="flex gap-1.5 flex-wrap">
               {CATEGORY_OPTIONS.map(opt => (
                 <button
                   key={opt.value}
+                  type="button"
                   onClick={() => setFilters({ category: (opt.value || 'all') as PresetCategory | 'all' })}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium border transition-all ${
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
                     (filters.category || 'all') === (opt.value || 'all')
-                      ? opt.color + ' shadow-sm'
-                      : 'bg-white text-gray-400 border-gray-200 hover:border-gray-300'
+                      ? opt.color
+                      : 'bg-white text-slate-600 border-slate-200/80 hover:border-slate-300 hover:text-slate-900'
                   }`}
                 >
                   {opt.label}
@@ -576,11 +632,12 @@ export function ChartStyleGalleryPage() {
 
           {activeFilterCount > 0 && (
             <button
+              type="button"
               onClick={() => {
                 resetFilters()
                 setSearchInput('')
               }}
-              className="self-start text-[11px] text-violet-500 hover:text-violet-700 underline underline-offset-2"
+              className="self-start text-[11px] font-semibold text-[#7B4CE8] hover:text-[#5E35B8] underline underline-offset-2 cursor-pointer"
             >
               Clear all filters
             </button>
@@ -589,17 +646,17 @@ export function ChartStyleGalleryPage() {
       )}
 
       {/* Gallery Grid */}
-      <div className="flex-1 overflow-y-auto px-5 py-4 bg-white">
+      <div className="flex-1 overflow-y-auto px-4 max-md:px-3 py-4 pb-8 bg-slate-50/40">
         {isLoading ? (
           <div className="flex items-center justify-center h-full min-h-[200px]">
             <div className="flex flex-col items-center gap-3">
-              <div className="animate-spin rounded-full h-8 w-8 border-2 border-violet-500 border-t-transparent" />
-              <span className="text-sm font-medium text-gray-500">Loading styles...</span>
+              <div className="animate-spin rounded-full h-8 w-8 border-2 border-[#7B4CE8] border-t-transparent" />
+              <span className="text-xs font-medium text-slate-500">Loading styles...</span>
             </div>
           </div>
         ) : hasActualPresets ? (
           <>
-            <div className="grid gap-5 grid-cols-1 sm:grid-cols-2">
+            <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
               {visiblePresets.map(preset => (
                 <PresetCard
                   key={preset.id}
@@ -621,25 +678,31 @@ export function ChartStyleGalleryPage() {
 
             {/* Load More */}
             {hasMore && (
-              <button
-                onClick={() => setVisibleCount(prev => prev + PAGE_SIZE)}
-                className="mt-5 w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl
-                  border border-gray-200 bg-gray-50 hover:bg-gray-100 hover:border-gray-300
-                  text-xs font-semibold text-gray-600 hover:text-gray-800
-                  transition-all duration-200 group"
-              >
-                <ChevronDown className="w-3.5 h-3.5 text-gray-400 group-hover:text-gray-600 transition-colors" />
-                Load More
-                <span className="px-1.5 py-0.5 rounded-md bg-gray-200/80 text-[10px] font-bold text-gray-500 group-hover:bg-violet-100 group-hover:text-violet-600 transition-colors">
-                  {remainingCount} more
-                </span>
-              </button>
+              <div className="mt-5 pb-2 flex flex-col items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount(prev => prev + PAGE_SIZE)}
+                  className="w-full max-w-md flex items-center justify-center gap-2 h-11 px-4 rounded-xl
+                    border border-slate-200/90 bg-white hover:bg-violet-50 hover:border-violet-200
+                    text-xs font-semibold text-slate-700 hover:text-[#5E35B8]
+                    shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-colors cursor-pointer group"
+                >
+                  <ChevronDown className="w-4 h-4 text-slate-400 group-hover:text-[#7B4CE8] transition-colors" />
+                  <span>Load More Styles</span>
+                  <span className="px-2 py-0.5 rounded-full bg-slate-100 group-hover:bg-violet-100 text-[10px] font-semibold text-slate-500 group-hover:text-[#5E35B8] tabular-nums transition-colors">
+                    {remainingCount} left
+                  </span>
+                </button>
+                <p className="text-[11px] text-slate-400 font-medium tabular-nums">
+                  Showing {Math.min(visibleCount, filteredPresets.length)} of {filteredPresets.length}
+                </p>
+              </div>
             )}
 
-            {/* Showing count */}
-            {filteredPresets.length > PAGE_SIZE && (
-              <p className="text-center text-[10px] text-gray-400 mt-2 font-medium">
-                Showing {Math.min(visibleCount, filteredPresets.length)} of {filteredPresets.length}
+            {/* Showing count when all loaded */}
+            {!hasMore && filteredPresets.length > PAGE_SIZE && (
+              <p className="text-center text-[11px] text-slate-400 mt-4 font-medium tabular-nums">
+                Showing all {filteredPresets.length} styles
               </p>
             )}
           </>

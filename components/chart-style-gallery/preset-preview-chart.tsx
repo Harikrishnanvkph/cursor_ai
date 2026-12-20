@@ -270,7 +270,7 @@ export const PresetPreviewChart = memo(function PresetPreviewChart({
           <div className="flex flex-col items-center gap-1 opacity-40">
             <Palette className="w-5 h-5 text-gray-300" />
             <div className="flex gap-0.5">
-              {(preset.colorStrategy.baseColors || []).slice(0, 5).map((c, i) => (
+              {(preset.colorStrategy?.baseColors || []).slice(0, 5).map((c, i) => (
                 <div
                   key={i}
                   className="w-3 h-3 rounded-sm"

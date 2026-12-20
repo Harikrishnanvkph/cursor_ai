@@ -829,6 +829,7 @@ function InteractiveZoneWrapper({
   const isEditable = zoneType === 'text' || zoneType === 'stat'
 
   // Resizing state
+  const wrapperRef = useRef<HTMLDivElement>(null)
   const [activeHandle, setActiveHandle] = useState<string | null>(null)
   const [currentRect, setCurrentRect] = useState<{ x: number; y: number; width: number; height: number } | null>(null)
   const dragRef = useRef<{
@@ -836,11 +837,27 @@ function InteractiveZoneWrapper({
     startClientY: number
     startRect: { x: number; y: number; width: number; height: number }
     handle: string
+    pointerId: number
     hasMoved?: boolean
   } | null>(null)
   const latestRectRef = useRef<{ x: number; y: number; width: number; height: number } | null>(null)
   const latestMousePosRef = useRef<{ clientX: number; clientY: number; ctrlKey?: boolean } | null>(null)
+  const pendingTransformClearRef = useRef(false)
   const rafIdRef = useRef<number | null>(null)
+
+  const clearMoveTransform = useCallback(() => {
+    const el = wrapperRef.current
+    if (!el) return
+    el.style.transform = ''
+    el.style.willChange = ''
+  }, [])
+
+  // Remove imperative move transform in the same frame React paints the committed left/top.
+  React.useLayoutEffect(() => {
+    if (!pendingTransformClearRef.current) return
+    pendingTransformClearRef.current = false
+    clearMoveTransform()
+  })
 
   // Keep currentRect in sync with incoming zonePosition when not actively dragging
   useEffect(() => {
@@ -924,10 +941,11 @@ function InteractiveZoneWrapper({
     }
   }, [zoneId, zoneRole, zoneType, setZoneContentOverride, updateZoneContent, setSelectedZoneId])
 
-  const startZoneInteraction = useCallback((e: React.MouseEvent, handle: string) => {
-    if (!zonePosition) return
+  const startZoneInteraction = useCallback((e: React.PointerEvent, handle: string) => {
+    if (!zonePosition || !e.isPrimary) return
+    if (e.pointerType === 'mouse' && e.button !== 0) return
     e.stopPropagation()
-    e.preventDefault()
+    if (e.pointerType === 'mouse') e.preventDefault()
 
     setSelectedZoneId(zoneId)
     setActiveHandle(handle)
@@ -938,17 +956,18 @@ function InteractiveZoneWrapper({
       startClientY: e.clientY,
       startRect: { ...baseRect },
       handle,
+      pointerId: e.pointerId,
       hasMoved: false,
     }
     document.body.style.userSelect = 'none'
   }, [zoneId, zonePosition, currentRect, setSelectedZoneId])
 
-  const handleStartMove = useCallback((e: React.MouseEvent) => {
-    if (!isResizeMode || isEditing || e.button !== 0) return
+  const handleStartMove = useCallback((e: React.PointerEvent) => {
+    if (!isResizeMode || isEditing || (e.pointerType === 'mouse' && e.button !== 0)) return
     startZoneInteraction(e, 'move')
   }, [isResizeMode, isEditing, startZoneInteraction])
 
-  const handleStartResize = useCallback((e: React.MouseEvent, handle: string) => {
+  const handleStartResize = useCallback((e: React.PointerEvent, handle: string) => {
     startZoneInteraction(e, handle)
   }, [startZoneInteraction])
 
@@ -1030,21 +1049,33 @@ function InteractiveZoneWrapper({
             const prev = latestRectRef.current
             if (!prev || prev.x !== next.x || prev.y !== next.y || prev.width !== next.width || prev.height !== next.height) {
               latestRectRef.current = next
-              setCurrentRect(next)
+              if (drag.handle === 'move') {
+                const el = wrapperRef.current
+                if (el) {
+                  el.style.willChange = 'transform'
+                  el.style.transform = `translate3d(${(next.x - drag.startRect.x) * scale}px, ${(next.y - drag.startRect.y) * scale}px, 0)`
+                }
+              } else {
+                setCurrentRect(next)
+              }
             }
           }
         })
       }
     }
 
-    const handleMouseMove = (e: MouseEvent) => schedulePointerFrame(e.clientX, e.clientY, e.ctrlKey)
+    const handlePointerMove = (e: PointerEvent) => {
+      if (dragRef.current && e.pointerId !== dragRef.current.pointerId) return
+      schedulePointerFrame(e.clientX, e.clientY, e.ctrlKey)
+    }
     const handleKeyToggle = (e: KeyboardEvent) => {
       if (!e.repeat && e.key === 'Control' && dragRef.current?.hasMoved && latestMousePosRef.current) {
         schedulePointerFrame(latestMousePosRef.current.clientX, latestMousePosRef.current.clientY, e.ctrlKey)
       }
     }
 
-    const handleMouseUp = (e: MouseEvent) => {
+    const handlePointerUp = (e: PointerEvent) => {
+      if (dragRef.current && e.pointerId !== dragRef.current.pointerId) return
       if (rafIdRef.current !== null) {
         cancelAnimationFrame(rafIdRef.current)
         rafIdRef.current = null
@@ -1053,9 +1084,14 @@ function InteractiveZoneWrapper({
       if (drag && (drag.hasMoved || hasExceededDragThreshold(drag.startClientX, drag.startClientY, e.clientX, e.clientY))) {
         const finalRect = computeDraggedRect(e.clientX, e.clientY, e.ctrlKey) || latestRectRef.current
         if (finalRect) {
+          if (drag.handle === 'move') pendingTransformClearRef.current = true
           setCurrentRect(finalRect)
           updateZonePosition(zoneId, finalRect)
+        } else if (drag.handle === 'move') {
+          clearMoveTransform()
         }
+      } else if (drag?.handle === 'move') {
+        clearMoveTransform()
       }
 
       dragRef.current = null
@@ -1065,15 +1101,17 @@ function InteractiveZoneWrapper({
       document.body.style.userSelect = ''
     }
 
-    window.addEventListener('mousemove', handleMouseMove)
-    window.addEventListener('mouseup', handleMouseUp)
+    window.addEventListener('pointermove', handlePointerMove)
+    window.addEventListener('pointerup', handlePointerUp)
+    window.addEventListener('pointercancel', handlePointerUp)
     if (isResizingHandle) {
       window.addEventListener('keydown', handleKeyToggle)
       window.addEventListener('keyup', handleKeyToggle)
     }
     return () => {
-      window.removeEventListener('mousemove', handleMouseMove)
-      window.removeEventListener('mouseup', handleMouseUp)
+      window.removeEventListener('pointermove', handlePointerMove)
+      window.removeEventListener('pointerup', handlePointerUp)
+      window.removeEventListener('pointercancel', handlePointerUp)
       if (isResizingHandle) {
         window.removeEventListener('keydown', handleKeyToggle)
         window.removeEventListener('keyup', handleKeyToggle)
@@ -1082,10 +1120,11 @@ function InteractiveZoneWrapper({
         cancelAnimationFrame(rafIdRef.current)
         rafIdRef.current = null
       }
+      if (!pendingTransformClearRef.current) clearMoveTransform()
       document.body.style.cursor = ''
       document.body.style.userSelect = ''
     }
-  }, [activeHandle, zoomLevel, scale, allObstacles, zoneId, zoneType, imageShape, canvasWidth, canvasHeight, updateZonePosition])
+  }, [activeHandle, zoomLevel, scale, allObstacles, zoneId, zoneType, imageShape, canvasWidth, canvasHeight, updateZonePosition, clearMoveTransform])
 
   // Compute active position if dragging or rect is updated
   const displayRect = currentRect || zonePosition
@@ -1140,6 +1179,7 @@ function InteractiveZoneWrapper({
 
   return (
     <div
+      ref={wrapperRef}
       data-zone-wrapper={zoneId}
       style={{
         ...activeStyle,
@@ -1149,11 +1189,12 @@ function InteractiveZoneWrapper({
           : isResizeMode
           ? (activeHandle === 'move' ? 'grabbing' : isSelected ? 'grab' : 'pointer')
           : 'pointer',
+        touchAction: (isResizeMode && !isEditing) ? 'none' : undefined,
         zIndex: wrapperZIndex,
       }}
       onMouseEnter={() => setHoveredZoneId(zoneId)}
       onMouseLeave={() => setHoveredZoneId(null)}
-      onMouseDown={isResizeMode && !isEditing ? handleStartMove : undefined}
+      onPointerDown={isResizeMode && !isEditing ? handleStartMove : undefined}
       onClick={handleClick}
       onDoubleClick={handleDoubleClick}
       onDragOver={handleDragOver}
@@ -1289,8 +1330,9 @@ function InteractiveZoneWrapper({
               // If zone is near top canvas edge, flip badge inside
               top: displayRect.y < 26 ? 2 : -26,
               left: displayRect.y < 26 ? 2 : 0,
+              touchAction: 'none',
             }}
-            onMouseDown={handleStartMove}
+            onPointerDown={handleStartMove}
             title="Click and drag to move zone within free space"
           >
             <Move className="h-2.5 w-2.5 text-blue-200" />
@@ -1302,25 +1344,30 @@ function InteractiveZoneWrapper({
           {/* Side Grab Strips (full edge proximity) */}
           <div
             className="absolute -top-1.5 left-2 right-2 h-3 cursor-ns-resize z-30"
-            onMouseDown={(e) => handleStartResize(e, 'n')}
+            style={{ touchAction: 'none' }}
+            onPointerDown={(e) => handleStartResize(e, 'n')}
           />
           <div
             className="absolute -bottom-1.5 left-2 right-2 h-3 cursor-ns-resize z-30"
-            onMouseDown={(e) => handleStartResize(e, 's')}
+            style={{ touchAction: 'none' }}
+            onPointerDown={(e) => handleStartResize(e, 's')}
           />
           <div
             className="absolute -left-1.5 top-2 bottom-2 w-3 cursor-ew-resize z-30"
-            onMouseDown={(e) => handleStartResize(e, 'w')}
+            style={{ touchAction: 'none' }}
+            onPointerDown={(e) => handleStartResize(e, 'w')}
           />
           <div
             className="absolute -right-1.5 top-2 bottom-2 w-3 cursor-ew-resize z-30"
-            onMouseDown={(e) => handleStartResize(e, 'e')}
+            style={{ touchAction: 'none' }}
+            onPointerDown={(e) => handleStartResize(e, 'e')}
           />
 
           {/* 1. TOP SIDE PILL HANDLE */}
           <div
             className="absolute -top-1.5 left-1/2 -translate-x-1/2 w-9 h-2.5 bg-white border-2 border-blue-600 rounded-full shadow-md flex items-center justify-center cursor-ns-resize z-40 hover:bg-blue-50 hover:scale-110 active:bg-blue-600 transition-all"
-            onMouseDown={(e) => handleStartResize(e, 'n')}
+            style={{ touchAction: 'none' }}
+            onPointerDown={(e) => handleStartResize(e, 'n')}
             title="Drag side to resize height"
           >
             <div className="w-3.5 h-0.5 bg-blue-500 rounded-full" />
@@ -1329,7 +1376,8 @@ function InteractiveZoneWrapper({
           {/* 2. BOTTOM SIDE PILL HANDLE */}
           <div
             className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-9 h-2.5 bg-white border-2 border-blue-600 rounded-full shadow-md flex items-center justify-center cursor-ns-resize z-40 hover:bg-blue-50 hover:scale-110 active:bg-blue-600 transition-all"
-            onMouseDown={(e) => handleStartResize(e, 's')}
+            style={{ touchAction: 'none' }}
+            onPointerDown={(e) => handleStartResize(e, 's')}
             title="Drag side to resize height"
           >
             <div className="w-3.5 h-0.5 bg-blue-500 rounded-full" />
@@ -1338,7 +1386,8 @@ function InteractiveZoneWrapper({
           {/* 3. LEFT SIDE PILL HANDLE */}
           <div
             className="absolute -left-1.5 top-1/2 -translate-y-1/2 h-9 w-2.5 bg-white border-2 border-blue-600 rounded-full shadow-md flex items-center justify-center cursor-ew-resize z-40 hover:bg-blue-50 hover:scale-110 active:bg-blue-600 transition-all"
-            onMouseDown={(e) => handleStartResize(e, 'w')}
+            style={{ touchAction: 'none' }}
+            onPointerDown={(e) => handleStartResize(e, 'w')}
             title="Drag side to resize width"
           >
             <div className="h-3.5 w-0.5 bg-blue-500 rounded-full" />
@@ -1347,7 +1396,8 @@ function InteractiveZoneWrapper({
           {/* 4. RIGHT SIDE PILL HANDLE */}
           <div
             className="absolute -right-1.5 top-1/2 -translate-y-1/2 h-9 w-2.5 bg-white border-2 border-blue-600 rounded-full shadow-md flex items-center justify-center cursor-ew-resize z-40 hover:bg-blue-50 hover:scale-110 active:bg-blue-600 transition-all"
-            onMouseDown={(e) => handleStartResize(e, 'e')}
+            style={{ touchAction: 'none' }}
+            onPointerDown={(e) => handleStartResize(e, 'e')}
             title="Drag side to resize width"
           >
             <div className="h-3.5 w-0.5 bg-blue-500 rounded-full" />
@@ -1355,20 +1405,24 @@ function InteractiveZoneWrapper({
 
           {/* CORNER HANDLES */}
           <div
-            className="absolute -top-1.5 -left-1.5 w-3 h-3 bg-white border-2 border-blue-600 rounded-xs shadow cursor-nwse-resize z-40 hover:bg-blue-100"
-            onMouseDown={(e) => handleStartResize(e, 'nw')}
+            className="absolute -top-1.5 -left-1.5 w-3 h-3 bg-white border-2 border-blue-600 rounded-xs shadow cursor-nwse-resize z-40 hover:bg-blue-100 after:content-[''] after:absolute after:-inset-2"
+            style={{ touchAction: 'none' }}
+            onPointerDown={(e) => handleStartResize(e, 'nw')}
           />
           <div
-            className="absolute -top-1.5 -right-1.5 w-3 h-3 bg-white border-2 border-blue-600 rounded-xs shadow cursor-nesw-resize z-40 hover:bg-blue-100"
-            onMouseDown={(e) => handleStartResize(e, 'ne')}
+            className="absolute -top-1.5 -right-1.5 w-3 h-3 bg-white border-2 border-blue-600 rounded-xs shadow cursor-nesw-resize z-40 hover:bg-blue-100 after:content-[''] after:absolute after:-inset-2"
+            style={{ touchAction: 'none' }}
+            onPointerDown={(e) => handleStartResize(e, 'ne')}
           />
           <div
-            className="absolute -bottom-1.5 -left-1.5 w-3 h-3 bg-white border-2 border-blue-600 rounded-xs shadow cursor-nesw-resize z-40 hover:bg-blue-100"
-            onMouseDown={(e) => handleStartResize(e, 'sw')}
+            className="absolute -bottom-1.5 -left-1.5 w-3 h-3 bg-white border-2 border-blue-600 rounded-xs shadow cursor-nesw-resize z-40 hover:bg-blue-100 after:content-[''] after:absolute after:-inset-2"
+            style={{ touchAction: 'none' }}
+            onPointerDown={(e) => handleStartResize(e, 'sw')}
           />
           <div
-            className="absolute -bottom-1.5 -right-1.5 w-3 h-3 bg-white border-2 border-blue-600 rounded-xs shadow cursor-nwse-resize z-40 hover:bg-blue-100"
-            onMouseDown={(e) => handleStartResize(e, 'se')}
+            className="absolute -bottom-1.5 -right-1.5 w-3 h-3 bg-white border-2 border-blue-600 rounded-xs shadow cursor-nwse-resize z-40 hover:bg-blue-100 after:content-[''] after:absolute after:-inset-2"
+            style={{ touchAction: 'none' }}
+            onPointerDown={(e) => handleStartResize(e, 'se')}
           />
         </div>
       )}

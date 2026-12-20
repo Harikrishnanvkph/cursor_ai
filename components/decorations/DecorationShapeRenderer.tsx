@@ -61,6 +61,129 @@ function getPointerClientPos(e: React.MouseEvent | React.TouchEvent | MouseEvent
   return typeof e.clientX === 'number' && typeof e.clientY === 'number' ? { x: e.clientX, y: e.clientY } : null
 }
 
+/**
+ * React registers touch listeners as passive, so preventDefault() on a synthetic touch event is a
+ * no-op that only spams console warnings. Scroll suppression for touch is handled by a native
+ * non-passive listener (see the touch-guard effect in DecorationShapeRenderer), so only mouse
+ * events need preventDefault here.
+ */
+function preventMouseDefault(e: { preventDefault: () => void }) {
+  if (!('touches' in (e as object))) e.preventDefault()
+}
+
+/** Device pixel ratio used for raster image requests (capped at 2 to bound memory/bandwidth). */
+function getRenderDpr(): number {
+  if (typeof window === 'undefined') return 1
+  return Math.min(2, Math.max(1, window.devicePixelRatio || 1))
+}
+
+interface ParsedNativeSvg {
+  viewBox: string
+  innerHtml: string
+  attrs: Record<string, string>
+}
+
+const NATIVE_SVG_ATTRS = [
+  'viewBox',
+  'width',
+  'height',
+  'fill',
+  'stroke',
+  'stroke-width',
+  'stroke-linecap',
+  'stroke-linejoin',
+  'fill-rule',
+  'clip-rule',
+] as const
+
+function parseNativeSvg(rawSvg: string): ParsedNativeSvg {
+  const sanitized = sanitizeSVG(rawSvg).trim()
+  const match = sanitized.match(/^<svg\b([^>]*)>([\s\S]*)<\/svg>$/i)
+  if (!match) {
+    return { viewBox: '0 0 24 24', innerHtml: sanitized, attrs: {} }
+  }
+  const openAttrs = match[1]
+  const innerHtml = match[2]
+  const attrs: Record<string, string> = {}
+  for (const name of NATIVE_SVG_ATTRS) {
+    const attrRx = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i')
+    const m = openAttrs.match(attrRx)
+    if (m) attrs[name] = m[1] ?? m[2] ?? ''
+  }
+  let viewBox = attrs.viewBox
+  if (!viewBox) {
+    const wVal = parseFloat(attrs.width || '') || 100
+    const hVal = parseFloat(attrs.height || '') || 100
+    viewBox = `0 0 ${wVal} ${hVal}`
+  }
+  return { viewBox, innerHtml, attrs }
+}
+
+const NativeSvgGraphic = React.memo(function NativeSvgGraphic({
+  svg,
+  x,
+  y,
+  w,
+  h,
+  activeColor,
+}: {
+  svg: string
+  x: number
+  y: number
+  w: number
+  h: number
+  activeColor: string | null
+}) {
+  const parsed = React.useMemo(() => parseNativeSvg(svg), [svg])
+  return (
+    <svg
+      x={x}
+      y={y}
+      width={w}
+      height={h}
+      viewBox={parsed.viewBox}
+      preserveAspectRatio="xMidYMid meet"
+      overflow="visible"
+      fill={parsed.attrs.fill}
+      stroke={parsed.attrs.stroke}
+      strokeWidth={parsed.attrs['stroke-width']}
+      strokeLinecap={parsed.attrs['stroke-linecap'] as any}
+      strokeLinejoin={parsed.attrs['stroke-linejoin'] as any}
+      fillRule={parsed.attrs['fill-rule'] as any}
+      clipRule={parsed.attrs['clip-rule'] as any}
+      style={{
+        pointerEvents: 'none',
+        ...(activeColor ? { color: activeColor } : {}),
+      }}
+      dangerouslySetInnerHTML={{ __html: parsed.innerHtml }}
+    />
+  )
+})
+
+const TextboxContentDiv = React.memo(function TextboxContentDiv({
+  contentRef,
+  displayText,
+  hasHtml,
+  style,
+}: {
+  contentRef: React.RefObject<HTMLDivElement | null>
+  displayText: string
+  hasHtml: boolean
+  style: React.CSSProperties
+}) {
+  const sanitizedHtml = React.useMemo(() => (hasHtml ? sanitizeHTML(displayText) : ''), [hasHtml, displayText])
+  return (
+    <div
+      ref={contentRef}
+      className="deco-textbox-content"
+      style={style}
+      {...(hasHtml ? { dangerouslySetInnerHTML: { __html: sanitizedHtml } } : {})}
+    >
+      {hasHtml ? undefined : displayText}
+    </div>
+  )
+})
+
 const ROTATE_CURSOR = `url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyMCIgaGVpZ2h0PSIyMCIgdmlld0JveD0iMCAwIDI0IDI0IiBmaWxsPSJub25lIiBzdHJva2U9ImJsYWNrIiBzdHJva2Utd2lkdGg9IjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCI+PHBhdGggZD0iTTIxLjUgMnY2aC02TTIxLjM0IDE1LjU3YTEwIDEwIDAgMSAxLS45Mi0xMC4yNGwzLjA4IDIuNjciLz48L3N2Zz4=') 10 10, crosshair`
 
 function cloudPath(x: number, y: number, w: number, h: number): string {
@@ -837,9 +960,10 @@ const ShapeSVG = React.memo(function ShapeSVGComponent({
               height={isAutoSized ? Math.max(2000, h) : Math.max(0, h - 8)}
               style={{ overflow: isAutoSized ? 'visible' : 'hidden', pointerEvents: 'none' }}
             >
-              <div
-                ref={contentRef}
-                className="deco-textbox-content"
+              <TextboxContentDiv
+                contentRef={contentRef}
+                displayText={displayText}
+                hasHtml={hasHtml}
                 style={{
                   width: isAutoSized ? 'max-content' : '100%',
                   height: isAutoSized ? 'auto' : (type === 'textbox' ? '100%' : 'auto'),
@@ -859,10 +983,7 @@ const ShapeSVG = React.memo(function ShapeSVGComponent({
                   userSelect: 'none' as const,
                   pointerEvents: 'none' as const,
                 }}
-                {...(hasHtml ? { dangerouslySetInnerHTML: { __html: sanitizeHTML(displayText) } } : {})}
-              >
-                {hasHtml ? undefined : displayText}
-              </div>
+              />
             </foreignObject>
           )}
         </g>
@@ -899,7 +1020,8 @@ const ShapeSVG = React.memo(function ShapeSVGComponent({
 
       if (isHiddenByMissing && readOnly) return null
 
-      const reqWidth = quantizeImageWidth(Math.max(16, Math.round(w)))
+      // Request DPR-aware resolution so images stay crisp on 2x/3x phone screens (capped at 2x for RAM).
+      const reqWidth = quantizeImageWidth(Math.max(16, Math.round(w * getRenderDpr())))
       const resolvedHref = rawUrl ? getProxiedImageUrl(rawUrl, { width: reqWidth, format: 'webp' }) : ''
       const monogram =
         !resolvedHref &&
@@ -1037,18 +1159,14 @@ const ShapeSVG = React.memo(function ShapeSVGComponent({
         >
           <rect x={x} y={y} width={w} height={h} fill="transparent" stroke="none" />
           {resolvedSvg && (
-            <foreignObject x={x} y={y} width={w} height={h}>
-              <div
-                className={activeColor ? 'deco-svg-container deco-svg-colored' : 'deco-svg-container'}
-                style={{
-                  width: '100%', height: '100%',
-                  pointerEvents: 'none' as const,
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  ...(activeColor ? { ['--deco-svg-color' as any]: activeColor, color: activeColor } : {}),
-                }}
-                dangerouslySetInnerHTML={{ __html: sanitizeSVG(resolvedSvg) }}
-              />
-            </foreignObject>
+            <NativeSvgGraphic
+              svg={resolvedSvg}
+              x={x}
+              y={y}
+              w={w}
+              h={h}
+              activeColor={activeColor}
+            />
           )}
         </g>
       )
@@ -1378,14 +1496,20 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
 
   const [hoveredShapeId, setHoveredShapeId] = useState<string | null>(null)
   const [drawingInProgress, setDrawingInProgress] = useState<DrawingState | null>(null)
+  const drawingInProgressRef = useRef<DrawingState | null>(null)
+  drawingInProgressRef.current = drawingInProgress
   const [marqueeState, setMarqueeState] = useState<{ startX: number; startY: number; currentX: number; currentY: number } | null>(null)
 
   const svgRef = useRef<SVGSVGElement>(null)
   const [editingShapeId, setEditingShapeId] = useState<string | null>(null)
   const [cursorPos, setCursorPos] = useState<{ x: number; y: number } | null>(null)
   const [multiContextMenu, setMultiContextMenu] = useState<{ x: number; y: number } | null>(null)
-  const [snapGuides, setSnapGuides] = useState<{ x: number | null, y: number | null }>({ x: null, y: null })
+  const snapLineXRef = useRef<SVGLineElement>(null)
+  const snapLineYRef = useRef<SVGLineElement>(null)
   const [nodeSnapGuide, setNodeSnapGuide] = useState<{ x: number, y: number } | null>(null)
+  const freehandPointsRef = useRef<{ x: number; y: number }[] | null>(null)
+  const freehandRafRef = useRef<number | null>(null)
+  const freehandStartRef = useRef<{ x: number; y: number; shiftKey: boolean } | null>(null)
   const editRef = useRef<HTMLDivElement>(null)
   const lastMouseDownTargetRef = useRef<EventTarget | null>(null)
   const ignoreNextClickRef = useRef<boolean>(false)
@@ -1441,13 +1565,48 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
     drag: typeof dragState
     dragOrigin: { x: number; y: number } | null
     hasMoved: boolean
-  }>({ invCTM: null, smartIndex: null, snapNodes: null, rafId: null, pendingEvent: null, lastPointer: null, drag: null, dragOrigin: null, hasMoved: false })
+    /** DOM nodes translated imperatively during a move drag (shape groups + following selection UI) */
+    moveEls: Element[] | null
+    /** Union visual rect of the dragged shapes at gesture start (computed once, not per frame) */
+    moveGroupRect: { x: number; y: number; width: number; height: number } | null
+  }>({ invCTM: null, smartIndex: null, snapNodes: null, rafId: null, pendingEvent: null, lastPointer: null, drag: null, dragOrigin: null, hasMoved: false, moveEls: null, moveGroupRect: null })
+
+  /** Nodes whose imperative drag transform must be removed once React has rendered the committed positions */
+  const pendingTransformClearRef = useRef<Element[] | null>(null)
+
+  const updateSnapGuideLines = useCallback((x: number | null, y: number | null) => {
+    const lx = snapLineXRef.current
+    if (lx) {
+      if (x !== null) {
+        lx.setAttribute('x1', String(x))
+        lx.setAttribute('x2', String(x))
+        lx.style.display = ''
+      } else {
+        lx.style.display = 'none'
+      }
+    }
+    const ly = snapLineYRef.current
+    if (ly) {
+      if (y !== null) {
+        ly.setAttribute('y1', String(y))
+        ly.setAttribute('y2', String(y))
+        ly.style.display = ''
+      } else {
+        ly.style.display = 'none'
+      }
+    }
+  }, [])
 
   const clearGestureCache = useCallback(() => {
     const g = gestureRef.current
+    if (g.moveEls && pendingTransformClearRef.current !== g.moveEls) {
+      for (const el of g.moveEls) el.removeAttribute('transform')
+    }
     g.invCTM = null
     g.smartIndex = null
     g.snapNodes = null
+    g.moveEls = null
+    g.moveGroupRect = null
     g.dragOrigin = null
     g.lastPointer = null
     g.hasMoved = false
@@ -1455,9 +1614,14 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
       cancelAnimationFrame(g.rafId)
       g.rafId = null
     }
+    if (freehandRafRef.current !== null) {
+      cancelAnimationFrame(freehandRafRef.current)
+      freehandRafRef.current = null
+    }
     g.pendingEvent = null
+    updateSnapGuideLines(null, null)
     latestSmartRef.current.onSmartGuidesChange?.(null)
-  }, [])
+  }, [updateSnapGuideLines])
 
   useEffect(() => clearGestureCache, [clearGestureCache])
 
@@ -1500,6 +1664,36 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
     if (!origin) buildSnapCache(next)
     setDragState(next)
   }, [buildSnapCache])
+
+  /**
+   * Move drags bypass React entirely: the SVG transform attribute is written straight to the DOM
+   * each frame (no re-render, no per-frame shape/points allocation). Positions are committed to the
+   * store once on pointer-up.
+   */
+  const applyMoveTransform = useCallback((ids: Set<string>, dx: number, dy: number) => {
+    const g = gestureRef.current
+    if (!g.moveEls || g.moveEls.length === 0) {
+      const els: Element[] = []
+      const root = svgRef.current?.parentElement
+      if (root) {
+        root.querySelectorAll('svg[data-deco-layer] [data-shape-id], svg[data-deco-layer] [data-move-follow]').forEach(el => {
+          const id = el.getAttribute('data-shape-id') ?? el.getAttribute('data-move-follow')
+          if (id && ids.has(id)) els.push(el)
+        })
+      }
+      g.moveEls = els
+    }
+    const t = `translate(${dx} ${dy})`
+    for (const el of g.moveEls) el.setAttribute('transform', t)
+  }, [])
+
+  // Remove imperative drag transforms in the same frame React paints the committed positions (no flicker).
+  React.useLayoutEffect(() => {
+    const els = pendingTransformClearRef.current
+    if (!els) return
+    pendingTransformClearRef.current = null
+    for (const el of els) el.removeAttribute('transform')
+  })
 
   const patchDrag = useCallback((patch: Partial<NonNullable<typeof dragState>>) => {
     const cur = gestureRef.current.drag
@@ -1553,18 +1747,19 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
 
   const handleCanvasPointerDown = useCallback((e: React.MouseEvent | React.TouchEvent) => {
     if (panMode || !drawingMode) return
+    if ('touches' in e && e.touches.length > 1) return
     const pt = getSVGPoint(e as any)
     if (!pt) return
 
     // ── Marquee select mode: start selection rectangle ──
     if (drawingMode === 'marquee-select') {
-      e.preventDefault()
+      preventMouseDefault(e)
       e.stopPropagation()
       setMarqueeState({ startX: pt.x, startY: pt.y, currentX: pt.x, currentY: pt.y })
       return
     }
 
-    e.preventDefault()
+    preventMouseDefault(e)
     e.stopPropagation()
 
     let startX = pt.x
@@ -1616,6 +1811,13 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
     }
 
     // Single-gesture shapes
+    if (drawingMode === 'freehand') {
+      freehandPointsRef.current = [{ x: startX, y: startY }]
+      freehandStartRef.current = { x: startX, y: startY, shiftKey }
+    } else {
+      freehandPointsRef.current = null
+      freehandStartRef.current = null
+    }
     setDrawingInProgress({
       mode: drawingMode,
       startX: startX, startY: startY,
@@ -1623,7 +1825,7 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
       points: [{ x: startX, y: startY }],
       shiftKey
     })
-  }, [drawingMode, panMode, getSVGPoint, drawingInProgress, setDrawingInProgress, addShape, shapes.length, setDrawingMode, setSelectedShapeId, setEditingShapeId])
+  }, [drawingMode, panMode, getSVGPoint, drawingInProgress, setDrawingInProgress, shapes, gridSize])
 
   const handleCanvasPointerMove = useCallback((e: React.MouseEvent | React.TouchEvent) => {
     // ── Marquee drag update ──
@@ -1692,7 +1894,7 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
 
     // Handle drag/resize/rotate/endpoint
     if (dragState) {
-      e.preventDefault()
+      preventMouseDefault(e)
       e.stopPropagation()
       const dx = pt.x - dragState.startX
       const dy = pt.y - dragState.startY
@@ -1718,15 +1920,19 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
         const smartCfg = latestSmartRef.current
         const sharedIndex = gestureRef.current.smartIndex ?? (gestureRef.current.smartIndex = createShapeSnapIndex(dragState.shapeId, dragState.movingIds))
         const draggingShapes = dragState.origShapes || [orig]
-        let minX = Infinity, minY = Infinity, maxR = -Infinity, maxB = -Infinity
-        for (const s of draggingShapes) {
-          const b = getShapeVisualSnapRect(s)
-          if (b.x < minX) minX = b.x
-          if (b.y < minY) minY = b.y
-          if (b.x + b.width > maxR) maxR = b.x + b.width
-          if (b.y + b.height > maxB) maxB = b.y + b.height
+        let groupRect = gestureRef.current.moveGroupRect
+        if (!groupRect) {
+          let minX = Infinity, minY = Infinity, maxR = -Infinity, maxB = -Infinity
+          for (const s of draggingShapes) {
+            const b = getShapeVisualSnapRect(s)
+            if (b.x < minX) minX = b.x
+            if (b.y < minY) minY = b.y
+            if (b.x + b.width > maxR) maxR = b.x + b.width
+            if (b.y + b.height > maxB) maxB = b.y + b.height
+          }
+          groupRect = { x: minX, y: minY, width: Math.max(1, maxR - minX), height: Math.max(1, maxB - minY) }
+          gestureRef.current.moveGroupRect = groupRect
         }
-        const groupRect = { x: minX, y: minY, width: Math.max(1, maxR - minX), height: Math.max(1, maxB - minY) }
         const { rect: snappedRect, guides } = snapMoveRect(
           { x: groupRect.x + dx, y: groupRect.y + dy, width: groupRect.width, height: groupRect.height },
           sharedIndex,
@@ -1746,26 +1952,13 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
         } else {
           const snapX = guides.lines.find(l => l.axis === 'x')?.pos ?? null
           const snapY = guides.lines.find(l => l.axis === 'y')?.pos ?? null
-          setSnapGuides(prev => (prev.x === snapX && prev.y === snapY) ? prev : { x: snapX, y: snapY })
+          updateSnapGuideLines(snapX, snapY)
         }
 
-        // Apply
-        const newCurrentShapes: Record<string, DecorationShape> = {}
-        let mainMoved: DecorationShape | undefined
-
-        draggingShapes.forEach(os => {
-          let moved: DecorationShape
-          if (os.points && os.points.length > 0) {
-            const movedPoints = os.points.map(p => ({ x: p.x + finalClampedDx, y: p.y + finalClampedDy }))
-            moved = { ...os, x: os.x + finalClampedDx, y: os.y + finalClampedDy, points: movedPoints }
-          } else {
-            moved = { ...os, x: os.x + finalClampedDx, y: os.y + finalClampedDy }
-          }
-          newCurrentShapes[os.id] = moved
-          if (os.id === dragState.shapeId) mainMoved = moved
-        })
-
-        patchDrag({ moveDx: finalClampedDx, moveDy: finalClampedDy, currentShapes: newCurrentShapes, currentShape: mainMoved })
+        // Apply: record the delta in the gesture ref (no React state) and translate the DOM directly.
+        const gr = gestureRef.current
+        if (gr.drag) gr.drag = { ...gr.drag, moveDx: finalClampedDx, moveDy: finalClampedDy }
+        applyMoveTransform(dragState.movingIds ?? new Set([dragState.shapeId]), finalClampedDx, finalClampedDy)
       } else if (dragState.type === 'endpoint' && dragState.endpointIndex !== undefined) {
         // Drag individual endpoint of line/arrow
         const newPoints = [...(orig.points || [])]
@@ -1904,15 +2097,37 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
 
     // Handle drawing
     if (drawingInProgress) {
-      e.preventDefault()
+      preventMouseDefault(e)
 
       if (drawingInProgress.mode === 'freehand') {
-        setDrawingInProgress({
-          ...drawingInProgress,
-          currentX: pt.x, currentY: pt.y,
-          points: [...drawingInProgress.points, { x: pt.x, y: pt.y }],
-          shiftKey
-        })
+        let pts = freehandPointsRef.current
+        if (!pts) {
+          pts = [...drawingInProgress.points]
+          freehandPointsRef.current = pts
+        }
+        const last = pts[pts.length - 1]
+        if (!last || (pt.x - last.x) ** 2 + (pt.y - last.y) ** 2 >= 4) {
+          pts.push({ x: pt.x, y: pt.y })
+        }
+        freehandStartRef.current = { x: drawingInProgress.startX, y: drawingInProgress.startY, shiftKey }
+        if (freehandRafRef.current === null) {
+          freehandRafRef.current = requestAnimationFrame(() => {
+            freehandRafRef.current = null
+            const livePts = freehandPointsRef.current
+            const meta = freehandStartRef.current
+            if (!livePts || !meta || livePts.length === 0) return
+            const tip = livePts[livePts.length - 1]
+            setDrawingInProgress({
+              mode: 'freehand',
+              startX: meta.x,
+              startY: meta.y,
+              currentX: tip.x,
+              currentY: tip.y,
+              points: livePts.slice(),
+              shiftKey: meta.shiftKey,
+            })
+          })
+        }
       } else if (drawingInProgress.mode === 'polygon' || drawingInProgress.mode === 'connected-lines' || drawingInProgress.mode === 'bezier-line' || drawingInProgress.mode === 'bspline-curve' || drawingInProgress.mode === 'cloud-line') {
         setDrawingInProgress({
           ...drawingInProgress,
@@ -1927,7 +2142,7 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
         })
       }
     }
-  }, [drawingMode, drawingInProgress, dragState, marqueeState, getSVGPoint, setDrawingInProgress, patchDrag, shapes, gridSize, containerWidth, containerHeight])
+  }, [drawingMode, drawingInProgress, dragState, marqueeState, getSVGPoint, setDrawingInProgress, patchDrag, shapes, gridSize, containerWidth, containerHeight, createShapeSnapIndex, applyMoveTransform, updateSnapGuideLines])
 
   const moveHandlerRef = useRef(handleCanvasPointerMove)
   moveHandlerRef.current = handleCanvasPointerMove
@@ -1959,8 +2174,8 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
 
   const handlePointerMoveThrottled = useCallback((e: React.MouseEvent | React.TouchEvent) => {
     if (!dragState && !marqueeState && !drawingInProgress && (!drawingMode || drawingMode === 'freehand' || drawingMode === 'marquee-select')) return
-    if (dragState) { e.preventDefault(); e.stopPropagation() }
-    else if (drawingInProgress) { e.preventDefault() }
+    if (dragState) { preventMouseDefault(e); e.stopPropagation() }
+    else if (drawingInProgress) { preventMouseDefault(e) }
     if (drawingInProgress?.mode === 'freehand') { handleCanvasPointerMove(e); return }
 
     const pos = getPointerClientPos(e)
@@ -1982,12 +2197,31 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
     )
   }, [handleCanvasPointerMove, dragState, marqueeState, drawingInProgress, drawingMode, buildSnapCache, schedulePointerEvent])
 
+  const throttledMoveRef = useRef(handlePointerMoveThrottled)
+  throttledMoveRef.current = handlePointerMoveThrottled
+
   const commitActiveDrag = useCallback(() => {
     flushPendingMove()
     const activeDrag = gestureRef.current.drag
     if (!activeDrag) return false
     gestureRef.current.drag = null
-    if (activeDrag.currentShapes) {
+    if (activeDrag.type === 'move' && activeDrag.origShapes) {
+      const dx = activeDrag.moveDx || 0
+      const dy = activeDrag.moveDy || 0
+      pendingTransformClearRef.current = gestureRef.current.moveEls
+      if (dx !== 0 || dy !== 0) {
+        useDecorationStore.getState().updateShapes(
+          activeDrag.origShapes.map(os => ({
+            id: os.id,
+            updates: {
+              x: os.x + dx,
+              y: os.y + dy,
+              ...(os.points && os.points.length > 0 ? { points: os.points.map(p => ({ x: p.x + dx, y: p.y + dy })) } : {}),
+            },
+          }))
+        )
+      }
+    } else if (activeDrag.currentShapes) {
       useDecorationStore.getState().updateShapes(
         Object.values(activeDrag.currentShapes).map(cs => ({ id: cs.id, updates: cs }))
       )
@@ -1995,11 +2229,11 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
       updateShape(activeDrag.shapeId, activeDrag.currentShape)
     }
     setDragState(null)
-    setSnapGuides(prev => (prev.x === null && prev.y === null) ? prev : { x: null, y: null })
+    updateSnapGuideLines(null, null)
     setNodeSnapGuide(prev => prev === null ? prev : null)
     clearGestureCache()
     return true
-  }, [flushPendingMove, updateShape, clearGestureCache])
+  }, [flushPendingMove, updateShape, clearGestureCache, updateSnapGuideLines])
 
   const finalizeMarqueeSelection = useCallback(() => {
     if (!marqueeState) return
@@ -2042,19 +2276,23 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
     // Finish drag
     if (commitActiveDrag()) return
 
-    if (!drawingInProgress) return
+    const curDrawing = drawingInProgressRef.current
+    if (!curDrawing) return
     flushPendingMove()
     const pt = getSVGPoint(e as any)
 
     // For multi-point modes, don't finalize on mouse up
-    if (drawingInProgress.mode === 'polygon' || drawingInProgress.mode === 'connected-lines' || drawingInProgress.mode === 'bezier-line' || drawingInProgress.mode === 'bspline-curve' || drawingInProgress.mode === 'cloud-line') {
+    if (curDrawing.mode === 'polygon' || curDrawing.mode === 'connected-lines' || curDrawing.mode === 'bezier-line' || curDrawing.mode === 'bspline-curve' || curDrawing.mode === 'cloud-line') {
       return
     }
 
+    // Clear ref synchronously so bubbling window mouseup/touchend never commits the same shape twice
+    drawingInProgressRef.current = null
+
     // Finalize single-gesture shapes
-    const { mode, startX, startY, points, shiftKey } = drawingInProgress
-    let endX = pt?.x ?? drawingInProgress.currentX
-    let endY = pt?.y ?? drawingInProgress.currentY
+    const { mode, startX, startY, points, shiftKey } = curDrawing
+    let endX = pt?.x ?? curDrawing.currentX
+    let endY = pt?.y ?? curDrawing.currentY
 
     let didNodeSnapEnd = false
     if (!e.altKey && ['line', 'arrow', 'double-arrow', 'connected-lines', 'bezier-line', 'bspline-curve', 'cloud-line', 'polygon'].includes(mode)) {
@@ -2100,10 +2338,19 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
 
     // Must have minimum size (click-to-place supported for point text and stamp icons/markers)
     if (mode === 'freehand') {
-      if (points.length >= 3) {
+      if (freehandRafRef.current !== null) {
+        cancelAnimationFrame(freehandRafRef.current)
+        freehandRafRef.current = null
+      }
+      const finalPoints = freehandPointsRef.current && freehandPointsRef.current.length >= points.length
+        ? freehandPointsRef.current
+        : points
+      freehandPointsRef.current = null
+      freehandStartRef.current = null
+      if (finalPoints.length >= 3) {
         addShape({
           type: 'freehand', x: 0, y: 0, width: 0, height: 0,
-          rotation: 0, points, fillColor: 'transparent', fillOpacity: 100,
+          rotation: 0, points: finalPoints, fillColor: 'transparent', fillOpacity: 100,
           strokeColor: globalShapeSettings.strokeColor, strokeWidth: globalShapeSettings.strokeWidth, strokeStyle: globalShapeSettings.strokeStyle, strokeDashPattern: globalShapeSettings.strokeDashPattern,
           visible: true, locked: false, zIndex: shapes.length + 1
         })
@@ -2241,15 +2488,16 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
       setDrawingMode(null);
       setDrawingInProgress(null);
     }
-  }, [marqueeState, finalizeMarqueeSelection, shapes, setSelectedShapeIds, clearMultiSelect, drawingInProgress, dragState, addShape, updateShape, setDragState, setSnapGuides, setNodeSnapGuide, setDrawingInProgress, globalShapeSettings, drawingMode, setDrawingMode])
+  }, [marqueeState, finalizeMarqueeSelection, shapes, setSelectedShapeIds, clearMultiSelect, drawingInProgress, dragState, addShape, updateShape, setDragState, setNodeSnapGuide, setDrawingInProgress, globalShapeSettings, drawingMode, setDrawingMode])
 
   // ── Shape interaction handlers ─────────────────────
 
   const handleShapePointerDown = useCallback((e: React.MouseEvent | React.TouchEvent, shape: DecorationShape) => {
     if (panMode || drawingMode) return
+    if ('touches' in e && e.touches.length > 1) return
     if ('button' in e && e.button !== 0) return
     setMultiContextMenu(null)
-    e.preventDefault()
+    preventMouseDefault(e)
     e.stopPropagation()
 
     const isShift = 'shiftKey' in e ? (e as React.MouseEvent).shiftKey : false
@@ -2321,7 +2569,8 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
   }, [panMode, drawingMode, getSVGPoint, setSelectedShapeId, toggleShapeSelection, selectedShapeId, selectedShapeIds, shapes, startDrag])
 
   const handleResizePointerDown = useCallback((e: React.MouseEvent | React.TouchEvent, shape: DecorationShape, handle: HandlePosition) => {
-    e.preventDefault()
+    if ('touches' in e && e.touches.length > 1) return
+    preventMouseDefault(e)
     e.stopPropagation()
     const pt = getSVGPoint(e as any)
     if (!pt || shape.locked) return
@@ -2455,25 +2704,66 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
     }
   }, [drawingMode, drawingInProgress, getSVGPoint, cursorPos])
 
-  // ── Global mouse up (catch releases outside SVG) ──
-  const globalUpRef = useRef<() => void>(() => {})
-  globalUpRef.current = () => {
+  // ── Global pointer up (catch releases outside SVG) ──
+  const handlePointerUpRef = useRef(handleCanvasPointerUp)
+  handlePointerUpRef.current = handleCanvasPointerUp
+
+  const globalUpRef = useRef<(e?: MouseEvent | TouchEvent) => void>(() => {})
+  globalUpRef.current = (e?: MouseEvent | TouchEvent) => {
     if (gestureRef.current.drag) commitActiveDrag()
     if (marqueeState) {
       flushPendingMove()
       finalizeMarqueeSelection()
     }
+    const activeDraw = drawingInProgressRef.current
+    if (
+      activeDraw &&
+      activeDraw.mode !== 'polygon' &&
+      activeDraw.mode !== 'connected-lines' &&
+      activeDraw.mode !== 'bezier-line' &&
+      activeDraw.mode !== 'bspline-curve' &&
+      activeDraw.mode !== 'cloud-line'
+    ) {
+      handlePointerUpRef.current((e || { altKey: false }) as any)
+    }
   }
 
   useEffect(() => {
-    const handleGlobalUp = () => globalUpRef.current()
+    const handleGlobalUp = (e: MouseEvent | TouchEvent) => globalUpRef.current(e)
     window.addEventListener('mouseup', handleGlobalUp)
     window.addEventListener('touchend', handleGlobalUp)
+    window.addEventListener('touchcancel', handleGlobalUp)
     return () => {
       window.removeEventListener('mouseup', handleGlobalUp)
       window.removeEventListener('touchend', handleGlobalUp)
+      window.removeEventListener('touchcancel', handleGlobalUp)
     }
   }, [])
+
+  // Active-gesture global listeners: uses non-passive touchmove so mobile browsers never
+  // scroll/pull-to-refresh mid-drag, supports dragging behind-layer shapes & past SVG edges,
+  // and cleanly hands off when a second finger touches down for pinch-to-zoom.
+  const isActiveGesture = Boolean(dragState || marqueeState || drawingInProgress)
+  useEffect(() => {
+    if (!isActiveGesture) return
+    const onWinMouseMove = (e: MouseEvent) => {
+      throttledMoveRef.current(e as any)
+    }
+    const onWinTouchMove = (e: TouchEvent) => {
+      if (e.touches.length !== 1) {
+        globalUpRef.current(e)
+        return
+      }
+      e.preventDefault()
+      throttledMoveRef.current(e as any)
+    }
+    window.addEventListener('mousemove', onWinMouseMove)
+    window.addEventListener('touchmove', onWinTouchMove, { passive: false })
+    return () => {
+      window.removeEventListener('mousemove', onWinMouseMove)
+      window.removeEventListener('touchmove', onWinTouchMove)
+    }
+  }, [isActiveGesture])
 
   const isResizingShape = dragState?.type === 'resize'
   useEffect(() => {
@@ -2650,9 +2940,6 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
 
   const renderShapeGroup = (baseShape: DecorationShape) => {
     const isMoving = dragState?.type === 'move' && (dragState.movingIds ? dragState.movingIds.has(baseShape.id) : dragState.shapeId === baseShape.id)
-    const moveTransform = isMoving && (dragState.moveDx || dragState.moveDy)
-      ? `translate(${dragState.moveDx || 0} ${dragState.moveDy || 0})`
-      : undefined
     const shape = (!isMoving && dragState && dragState.type !== 'move' && dragState.shapeId === baseShape.id && dragState.currentShape)
       ? dragState.currentShape
       : baseShape
@@ -2662,10 +2949,10 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
       <g
         key={shape.id}
         data-shape-id={shape.id}
-        transform={moveTransform}
         style={{
           opacity: shape.locked ? 0.8 : 1,
           pointerEvents: readOnly ? 'none' : 'auto', // Important: shapes catch clicks even if SVG doesn't
+          touchAction: (!readOnly && !panMode && !drawingMode && !shape.locked && isShapeSelected) ? 'none' : undefined,
           cursor: readOnly ? 'default' : (panMode ? undefined : (drawingMode ? 'crosshair' : (shape.locked ? 'default' : (isShapeSelected && !externalMultiSelected ? 'move' : 'default'))))
         }}
         onMouseDown={!readOnly ? ((e) => handleShapePointerDown(e, shape)) : undefined}
@@ -2724,17 +3011,17 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
         // Exclusive Focus Mode: If a shape is selected, or we are drawing/dragging, 
         // the SVG catches ALL clicks and blocks the underlying format zones.
         pointerEvents: (!readOnly && !panMode && (drawingMode || dragState || marqueeState || editingShapeId || (!blueprintMode && (selectedShapeId || selectedShapeIds.length > 0)))) ? 'auto' : 'none',
+        touchAction: (!readOnly && !panMode && (drawingMode || dragState || marqueeState)) ? 'none' : undefined,
         zIndex: DECORATION_LAYER_Z_INDEX['front']
       }}
       // These events will only fire on the SVG itself when drawingMode is true OR during drag
       onMouseDown={(!readOnly && (drawingMode || dragState || marqueeState)) ? (handleCanvasPointerDown as any) : undefined}
       onMouseDownCapture={!readOnly ? ((e) => { lastMouseDownTargetRef.current = e.target }) : undefined}
-      onMouseMove={(!readOnly && (drawingMode || dragState || marqueeState || drawingInProgress || cursorPos !== null)) ? ((e: any) => { if (drawingMode === 'textbox-auto' || cursorPos !== null) handleCursorTrack(e); handlePointerMoveThrottled(e) }) : undefined}
+      onMouseMove={(!readOnly && !isActiveGesture && (drawingMode || cursorPos !== null)) ? ((e: any) => { if (drawingMode === 'textbox-auto' || cursorPos !== null) handleCursorTrack(e); handlePointerMoveThrottled(e) }) : undefined}
       onMouseUp={!readOnly ? (handleCanvasPointerUp as any) : undefined}
       onMouseLeave={!readOnly ? (() => { if (cursorPos !== null) setCursorPos(null) }) : undefined}
       onDoubleClick={(!readOnly && drawingMode) ? handleCanvasDoubleClick : undefined}
       onTouchStart={(!readOnly && (drawingMode || dragState || marqueeState)) ? (handleCanvasPointerDown as any) : undefined}
-      onTouchMove={!readOnly ? (handlePointerMoveThrottled as any) : undefined}
       onTouchEnd={!readOnly ? (handleCanvasPointerUp as any) : undefined}
       onClick={!readOnly ? handleBackgroundClick : undefined}
     >
@@ -2793,7 +3080,7 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
         const msCy = msb.y + msb.height / 2
         const effectiveZoom = zoom < 1.0 ? Math.max(0.01, Math.sqrt(zoom)) : zoom
         return (
-          <g key={`multisel-${sid}`} data-export-ignore="true">
+          <g key={`multisel-${sid}`} data-move-follow={sid} data-export-ignore="true">
             <rect
               x={msb.x - 3 / effectiveZoom} y={msb.y - 3 / effectiveZoom}
               width={msb.width + 6 / effectiveZoom} height={msb.height + 6 / effectiveZoom}
@@ -2885,7 +3172,8 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
               />
             )}
 
-            {/* ── Transformed Selection Frame ──────────────── */}
+            {/* ── Transformed Selection Frame (outer group translates imperatively on move without clobbering rotation) ── */}
+            <g data-move-follow={selectedShape.id}>
             <g transform={`rotate(${selectedShape.rotation || 0} ${sb.x + sb.width / 2} ${sb.y + sb.height / 2})`}>
               {/* Invisible drag-hit area over the entire shape bounds */}
               {!selectedShape.locked && (
@@ -2893,7 +3181,7 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
                   x={sb.x} y={sb.y}
                   width={sb.width} height={sb.height}
                   fill="transparent"
-                  style={{ cursor: 'move', pointerEvents: 'auto' }}
+                  style={{ cursor: 'move', pointerEvents: 'auto', touchAction: 'none' }}
                   onMouseDown={(e) => handleShapePointerDown(e, selectedShape)}
                   onTouchStart={(e) => handleShapePointerDown(e, selectedShape)}
                   onDoubleClick={(e) => handleTextboxDoubleClick(e, selectedShape)}
@@ -2908,7 +3196,7 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
                 rx={3 / effectiveZoom} pointerEvents="none"
               />
 
-              {/* Rotation handle — now inside transformed group */}
+              {/* Rotation handle — visual circle + larger transparent touch hit target */}
               {!selectedShape.locked && (
                 <>
                   <line
@@ -2921,9 +3209,14 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
                     cx={rotCx} cy={rotCy} r={5 / effectiveZoom}
                     fill="white"
                     stroke="#3b82f6" strokeWidth={1.5 / effectiveZoom}
-                    style={{ cursor: ROTATE_CURSOR }}
+                    pointerEvents="none"
+                  />
+                  <circle
+                    cx={rotCx} cy={rotCy} r={14 / effectiveZoom}
+                    fill="transparent"
+                    style={{ cursor: ROTATE_CURSOR, touchAction: 'none' }}
                     onMouseDown={(e) => {
-                      e.preventDefault()
+                      preventMouseDefault(e)
                       e.stopPropagation()
                       const rPt = getSVGPoint(e as any)
                       if (!rPt) return
@@ -2935,7 +3228,7 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
                       })
                     }}
                     onTouchStart={(e) => {
-                      e.preventDefault()
+                      if (e.touches.length > 1) return
                       e.stopPropagation()
                       const rPt = getSVGPoint(e as any)
                       if (!rPt) return
@@ -2951,21 +3244,29 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
                 </>
               )}
 
-              {/* Resize handles — now inside transformed group */}
+              {/* Resize handles — visual square + larger transparent touch hit target */}
               {!hasPointsUI && !selectedShape.locked && getHandlePositions(selectedShape).map(({ pos, x, y, cursor }) => {
                 const handleSize = HANDLE_SIZE / effectiveZoom
+                const hitSize = 20 / effectiveZoom
                 return (
-                  <rect
-                    key={pos}
-                    x={x - handleSize / 2} y={y - handleSize / 2}
-                    width={handleSize} height={handleSize}
-                    fill="white" stroke="#3b82f6" strokeWidth={1.5 / effectiveZoom}
-                    rx={2 / effectiveZoom}
-                    style={{ cursor }}
-                    onMouseDown={(e) => handleResizePointerDown(e, selectedShape, pos)}
-                    onTouchStart={(e) => handleResizePointerDown(e, selectedShape, pos)}
-                    onClick={(e) => e.stopPropagation()}
-                  />
+                  <g key={pos}>
+                    <rect
+                      x={x - handleSize / 2} y={y - handleSize / 2}
+                      width={handleSize} height={handleSize}
+                      fill="white" stroke="#3b82f6" strokeWidth={1.5 / effectiveZoom}
+                      rx={2 / effectiveZoom}
+                      pointerEvents="none"
+                    />
+                    <rect
+                      x={x - hitSize / 2} y={y - hitSize / 2}
+                      width={hitSize} height={hitSize}
+                      fill="transparent"
+                      style={{ cursor, touchAction: 'none' }}
+                      onMouseDown={(e) => handleResizePointerDown(e, selectedShape, pos)}
+                      onTouchStart={(e) => handleResizePointerDown(e, selectedShape, pos)}
+                      onClick={(e) => e.stopPropagation()}
+                    />
+                  </g>
                 )
               })}
 
@@ -2973,42 +3274,49 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
               {hasPointsUI && selectedShape.points && selectedShape.points.length >= 2 && !selectedShape.locked && (
                 <>
                   {selectedShape.points.map((pt, idx) => (
-                    <circle
-                      key={`ep-${idx}`}
-                      cx={pt.x} cy={pt.y} r={6 / effectiveZoom}
-                      fill="white" stroke="#3b82f6" strokeWidth={2 / effectiveZoom}
-                      style={{ cursor: 'crosshair' }}
-                      onMouseDown={(e) => {
-                        e.preventDefault()
-                        e.stopPropagation()
-                        const ePt = getSVGPoint(e as any)
-                        if (!ePt) return
-                        startDrag({
-                          type: 'endpoint',
-                          shapeId: selectedShape.id,
-                          startX: ePt.x, startY: ePt.y,
-                          origShape: { ...selectedShape, points: [...selectedShape.points!] },
-                          endpointIndex: idx
-                        })
-                      }}
-                      onTouchStart={(e) => {
-                        e.preventDefault()
-                        e.stopPropagation()
-                        const ePt = getSVGPoint(e as any)
-                        if (!ePt) return
-                        startDrag({
-                          type: 'endpoint',
-                          shapeId: selectedShape.id,
-                          startX: ePt.x, startY: ePt.y,
-                          origShape: { ...selectedShape, points: [...selectedShape.points!] },
-                          endpointIndex: idx
-                        })
-                      }}
-                      onClick={(e) => e.stopPropagation()}
-                    />
+                    <g key={`ep-${idx}`}>
+                      <circle
+                        cx={pt.x} cy={pt.y} r={6 / effectiveZoom}
+                        fill="white" stroke="#3b82f6" strokeWidth={2 / effectiveZoom}
+                        pointerEvents="none"
+                      />
+                      <circle
+                        cx={pt.x} cy={pt.y} r={14 / effectiveZoom}
+                        fill="transparent"
+                        style={{ cursor: 'crosshair', touchAction: 'none' }}
+                        onMouseDown={(e) => {
+                          preventMouseDefault(e)
+                          e.stopPropagation()
+                          const ePt = getSVGPoint(e as any)
+                          if (!ePt) return
+                          startDrag({
+                            type: 'endpoint',
+                            shapeId: selectedShape.id,
+                            startX: ePt.x, startY: ePt.y,
+                            origShape: { ...selectedShape, points: [...selectedShape.points!] },
+                            endpointIndex: idx
+                          })
+                        }}
+                        onTouchStart={(e) => {
+                          if (e.touches.length > 1) return
+                          e.stopPropagation()
+                          const ePt = getSVGPoint(e as any)
+                          if (!ePt) return
+                          startDrag({
+                            type: 'endpoint',
+                            shapeId: selectedShape.id,
+                            startX: ePt.x, startY: ePt.y,
+                            origShape: { ...selectedShape, points: [...selectedShape.points!] },
+                            endpointIndex: idx
+                          })
+                        }}
+                        onClick={(e) => e.stopPropagation()}
+                      />
+                    </g>
                   ))}
                 </>
               )}
+            </g>
             </g>
           </g>
         )
@@ -3043,12 +3351,12 @@ export const DecorationShapeRenderer = React.memo(function DecorationShapeRender
         )
       })()}
 
-      {/* Snap Guides */}
-      {!readOnly && snapGuides.x !== null && (
-        <line data-export-ignore="true" x1={snapGuides.x} y1={0} x2={snapGuides.x} y2={containerHeight} stroke="#ec4899" strokeWidth={1} strokeDasharray="4,4" pointerEvents="none" opacity={0.6} />
-      )}
-      {!readOnly && snapGuides.y !== null && (
-        <line data-export-ignore="true" x1={0} y1={snapGuides.y} x2={containerWidth} y2={snapGuides.y} stroke="#ec4899" strokeWidth={1} strokeDasharray="4,4" pointerEvents="none" opacity={0.6} />
+      {/* Snap Guides (imperatively updated via refs — zero React re-renders during drag) */}
+      {!readOnly && (
+        <>
+          <line ref={snapLineXRef} data-export-ignore="true" x1={0} y1={0} x2={0} y2={containerHeight} stroke="#ec4899" strokeWidth={1} strokeDasharray="4,4" pointerEvents="none" opacity={0.6} style={{ display: 'none' }} />
+          <line ref={snapLineYRef} data-export-ignore="true" x1={0} y1={0} x2={containerWidth} y2={0} stroke="#ec4899" strokeWidth={1} strokeDasharray="4,4" pointerEvents="none" opacity={0.6} style={{ display: 'none' }} />
+        </>
       )}
 
       {/* Node Snap Guide Indicator */}

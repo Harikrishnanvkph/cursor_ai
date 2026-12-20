@@ -37,17 +37,22 @@ export function getAspectRatio(width: number, height: number): string {
 export function getChartTypeName(type: string): string {
   switch (type) {
     case 'bar': return 'Bar'
+    case 'bar3d': return '3D Bar'
     case 'horizontalBar': return 'H. Bar'
     case 'stackedBar': return 'Stacked Bar'
     case 'line': return 'Line'
     case 'area': return 'Area'
     case 'pie': return 'Pie'
+    case 'pie3d': return '3D Pie'
     case 'doughnut': return 'Doughnut'
+    case 'doughnut3d': return '3D Doughnut'
     case 'polarArea': return 'Polar Area'
     case 'radar': return 'Radar'
     case 'scatter': return 'Scatter'
     case 'bubble': return 'Bubble'
-    default: return 'Chart'
+    case 'waterfall': return 'Waterfall'
+    case 'gauge': return 'Gauge'
+    default: return type ? type.charAt(0).toUpperCase() + type.slice(1) : 'Chart'
   }
 }
 

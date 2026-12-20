@@ -87,7 +87,7 @@ export const PresetCard = React.memo(function PresetCard({
   chartAspectRatio,
 }: PresetCardProps) {
   const chartIcon = CHART_TYPE_ICONS[preset.chartType] || <BarChart3 className="w-3.5 h-3.5" />
-  const categoryColor = CATEGORY_COLORS[preset.category] || 'bg-gray-100 text-gray-600'
+  const categoryColor = CATEGORY_COLORS[preset.category] || 'bg-slate-100 text-slate-600'
 
   const handleCardClick = () => {
     if (onPreview) {
@@ -101,16 +101,16 @@ export const PresetCard = React.memo(function PresetCard({
     <div
       onClick={handleCardClick}
       className={`
-        group relative flex flex-col rounded-xl border overflow-hidden transition-all duration-300 bg-white shadow-sm hover:shadow-md cursor-pointer
+        group relative flex flex-col rounded-2xl border overflow-hidden transition-all duration-200 bg-white cursor-pointer
         ${isSelected
-          ? 'border-violet-400 ring-2 ring-violet-200'
-          : 'border-gray-200 hover:border-violet-300'
+          ? 'border-[#7B4CE8] ring-2 ring-violet-200/80 shadow-sm'
+          : 'border-slate-200/85 hover:border-violet-300 shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:shadow-md'
         }
       `}
     >
       {/* Real-data Chart Preview — rendered at full size and scaled down like board tiles */}
       <div
-        className="relative w-full overflow-hidden bg-white"
+        className="relative w-full overflow-hidden bg-slate-50/70"
         style={{ aspectRatio: '16/10' }}
       >
         <PresetPreviewChart
@@ -122,44 +122,46 @@ export const PresetCard = React.memo(function PresetCard({
 
         {/* Selected check */}
         {isSelected && (
-          <div className="absolute top-2 right-2 w-6 h-6 bg-violet-500 rounded-full flex items-center justify-center shadow-md z-15">
-            <Check className="w-3.5 h-3.5 text-white" strokeWidth={3} />
+          <div className="absolute top-2.5 right-2.5 w-6 h-6 bg-[#7B4CE8] rounded-full flex items-center justify-center shadow-md ring-2 ring-white z-15">
+            <Check className="w-3.5 h-3.5 text-white" strokeWidth={2.75} />
           </div>
         )}
 
         {/* 3D badge */}
-        {preset.chartType.includes('3d') && (
-          <div className="absolute top-2 left-2 px-2 py-0.5 bg-black/60 backdrop-blur-sm rounded-md text-[10px] text-white font-bold z-10">
+        {preset.chartType?.includes?.('3d') && (
+          <div className="absolute top-2.5 left-2.5 px-2 py-0.5 bg-slate-900/70 backdrop-blur-sm rounded-full text-[10px] text-white font-semibold tracking-wide z-10">
             3D
           </div>
         )}
 
         {/* Hover Action Overlay */}
-        <div className="absolute inset-0 bg-slate-950/45 opacity-0 group-hover:opacity-100 transition-opacity duration-200 z-10 flex items-center justify-center gap-2 p-4">
+        <div className="absolute inset-0 bg-slate-950/40 backdrop-blur-[1px] opacity-0 group-hover:opacity-100 transition-opacity duration-200 z-10 flex items-center justify-center gap-2 p-4">
           {onPreview && (
             <button
+              type="button"
               onClick={(e) => {
                 e.stopPropagation()
                 onPreview()
               }}
-              className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-[11px] font-bold bg-white text-gray-950 hover:bg-gray-100 transition-colors shadow-lg cursor-pointer"
+              className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-[11px] font-semibold bg-white text-slate-900 hover:bg-slate-50 transition-colors shadow-lg cursor-pointer"
             >
-              <Eye className="w-3.5 h-3.5 text-gray-700" />
+              <Eye className="w-3.5 h-3.5 text-slate-700" />
               Preview
             </button>
           )}
           
           <button
+            type="button"
             onClick={(e) => {
               e.stopPropagation()
               onApply()
             }}
             disabled={!hasChartData}
             className={`
-              flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-[11px] font-bold shadow-lg transition-colors cursor-pointer
+              flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-[11px] font-semibold shadow-lg transition-colors cursor-pointer
               ${!hasChartData
-                ? 'bg-slate-800 text-slate-400 cursor-not-allowed border-slate-700'
-                : 'bg-violet-600 text-white hover:bg-violet-700'
+                ? 'bg-slate-800 text-slate-400 cursor-not-allowed'
+                : 'bg-[#7B4CE8] text-white hover:bg-[#6A3CD8]'
               }
             `}
           >
@@ -170,36 +172,37 @@ export const PresetCard = React.memo(function PresetCard({
       </div>
 
       {/* Info section */}
-      <div className="px-3 py-2.5 bg-white border-t border-gray-100 z-[5]">
-        <div className="flex items-center gap-1.5 mb-1.5">
-          <span className="text-gray-400 flex-shrink-0">{chartIcon}</span>
-          <span className="text-[10px] text-gray-400 font-medium flex-shrink-0 mr-1">
-            {CHART_TYPE_NAMES[preset.chartType] || preset.chartType}
-          </span>
-          <div className="flex items-center justify-between gap-2 flex-1 min-w-0">
-            <h4 className="text-xs font-semibold text-gray-900 truncate leading-tight flex-1">
+      <div className="px-3.5 py-2.5 bg-white border-t border-slate-100 z-[5]">
+        <div className="flex items-center justify-between gap-2 mb-1.5 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+            <span className="text-[#7B4CE8]/80 flex-shrink-0">{chartIcon}</span>
+            <h4 className="text-[13px] font-semibold text-slate-900 truncate leading-tight">
               {preset.name}
             </h4>
-            {preset.dimensions && (() => {
-              const aspect = calculateAspectRatio(preset.dimensions.width, preset.dimensions.height)
-              return aspect ? (
-                <span className="text-[9px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-600 font-medium flex-shrink-0">
-                  {aspect}
-                </span>
-              ) : null
-            })()}
           </div>
+          {preset.dimensions && (() => {
+            const aspect = calculateAspectRatio(preset.dimensions.width, preset.dimensions.height)
+            return aspect ? (
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-violet-50 text-[#5E35B8] border border-violet-200/70 font-semibold tabular-nums flex-shrink-0">
+                {aspect}
+              </span>
+            ) : null
+          })()}
         </div>
 
-        {/* Category badge + dimensions */}
-        <div className="flex items-center gap-2">
-          <span className={`px-2 py-0.5 rounded-md text-[10px] font-semibold ${categoryColor}`}>
+        {/* Chart type + Category badge + dimensions */}
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <span className="text-[10px] text-slate-500 font-medium">
+            {CHART_TYPE_NAMES[preset.chartType] || preset.chartType}
+          </span>
+          <span className="text-slate-300 text-[10px]">·</span>
+          <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold capitalize leading-none ${categoryColor}`}>
             {preset.category}
           </span>
           {preset.dimensions && (
             <>
-              <span className="text-gray-300">·</span>
-              <span className="text-[10px] text-gray-400 font-medium">
+              <span className="text-slate-300 text-[10px]">·</span>
+              <span className="text-[10px] text-slate-400 font-medium tabular-nums">
                 {preset.dimensions.width}×{preset.dimensions.height}
               </span>
             </>
