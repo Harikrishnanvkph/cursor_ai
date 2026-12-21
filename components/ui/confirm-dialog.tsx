@@ -56,9 +56,11 @@ export function ConfirmDialog({
 
   const dialogContent = (
     <div
-      className="fixed inset-0 z-[130] flex items-center justify-center font-sans"
+      className="fixed inset-0 z-[130] flex items-center justify-center font-sans pointer-events-auto"
+      style={{ pointerEvents: "auto" }}
       role="dialog"
       aria-modal="true"
+      data-confirm-dialog
     >
       <div
         className="fixed inset-0 bg-black/40"
@@ -100,9 +102,10 @@ export function ConfirmDialog({
     </div>
   )
 
-  // Portal to sidebar container if available, otherwise render normally
-  if (sidebarContainer && typeof window !== 'undefined') {
-    return createPortal(dialogContent, sidebarContainer)
+  // Portal to sidebar container if available, otherwise document.body
+  // so dialogs triggered inside animated/overflow-hidden Sheets stay unclipped.
+  if (container && typeof window !== 'undefined') {
+    return createPortal(dialogContent, container)
   }
 
   return dialogContent

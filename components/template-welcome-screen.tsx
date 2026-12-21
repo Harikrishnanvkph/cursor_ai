@@ -1,10 +1,12 @@
 "use client"
 
 import React, { useEffect, useState } from "react"
+import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { useChartStore } from "@/lib/chart-store"
 import { useFormatGalleryStore } from "@/lib/stores/format-gallery-store"
 import { useTemplateWorkspaceStore } from "@/lib/stores/template-workspace-store"
+import { useIsMobile } from "@/lib/hooks/use-screen-dimensions"
 import { buildStarterTemplateSample } from "@/lib/utils/template-chart-builder"
 import { NewTemplateChartModal } from "@/components/dialogs/new-template-chart-modal"
 import { ConvertToTemplateModal } from "@/components/dialogs/convert-to-template-modal"
@@ -12,9 +14,19 @@ import { defaultFormats } from "@/lib/format-defaults"
 import { toast } from "sonner"
 import { ArrowRight, LayoutTemplate, Sparkles, Table, Wand2 } from "lucide-react"
 
-export function TemplateWelcomeScreen() {
+interface TemplateWelcomeScreenProps {
+  size?: "default" | "compact"
+  className?: string
+}
+
+export function TemplateWelcomeScreen({
+  size = "default",
+  className = "",
+}: TemplateWelcomeScreenProps = {}) {
   const [createModalOpen, setCreateModalOpen] = useState(false)
   const [convertModalOpen, setConvertModalOpen] = useState(false)
+  const isMobileDetected = useIsMobile()
+  const isMobile = size === "compact" || isMobileDetected
 
   const formats = useFormatGalleryStore((s) => s.formats)
   const userFormats = useFormatGalleryStore((s) => s.userFormats)
@@ -67,6 +79,96 @@ export function TemplateWelcomeScreen() {
     } else {
       toast.error("Could not create sample template draft")
     }
+  }
+
+  if (isMobile) {
+    return (
+      <div className={`w-full h-full flex flex-col items-center justify-center overflow-y-auto px-5 py-6 bg-white antialiased ${className}`}>
+        <div className="w-full max-w-[340px] space-y-5">
+          {/* Hero */}
+          <div className="flex flex-col items-center text-center">
+            <div className="w-11 h-11 rounded-2xl bg-violet-50 border border-violet-100 text-[#7B4CE8] flex items-center justify-center mb-3 mx-auto">
+              <LayoutTemplate className="w-5 h-5" strokeWidth={1.9} />
+            </div>
+            <h2 className="text-[20px] font-bold tracking-tight text-slate-900 leading-snug">
+              Create a Template
+            </h2>
+            <p className="text-xs text-slate-500 mt-1">
+              Pair your chart with a publish-ready layout
+            </p>
+          </div>
+
+          {/* Action Hierarchy */}
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              onClick={handleQuickStartSample}
+              className="w-full h-11 rounded-xl bg-[#7B4CE8] hover:bg-[#6A3CD8] text-white text-[13px] font-semibold flex items-center justify-center gap-2 shadow-xs transition-colors cursor-pointer"
+            >
+              <Wand2 className="w-4 h-4 shrink-0" strokeWidth={2} />
+              <span>Quick Start Sample</span>
+            </button>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setCreateModalOpen(true)}
+                className="rounded-xl border border-slate-200/80 bg-slate-50/70 hover:bg-violet-50/50 hover:border-violet-200/80 p-3 text-left flex flex-col gap-1 transition-colors cursor-pointer"
+              >
+                <span className="w-7 h-7 rounded-lg bg-white border border-slate-200/70 text-[#7B4CE8] flex items-center justify-center shrink-0">
+                  <Table className="w-3.5 h-3.5" strokeWidth={1.9} />
+                </span>
+                <span className="text-xs font-semibold text-slate-900 leading-tight mt-0.5">
+                  Import Data
+                </span>
+                <span className="text-[11px] text-slate-500 leading-tight">
+                  Paste table or CSV
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={!standaloneHasChart}
+                onClick={() => setConvertModalOpen(true)}
+                className="rounded-xl border border-slate-200/80 bg-slate-50/70 hover:bg-violet-50/50 hover:border-violet-200/80 p-3 text-left flex flex-col gap-1 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:bg-slate-50/70 disabled:hover:border-slate-200/80"
+              >
+                <span className="w-7 h-7 rounded-lg bg-white border border-slate-200/70 text-emerald-600 flex items-center justify-center shrink-0">
+                  <Sparkles className="w-3.5 h-3.5" strokeWidth={1.9} />
+                </span>
+                <span className="text-xs font-semibold text-slate-900 leading-tight mt-0.5">
+                  From Chart
+                </span>
+                <span className="text-[11px] text-slate-500 leading-tight">
+                  {standaloneHasChart ? "Clone active chart" : "Create chart first"}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {/* Subtle AI link */}
+          <Link
+            href="/aichat"
+            prefetch={false}
+            className="flex items-center justify-center gap-1.5 text-xs font-medium text-slate-500 hover:text-[#7B4CE8] transition-colors pt-1"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-[#7B4CE8] shrink-0" />
+            <span>Or generate a template with AI</span>
+            <ArrowRight className="w-3 h-3 shrink-0" />
+          </Link>
+        </div>
+
+        <NewTemplateChartModal
+          open={createModalOpen}
+          onOpenChange={setCreateModalOpen}
+          initialMode="create"
+        />
+
+        <ConvertToTemplateModal
+          open={convertModalOpen}
+          onOpenChange={setConvertModalOpen}
+        />
+      </div>
+    )
   }
 
   return (

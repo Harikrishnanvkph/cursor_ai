@@ -10,7 +10,6 @@ import {
   Ellipsis,
   ChevronDown,
   ArrowLeft,
-  Clock,
   Check,
   Loader2,
   BarChart2,
@@ -45,10 +44,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { WorkspaceAppSwitcher } from "@/components/shared/workspace-app-switcher"
+import { MobileNavDrawer } from "@/components/mobile/mobile-nav-drawer"
 import { ChartPreview } from "@/components/chart-preview"
 import { ConfigPanel } from "@/components/config-panel"
-import { HistoryDropdown } from "@/components/history-dropdown"
 import { PanelErrorBoundary } from "@/components/ui/panel-error-boundary"
 import { EditorWelcomeScreen } from "@/components/editor-welcome-screen"
 import { TemplateWelcomeScreen } from "@/components/template-welcome-screen"
@@ -270,7 +268,6 @@ export function MobileModernEditor({
   const [docSheetOpen, setDocSheetOpen] = useState(false)
   const [exportSheetOpen, setExportSheetOpen] = useState(false)
   const [moreSheetOpen, setMoreSheetOpen] = useState(false)
-  const [recentsSheetOpen, setRecentsSheetOpen] = useState(false)
   const [chartTypeSheetOpen, setChartTypeSheetOpen] = useState(false)
   const [convertModalOpen, setConvertModalOpen] = useState(false)
   const [newTemplateChartOpen, setNewTemplateChartOpen] = useState(false)
@@ -425,15 +422,10 @@ export function MobileModernEditor({
 
   return (
     <div className="fixed inset-0 h-dvh-screen w-full bg-white text-slate-900 flex flex-col overflow-hidden font-sans antialiased">
-      {/* ── Minimal 48px Light Studio Header ── */}
-      <header className="h-12 min-h-[48px] px-2.5 border-b border-slate-200/70 bg-white flex items-center justify-between gap-1.5 shrink-0 z-30 pt-safe">
-        {/* Left: Workspace App Switcher */}
-        <WorkspaceAppSwitcher
-          activeApp="editor"
-          variant="light"
-          onOpenRecents={() => setRecentsSheetOpen(true)}
-          showProfile
-        />
+      {/* ── Minimal 48px Light Studio Header (Seamless, no divider border) ── */}
+      <header className="h-12 min-h-[48px] px-3 bg-white flex items-center justify-between gap-1.5 shrink-0 z-30 pt-safe">
+        {/* Left: Navigation Drawer Trigger */}
+        <MobileNavDrawer activeApp="editor" variant="light" />
 
         {/* Center: Tappable Document Pill (or Chart/Template mode toggle when empty) */}
         {hasWorkspaceContent ? (
@@ -541,7 +533,7 @@ export function MobileModernEditor({
       )}
 
       {/* ── Main Workspace: Live Canvas + In-Flow Split Studio Sheet ── */}
-      <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-[#F8FAFC]">
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-white">
         {/* Upper Slot: Live Canvas / Welcome Screen */}
         <div
           className="flex-1 min-h-0 relative flex flex-col overflow-hidden"
@@ -582,7 +574,7 @@ export function MobileModernEditor({
               />
             </>
           ) : isTemplateMode ? (
-            <TemplateWelcomeScreen />
+            <TemplateWelcomeScreen size="compact" />
           ) : (
             <EditorWelcomeScreen
               onDatasetClick={() => openPanel("datasets_slices")}
@@ -615,7 +607,7 @@ export function MobileModernEditor({
       {/* ── Refined Bottom Category Dock ── */}
       <nav
         aria-label="Editor tools"
-        className="h-14 min-h-[56px] pb-safe bg-white border-t border-slate-200/80 flex items-center overflow-x-auto no-scrollbar shrink-0 z-30 px-1.5 gap-1"
+        className="h-14 min-h-[56px] pb-safe bg-white border-t border-slate-100 flex items-center overflow-x-auto no-scrollbar shrink-0 z-30 px-1.5 gap-1"
       >
         {isTemplateMode && templateSidebarView === "chart" && (
           <button
@@ -1099,31 +1091,7 @@ export function MobileModernEditor({
         </SheetContent>
       </Sheet>
 
-      {/* 3. Recents Sheet */}
-      <Sheet open={recentsSheetOpen} onOpenChange={setRecentsSheetOpen}>
-        <SheetContent
-          side="bottom"
-          className="rounded-t-2xl h-[80dvh] flex flex-col p-0 pb-safe bg-white border-t border-slate-200 z-[110] font-sans w-full max-w-2xl mx-auto"
-        >
-          <SheetHeader className="text-left px-4 pt-4 pb-2 border-b border-slate-100 shrink-0">
-            <SheetTitle className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-              <Clock className="w-4 h-4 text-[#7B4CE8]" />
-              <span>Recent Charts &amp; History</span>
-            </SheetTitle>
-            <SheetDescription className="sr-only">
-              Restore a saved chart or conversation
-            </SheetDescription>
-          </SheetHeader>
-          <div className="flex-1 min-h-0 overflow-hidden">
-            <HistoryDropdown
-              variant="sidebar"
-              onConversationRestored={() => setRecentsSheetOpen(false)}
-            />
-          </div>
-        </SheetContent>
-      </Sheet>
-
-      {/* 4. Unified Save, Share & Export Sheet */}
+      {/* 3. Unified Save, Share & Export Sheet */}
       <MobileExportSheet
         open={exportSheetOpen}
         onOpenChange={setExportSheetOpen}

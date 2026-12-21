@@ -5,6 +5,7 @@ import Link from "next/link"
 import { type Conversation } from "@/lib/history-store"
 import { useSubscriptionQuota } from "@/lib/hooks/use-subscription-quota"
 import { WorkspaceAppSwitcher } from "@/components/shared/workspace-app-switcher"
+import { MobileNavDrawer } from "@/components/mobile/mobile-nav-drawer"
 import { SimpleProfileDropdown } from "@/components/ui/simple-profile-dropdown"
 import { BoardStats } from "@/components/board/board-stats"
 import {
@@ -99,9 +100,14 @@ export function ModernBoardTopBar({
 
   return (
     <header className="modern-studio-header h-[52px] min-h-[52px] px-3 lg:px-4 flex items-center justify-between gap-2 lg:gap-4 flex-shrink-0 z-30 select-none w-full min-w-0 antialiased text-white">
-      {/* ZONE 1 — LEFT: App Switcher */}
+      {/* ZONE 1 — LEFT: Mobile Nav Drawer / Desktop App Switcher */}
       <div className="flex items-center gap-1.5 flex-shrink-0">
-        <WorkspaceAppSwitcher activeApp="board" labelBreakpoint="phab" />
+        <div className="md:hidden">
+          <MobileNavDrawer activeApp="board" variant="onColor" />
+        </div>
+        <div className="hidden md:flex">
+          <WorkspaceAppSwitcher activeApp="board" labelBreakpoint="phab" />
+        </div>
       </div>
 
       {/* ZONE 2 — CENTER: Desktop Global Search */}
@@ -256,7 +262,7 @@ export function ModernBoardTopBar({
           </DropdownMenuContent>
         </DropdownMenu>
 
-        <div className="flex items-center justify-center flex-shrink-0 pl-0.5">
+        <div className="hidden md:flex items-center justify-center flex-shrink-0 pl-0.5">
           <SimpleProfileDropdown size="sm" onColorHeader />
         </div>
       </div>

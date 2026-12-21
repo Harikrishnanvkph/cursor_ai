@@ -6,7 +6,6 @@ import { useStore } from "zustand"
 import { useShallow } from "zustand/react/shallow"
 import { useRouter } from "next/navigation"
 import {
-  Clock,
   SquarePen,
   Ellipsis,
   ArrowLeft,
@@ -15,7 +14,9 @@ import {
   Square,
   Sparkles,
   BarChart2,
+  ChartColumn,
   LayoutGrid,
+  LayoutTemplate,
   Ruler,
   Zap,
   Globe,
@@ -47,8 +48,7 @@ import {
   SheetTitle,
   SheetDescription,
 } from "@/components/ui/sheet"
-import { WorkspaceAppSwitcher } from "@/components/shared/workspace-app-switcher"
-import { HistoryDropdown } from "@/components/history-dropdown"
+import { MobileNavDrawer } from "@/components/mobile/mobile-nav-drawer"
 import { ConfigSidebar } from "@/components/config-sidebar"
 import { ChartPreview } from "@/components/chart-preview"
 import { ChatWindow } from "@/components/aichat/chat-window"
@@ -207,7 +207,6 @@ export function MobileModernAiChat({
 
   const [studioExpanded, setStudioExpanded] = useState(false)
   const [tuneSheetOpen, setTuneSheetOpen] = useState(false)
-  const [recentsOpen, setRecentsOpen] = useState(false)
   const [docSheetOpen, setDocSheetOpen] = useState(false)
   const [actionsSheetOpen, setActionsSheetOpen] = useState(false)
   const [optionsSheetOpen, setOptionsSheetOpen] = useState(false)
@@ -338,6 +337,39 @@ export function MobileModernAiChat({
     prevProcessingRef.current = isProcessing
   }, [isProcessing, hasVisualContent, studioExpanded])
 
+  // Auto-resize mobile textareas smoothly for typing, pasting, and programmatic sample prompts
+  const resizeMobileTextarea = useCallback((el: HTMLTextAreaElement | null, minH: number, maxH: number) => {
+    if (!el) return
+    if (!el.value) {
+      el.style.height = `${minH}px`
+      el.style.overflowY = "hidden"
+      return
+    }
+    el.style.height = "auto"
+    const nextH = Math.min(Math.max(el.scrollHeight, minH), maxH)
+    el.style.height = `${nextH}px`
+    el.style.overflowY = el.scrollHeight > maxH ? "auto" : "hidden"
+  }, [])
+
+  useEffect(() => {
+    resizeMobileTextarea(textareaRef.current, 34, 120)
+    resizeMobileTextarea(refineInputRef.current, 24, 72)
+  }, [input, studioExpanded, resizeMobileTextarea, textareaRef])
+
+  const onMobileInputChange = useCallback(
+    (e: React.ChangeEvent<HTMLTextAreaElement>, minH: number, maxH: number) => {
+      setInput(e.target.value)
+      resizeMobileTextarea(e.target, minH, maxH)
+    },
+    [setInput, resizeMobileTextarea]
+  )
+
+  const onMobilePaste = useCallback(() => {
+    requestAnimationFrame(() => {
+      resizeMobileTextarea(textareaRef.current, 34, 120)
+    })
+  }, [resizeMobileTextarea, textareaRef])
+
   const handleRatioSelect = useCallback(
     (opt: (typeof ASPECT_RATIO_OPTIONS)[number] | null) => {
       if (opt === null) {
@@ -448,8 +480,8 @@ export function MobileModernAiChat({
     }
   }
 
-  const handleToggleMode = () => {
-    if (generateMode === "format") {
+  const handleSelectGenerateMode = (mode: "chart" | "format") => {
+    if (mode === "chart") {
       setGenerateMode("chart")
       useTemplateStore.getState().setEditorMode("chart")
     } else {
@@ -520,16 +552,14 @@ export function MobileModernAiChat({
 
   return (
     <div className="fixed inset-0 h-dvh-screen w-full bg-white text-slate-900 flex flex-col overflow-hidden font-sans antialiased">
-      {/* ── Ultra-Minimal 48px Light Header (No Chat | Chart toggle) ── */}
-      <header className="h-12 min-h-[48px] px-3 border-b border-slate-100 bg-white flex items-center justify-between gap-2 shrink-0 z-30 pt-safe">
-        {/* Left: Workspace App Switcher */}
+      {/* ── Ultra-Minimal 48px Light Header (Seamless, no divider border) ── */}
+      <header className="h-12 min-h-[48px] px-3 bg-white flex items-center justify-between gap-2 shrink-0 z-30 pt-safe">
+        {/* Left: Navigation Drawer Trigger */}
         <div className="flex items-center min-w-0 shrink-0">
-          <WorkspaceAppSwitcher
+          <MobileNavDrawer
             activeApp="aichat"
             variant="light"
-            alwaysShowLabel={!hasActivity}
-            onOpenRecents={() => setRecentsOpen(true)}
-            showProfile
+            onConversationRestored={() => setStudioExpanded(false)}
           />
         </div>
 
@@ -738,13 +768,15 @@ export function MobileModernAiChat({
               ) : null}
             </div>
 
-            {/* Inline Artifact Card Quick-Action Bar */}
+            {/* Inline Artifact Card Quick-Action Bar (progressive icon collapse) */}
             {!studioExpanded && hasVisualContent && (
-              <div className="px-2 py-1.5 border-t border-slate-100 bg-white flex items-center justify-between gap-1 shrink-0">
-                <div className="flex items-center gap-1">
+              <div className="px-2 py-1.5 border-t border-slate-100 bg-white flex items-center justify-between gap-1 shrink-0 min-w-0">
+                <div className="flex items-center gap-1 min-w-0">
                   <button
                     type="button"
                     data-styles-toggle
+                    title={editorMode === "template" ? "Templates" : "Styles"}
+                    aria-label={editorMode === "template" ? "Templates" : "Styles"}
                     onClick={() => {
                       if (editorMode === "template") {
                         openGallery()
@@ -752,45 +784,52 @@ export function MobileModernAiChat({
                         useChartStyleStore.getState().toggleGallery()
                       }
                     }}
-                    className="h-8 px-2.5 rounded-lg text-[11px] font-semibold text-slate-700 hover:bg-slate-100 flex items-center gap-1.5 transition-colors cursor-pointer"
+                    className="h-8 w-8 min-[305px]:w-auto min-[305px]:px-2.5 rounded-lg text-[11px] font-semibold text-slate-700 hover:bg-slate-100 flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
                   >
                     {editorMode === "template" ? (
-                      <LayoutGrid className="w-3.5 h-3.5 text-[#7B4CE8]" />
+                      <LayoutGrid className="w-3.5 h-3.5 text-[#7B4CE8] shrink-0" />
                     ) : (
-                      <Palette className="w-3.5 h-3.5 text-[#7B4CE8]" />
+                      <Palette className="w-3.5 h-3.5 text-[#7B4CE8] shrink-0" />
                     )}
-                    <span>{editorMode === "template" ? "Templates" : "Styles"}</span>
+                    <span className="hidden min-[305px]:inline whitespace-nowrap">
+                      {editorMode === "template" ? "Templates" : "Styles"}
+                    </span>
                   </button>
                   <button
                     type="button"
+                    title="View"
+                    aria-label="View full chart"
                     onClick={() => {
                       setStudioExpanded(true)
                       setTuneSheetOpen(false)
                       setShowActiveBanner(false)
                     }}
-                    className="h-8 px-2.5 rounded-lg text-[11px] font-semibold text-slate-700 hover:bg-slate-100 flex items-center gap-1.5 transition-colors cursor-pointer"
+                    className="h-8 w-8 min-[400px]:w-auto min-[400px]:px-2.5 rounded-lg text-[11px] font-semibold text-slate-700 hover:bg-slate-100 flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
                   >
-                    <Maximize2 className="w-3.5 h-3.5 text-[#7B4CE8]" />
-                    <span>View</span>
+                    <Maximize2 className="w-3.5 h-3.5 text-[#7B4CE8] shrink-0" />
+                    <span className="hidden min-[400px]:inline whitespace-nowrap">View</span>
                   </button>
                   <button
                     type="button"
+                    title="Export"
+                    aria-label="Export chart"
                     onClick={() => setExportSheetOpen(true)}
-                    className="h-8 px-2.5 rounded-lg text-[11px] font-semibold text-slate-700 hover:bg-slate-100 flex items-center gap-1.5 transition-colors cursor-pointer"
+                    className="h-8 w-8 min-[400px]:w-auto min-[400px]:px-2.5 rounded-lg text-[11px] font-semibold text-slate-700 hover:bg-slate-100 flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
                   >
-                    <Download className="w-3.5 h-3.5 text-slate-600" />
-                    <span>Export</span>
+                    <Download className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                    <span className="hidden min-[400px]:inline whitespace-nowrap">Export</span>
                   </button>
                 </div>
 
                 <button
                   type="button"
                   onClick={() => router.push("/editor")}
-                  className="h-8 px-2.5 rounded-lg bg-violet-50 hover:bg-violet-100 text-[11px] font-semibold text-[#5E35B8] flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                  className="h-8 w-8 min-[305px]:w-auto min-[305px]:px-2.5 rounded-lg bg-violet-50 hover:bg-violet-100 text-[11px] font-semibold text-[#5E35B8] flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
                   title="Open in Advanced Editor"
+                  aria-label="Open in Advanced Editor"
                 >
-                  <Edit3 className="w-3.5 h-3.5 text-[#7B4CE8]" />
-                  <span>Editor</span>
+                  <Edit3 className="w-3.5 h-3.5 text-[#7B4CE8] shrink-0" />
+                  <span className="hidden min-[305px]:inline whitespace-nowrap">Editor</span>
                 </button>
               </div>
             )}
@@ -820,7 +859,7 @@ export function MobileModernAiChat({
                   <textarea
                     ref={refineInputRef}
                     value={input}
-                    onChange={(e) => handleInputChange(e)}
+                    onChange={(e) => onMobileInputChange(e, 24, 72)}
                     onFocus={() => setIsRefineFocused(true)}
                     onBlur={() => setIsRefineFocused(false)}
                     rows={1}
@@ -905,104 +944,236 @@ export function MobileModernAiChat({
 
       {/* ── Minimal ChatGPT-Style Bottom Composer (Hidden only when Full Studio overlay is open) ── */}
       {!studioExpanded && (
-        <div className={cn("px-3 pb-safe bg-white shrink-0 z-20", showEmptyComposer ? "pt-2" : "pt-2 border-t border-slate-100")}>
+        <div
+          className={cn(
+            "px-3 pb-safe bg-white shrink-0 z-20",
+            showEmptyComposer ? "pt-1.5 space-y-2" : "pt-2 border-t border-slate-100"
+          )}
+        >
           {showEmptyComposer && (
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-2">
-              <button
-                type="button"
-                onClick={handleToggleMode}
-                className={cn(
-                  "h-7 px-2.5 rounded-full border text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer",
-                  generateMode === "format"
-                    ? "bg-violet-50 border-violet-300 text-[#5E35B8]"
-                    : "bg-slate-50 border-slate-200/80 text-slate-700 hover:bg-slate-100"
-                )}
+            <>
+              {/* Row 1: Explicit 2-Option Segmented Switcher (Chart vs Template always visible) */}
+              <div
+                role="tablist"
+                aria-label="Creation mode"
+                className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100/90 border border-slate-200/70"
               >
-                {generateMode === "format" ? (
-                  <>
-                    <Sparkles className="w-3 h-3 text-[#7B4CE8]" />
-                    <span>Infographic · 2cr</span>
-                  </>
-                ) : (
-                  <>
-                    <BarChart2 className="w-3 h-3 text-[#7B4CE8]" />
-                    <span>Chart · 1cr</span>
-                  </>
-                )}
-              </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={generateMode !== "format"}
+                  onClick={() => handleSelectGenerateMode("chart")}
+                  className={cn(
+                    "h-8 px-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap",
+                    generateMode !== "format"
+                      ? "bg-white text-[#5E35B8] shadow-2xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  )}
+                >
+                  <ChartColumn
+                    className={cn(
+                      "w-3.5 h-3.5 shrink-0",
+                      generateMode !== "format" ? "text-[#7B4CE8]" : "text-slate-400"
+                    )}
+                  />
+                  <span>Chart</span>
+                  <span
+                    className={cn(
+                      "text-[10px] font-semibold px-1.5 py-0.5 rounded leading-none tabular-nums",
+                      generateMode !== "format"
+                        ? "bg-violet-50 text-[#7B4CE8]"
+                        : "bg-slate-200/70 text-slate-500"
+                    )}
+                  >
+                    1cr
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={generateMode === "format"}
+                  onClick={() => handleSelectGenerateMode("format")}
+                  className={cn(
+                    "h-8 px-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap",
+                    generateMode === "format"
+                      ? "bg-white text-[#5E35B8] shadow-2xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  )}
+                >
+                  <LayoutTemplate
+                    className={cn(
+                      "w-3.5 h-3.5 shrink-0",
+                      generateMode === "format" ? "text-[#7B4CE8]" : "text-slate-400"
+                    )}
+                  />
+                  <span>Template</span>
+                  <span
+                    className={cn(
+                      "text-[10px] font-semibold px-1.5 py-0.5 rounded leading-none tabular-nums",
+                      generateMode === "format"
+                        ? "bg-violet-50 text-[#7B4CE8]"
+                        : "bg-slate-200/70 text-slate-500"
+                    )}
+                  >
+                    2cr
+                  </span>
+                </button>
+              </div>
 
+              {/* Contextual Template Picker Row (only when Template mode is active) */}
               {generateMode === "format" &&
                 (selectedFormat ? (
-                  <div className="h-7 pl-2.5 pr-1 rounded-full bg-violet-50 border border-violet-200 text-[#5E35B8] text-[11px] font-semibold flex items-center gap-1 shrink-0 max-w-[160px]">
+                  <div className="h-9 pl-2.5 pr-1.5 rounded-xl bg-violet-50/80 border border-violet-200/90 text-[#5E35B8] text-xs font-semibold flex items-center justify-between gap-2">
                     <button
                       type="button"
                       onClick={() => openGallery()}
-                      className="truncate cursor-pointer"
+                      className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
                     >
-                      {selectedFormat.name}
+                      <LayoutGrid className="w-3.5 h-3.5 text-[#7B4CE8] shrink-0" />
+                      <span className="truncate">{selectedFormat.name}</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => clearFormatSelection()}
-                      className="p-0.5 rounded-full hover:bg-violet-200/60 cursor-pointer"
-                      aria-label="Clear template"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => openGallery()}
+                        className="h-6 px-2 rounded-md bg-white border border-violet-200/80 text-[11px] font-semibold text-[#5E35B8] cursor-pointer"
+                      >
+                        Change
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => clearFormatSelection()}
+                        className="h-6 w-6 rounded-md hover:bg-violet-200/60 flex items-center justify-center cursor-pointer"
+                        aria-label="Clear template"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   <button
                     type="button"
                     onClick={() => openGallery()}
-                    className="h-7 px-2.5 rounded-full border border-dashed border-violet-300 bg-violet-50/40 text-[#7B4CE8] text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                    className="w-full h-9 px-3 rounded-xl border border-dashed border-violet-300 bg-violet-50/40 hover:bg-violet-50 text-[#5E35B8] text-xs font-semibold flex items-center justify-between gap-2 transition-colors cursor-pointer"
                   >
-                    <LayoutGrid className="w-3 h-3" />
-                    <span>Templates</span>
+                    <span className="flex items-center gap-2 min-w-0">
+                      <LayoutGrid className="w-3.5 h-3.5 text-[#7B4CE8] shrink-0" />
+                      <span className="truncate">Browse templates (optional)</span>
+                    </span>
+                    <ChevronRight className="w-3.5 h-3.5 text-[#7B4CE8]/70 shrink-0" />
                   </button>
                 ))}
-
-              <button
-                type="button"
-                onClick={() => setRatioSheetOpen(true)}
-                className={cn(
-                  "h-7 px-2.5 rounded-full border text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer",
-                  selectedRatio
-                    ? "bg-violet-50 border-violet-200 text-[#5E35B8]"
-                    : "bg-slate-50 border-slate-200/80 text-slate-700 hover:bg-slate-100"
-                )}
-              >
-                <Ruler className="w-3 h-3 text-slate-500" />
-                <span>{selectedRatio || "Auto"}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setEngineSheetOpen(true)}
-                className={cn(
-                  "h-7 px-2.5 rounded-full border text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ml-auto",
-                  isOutOfCredits
-                    ? "bg-rose-50 border-rose-200 text-rose-600"
-                    : isLowCredits
-                      ? "bg-amber-50 border-amber-200 text-amber-700"
-                      : "bg-slate-50 border-slate-200/80 text-slate-700 hover:bg-slate-100"
-                )}
-              >
-                {currentModel.renderIcon()}
-                <span className="truncate max-w-[78px]">{currentModel.shortLabel}</span>
-                <span className="w-px h-3 bg-slate-300/80" />
-                <span className="inline-flex items-center gap-0.5 tabular-nums">
-                  <Zap className="w-3 h-3 fill-current" />
-                  {aiCreditsRemaining}
-                </span>
-              </button>
-            </div>
+            </>
           )}
 
-          <form
-            onSubmit={handleSend}
-            className="flex items-end gap-1.5 rounded-3xl border border-slate-200/90 focus-within:border-[#7B4CE8] focus-within:ring-2 focus-within:ring-[#7B4CE8]/15 bg-slate-50/80 focus-within:bg-white pl-2 pr-1.5 py-1.5 shadow-2xs transition-colors"
-          >
-            {!showEmptyComposer && (
+          {showEmptyComposer ? (
+            /* Unified ChatGPT-Style Empty Composer Card (no horizontal clipping, auto-growing input) */
+            <form
+              onSubmit={handleSend}
+              className="rounded-[22px] border border-slate-200/90 focus-within:border-[#7B4CE8] focus-within:ring-2 focus-within:ring-[#7B4CE8]/15 bg-slate-50/70 focus-within:bg-white px-3 pt-2.5 pb-2 shadow-2xs transition-colors flex flex-col gap-1.5"
+            >
+              <textarea
+                ref={textareaRef}
+                value={input}
+                onChange={(e) => onMobileInputChange(e, 34, 120)}
+                onPaste={onMobilePaste}
+                rows={1}
+                placeholder={
+                  generateMode === "format"
+                    ? "Describe your template infographic..."
+                    : "Message AI to create a chart..."
+                }
+                disabled={isProcessing || isChatDisabled}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault()
+                    if (!isChatDisabled && input.trim()) {
+                      handleSend(e)
+                    }
+                  }
+                }}
+                className="mobile-input-no-zoom w-full bg-transparent px-0.5 py-0.5 text-slate-800 placeholder-slate-400 resize-none min-h-[34px] max-h-[120px] leading-snug focus:outline-none disabled:opacity-50"
+              />
+
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setRatioSheetOpen(true)}
+                    className={cn(
+                      "h-7 px-2 rounded-full border text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer",
+                      selectedRatio
+                        ? "bg-violet-50 border-violet-200 text-[#5E35B8]"
+                        : "bg-white border-slate-200/80 text-slate-700 hover:bg-slate-100"
+                    )}
+                    title="Aspect ratio"
+                  >
+                    <Ruler className="w-3 h-3 text-slate-500 shrink-0" />
+                    <span>{selectedRatio || "Auto"}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setEngineSheetOpen(true)}
+                    className="h-7 px-2 rounded-full border border-slate-200/80 bg-white hover:bg-slate-100 text-slate-700 text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap min-w-0 transition-colors cursor-pointer"
+                    title="AI engine & web images"
+                  >
+                    {currentModel.renderIcon()}
+                    <span className="truncate max-w-[82px]">{currentModel.shortLabel}</span>
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setEngineSheetOpen(true)}
+                    className={cn(
+                      "h-7 px-2 rounded-full border text-[11px] font-semibold inline-flex items-center gap-0.5 tabular-nums whitespace-nowrap shrink-0 transition-colors cursor-pointer",
+                      isOutOfCredits
+                        ? "bg-rose-50 border-rose-200 text-rose-600"
+                        : isLowCredits
+                          ? "bg-amber-50 border-amber-200 text-amber-700"
+                          : "bg-white border-slate-200/80 text-slate-700 hover:bg-slate-100"
+                    )}
+                    title="AI credits remaining"
+                    aria-label={`${aiCreditsRemaining} AI credits remaining`}
+                  >
+                    <Zap className="w-3 h-3 fill-current shrink-0" />
+                    <span>{aiCreditsRemaining}</span>
+                  </button>
+
+                  {isProcessing ? (
+                    <button
+                      type="button"
+                      onClick={() => useChatStore.getState().stopGeneration()}
+                      className="w-8 h-8 rounded-full bg-rose-500 hover:bg-rose-600 text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                      aria-label="Stop generation"
+                    >
+                      <Square className="w-3 h-3 fill-current" />
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      disabled={!input.trim() || isChatDisabled}
+                      className={cn(
+                        "w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-colors",
+                        input.trim() && !isChatDisabled
+                          ? "bg-[#7B4CE8] hover:bg-[#6A3CD8] text-white shadow-sm cursor-pointer"
+                          : "bg-slate-200/80 text-slate-400 cursor-not-allowed"
+                      )}
+                      aria-label="Send message"
+                    >
+                      <ArrowUp className="w-4 h-4" strokeWidth={2.5} />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </form>
+          ) : (
+            <form
+              onSubmit={handleSend}
+              className="flex items-end gap-1.5 rounded-[22px] border border-slate-200/90 focus-within:border-[#7B4CE8] focus-within:ring-2 focus-within:ring-[#7B4CE8]/15 bg-slate-50/80 focus-within:bg-white pl-2 pr-1.5 py-1.5 shadow-2xs transition-colors"
+            >
               <button
                 type="button"
                 onClick={() => setOptionsSheetOpen(true)}
@@ -1012,94 +1183,64 @@ export function MobileModernAiChat({
               >
                 <SlidersHorizontal className="w-3.5 h-3.5" />
               </button>
-            )}
 
-            <textarea
-              ref={textareaRef}
-              value={input}
-              onChange={handleInputChange}
-              onPaste={handlePaste}
-              rows={1}
-              placeholder={
-                hasVisualContent
-                  ? "Ask AI to modify..."
-                  : generateMode === "format"
-                    ? "Describe your infographic..."
-                    : "Message AI to create a chart..."
-              }
-              disabled={isProcessing || isChatDisabled}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault()
-                  if (!isChatDisabled && input.trim()) {
-                    handleSend(e)
-                  }
+              <textarea
+                ref={textareaRef}
+                value={input}
+                onChange={(e) => onMobileInputChange(e, 34, 120)}
+                onPaste={onMobilePaste}
+                rows={1}
+                placeholder={
+                  hasVisualContent
+                    ? "Ask AI to modify..."
+                    : generateMode === "format"
+                      ? "Describe your template infographic..."
+                      : "Message AI to create a chart..."
                 }
-              }}
-              className={cn(
-                "mobile-input-no-zoom flex-1 min-w-0 bg-transparent py-1.5 text-slate-800 placeholder-slate-400 resize-none max-h-[108px] min-h-[34px] leading-snug focus:outline-none disabled:opacity-50",
-                showEmptyComposer && "pl-2"
-              )}
-            />
+                disabled={isProcessing || isChatDisabled}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault()
+                    if (!isChatDisabled && input.trim()) {
+                      handleSend(e)
+                    }
+                  }
+                }}
+                className="mobile-input-no-zoom flex-1 min-w-0 bg-transparent py-1.5 text-slate-800 placeholder-slate-400 resize-none max-h-[120px] min-h-[34px] leading-snug focus:outline-none disabled:opacity-50"
+              />
 
-            {isProcessing ? (
-              <button
-                type="button"
-                onClick={() => useChatStore.getState().stopGeneration()}
-                className="w-8 h-8 rounded-full bg-rose-500 hover:bg-rose-600 text-white flex items-center justify-center shrink-0 mb-0.5 cursor-pointer transition-colors"
-                aria-label="Stop generation"
-              >
-                <Square className="w-3 h-3 fill-current" />
-              </button>
-            ) : (
-              <button
-                type="submit"
-                disabled={!input.trim() || isChatDisabled}
-                className={cn(
-                  "w-8 h-8 rounded-full flex items-center justify-center shrink-0 mb-0.5 transition-colors",
-                  input.trim() && !isChatDisabled
-                    ? "bg-[#7B4CE8] hover:bg-[#6A3CD8] text-white shadow-sm cursor-pointer"
-                    : "bg-slate-200/80 text-slate-400 cursor-not-allowed"
-                )}
-                aria-label="Send message"
-              >
-                <ArrowUp className="w-4 h-4" strokeWidth={2.5} />
-              </button>
-            )}
-          </form>
+              {isProcessing ? (
+                <button
+                  type="button"
+                  onClick={() => useChatStore.getState().stopGeneration()}
+                  className="w-8 h-8 rounded-full bg-rose-500 hover:bg-rose-600 text-white flex items-center justify-center shrink-0 mb-0.5 cursor-pointer transition-colors"
+                  aria-label="Stop generation"
+                >
+                  <Square className="w-3 h-3 fill-current" />
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={!input.trim() || isChatDisabled}
+                  className={cn(
+                    "w-8 h-8 rounded-full flex items-center justify-center shrink-0 mb-0.5 transition-colors",
+                    input.trim() && !isChatDisabled
+                      ? "bg-[#7B4CE8] hover:bg-[#6A3CD8] text-white shadow-sm cursor-pointer"
+                      : "bg-slate-200/80 text-slate-400 cursor-not-allowed"
+                  )}
+                  aria-label="Send message"
+                >
+                  <ArrowUp className="w-4 h-4" strokeWidth={2.5} />
+                </button>
+              )}
+            </form>
+          )}
         </div>
       )}
 
       {/* ── Bottom Sheets ── */}
 
-      {/* 1. Recents / History Sheet */}
-      <Sheet open={recentsOpen} onOpenChange={setRecentsOpen}>
-        <SheetContent
-          side="bottom"
-          className="rounded-t-2xl h-[80dvh] flex flex-col p-0 pb-safe bg-white border-t border-slate-200 z-[110] font-sans w-full max-w-2xl mx-auto"
-        >
-          <SheetHeader className="text-left px-4 pt-4 pb-2 border-b border-slate-100 shrink-0">
-            <SheetTitle className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-              <Clock className="w-4 h-4 text-[#7B4CE8]" />
-              <span>Recent Charts &amp; Chats</span>
-            </SheetTitle>
-            <SheetDescription className="sr-only">
-              Restore a previous chart or conversation
-            </SheetDescription>
-          </SheetHeader>
-          <div className="flex-1 min-h-0 overflow-hidden">
-            <HistoryDropdown
-              variant="sidebar"
-              onConversationRestored={() => {
-                setRecentsOpen(false)
-                setStudioExpanded(false)
-              }}
-            />
-          </div>
-        </SheetContent>
-      </Sheet>
-
-      {/* 2. AI Engine, Web Images & Credits Sheet */}
+      {/* 1. AI Engine, Web Images & Credits Sheet */}
       <Sheet open={engineSheetOpen} onOpenChange={setEngineSheetOpen}>
         <SheetContent
           side="bottom"
@@ -1128,7 +1269,7 @@ export function MobileModernAiChat({
                     <div className="text-[11px] text-slate-500">
                       {purchasedAiCredits && purchasedAiCredits > 0
                         ? `${freeAiCreditsRemaining ?? 0} free + ${purchasedAiCredits} paid`
-                        : "1 cr / chart · 2 cr / infographic"}
+                        : "1 cr / chart · 2 cr / template"}
                     </div>
                   </div>
                 </div>
@@ -1640,24 +1781,20 @@ export function MobileModernAiChat({
             <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100/90 border border-slate-200/60">
               <button
                 type="button"
-                onClick={() => {
-                  if (generateMode !== "chart") handleToggleMode()
-                }}
+                onClick={() => handleSelectGenerateMode("chart")}
                 className={cn(
                   "h-9 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-all",
-                  generateMode === "chart"
+                  generateMode !== "format"
                     ? "bg-white text-[#7B4CE8] shadow-2xs"
                     : "text-slate-600"
                 )}
               >
-                <BarChart2 className="w-3.5 h-3.5" />
+                <ChartColumn className="w-3.5 h-3.5" />
                 <span>Chart · 1cr</span>
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  if (generateMode !== "format") handleToggleMode()
-                }}
+                onClick={() => handleSelectGenerateMode("format")}
                 className={cn(
                   "h-9 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-all",
                   generateMode === "format"
@@ -1665,8 +1802,8 @@ export function MobileModernAiChat({
                     : "text-slate-600"
                 )}
               >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>Infographic · 2cr</span>
+                <LayoutTemplate className="w-3.5 h-3.5" />
+                <span>Template · 2cr</span>
               </button>
             </div>
 

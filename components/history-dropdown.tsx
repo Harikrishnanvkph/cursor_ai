@@ -10,8 +10,8 @@ import {
   ChevronUp,
   Trash2,
   X,
-  BarChart2,
-  Layers,
+  ChartColumn,
+  ChartColumnStacked,
   LayoutTemplate,
   Maximize2,
   Calendar,
@@ -75,10 +75,12 @@ const formatRelativeAge = (timestamp?: number): string => {
 interface HistoryDropdownProps {
   className?: string
   variant?: 'full' | 'compact' | 'inline' | 'sidebar' | 'icon-badge'
+  headerLabel?: string
+  compactRows?: boolean
   onConversationRestored?: () => void
 }
 
-export function HistoryDropdown({ variant = 'full', className, onConversationRestored }: HistoryDropdownProps) {
+export function HistoryDropdown({ variant = 'full', className, headerLabel = 'Saved Charts', compactRows = false, onConversationRestored }: HistoryDropdownProps) {
   const [open, setOpen] = useState(false)
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false)
@@ -478,10 +480,10 @@ export function HistoryDropdown({ variant = 'full', className, onConversationRes
     return (
       <div className="w-full h-full flex flex-col overflow-hidden">
         <div className="px-3 py-2 border-b border-slate-100 flex items-center justify-between gap-2 flex-shrink-0">
-          <span className="text-xs font-semibold text-slate-600 truncate">Saved Charts</span>
+          <span className="text-xs font-semibold text-slate-600 truncate">{headerLabel}</span>
           <div className="flex items-center gap-1.5 shrink-0">
             {/* Sort Order (Newest / Oldest) */}
-            <DropdownMenu>
+            <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
@@ -496,7 +498,7 @@ export function HistoryDropdown({ variant = 'full', className, onConversationRes
                   )}
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-36 p-1 bg-white border border-slate-200 shadow-lg rounded-xl z-[100]">
+              <DropdownMenuContent align="end" className="w-36 p-1 bg-white border border-slate-200 shadow-lg rounded-xl z-[130]">
                 <DropdownMenuItem
                   onClick={() => setSortOrder('newest')}
                   className={cn(
@@ -521,7 +523,7 @@ export function HistoryDropdown({ variant = 'full', className, onConversationRes
             </DropdownMenu>
 
             {/* Filter by Type */}
-            <DropdownMenu>
+            <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
@@ -529,17 +531,17 @@ export function HistoryDropdown({ variant = 'full', className, onConversationRes
                 >
                   {filterType === 'Single Chart' ? (
                     <>
-                      <BarChart2 className="w-3 h-3 text-[#7B4CE8] shrink-0" />
-                      <span>Chart: Single</span>
+                      <ChartColumn className="w-3.5 h-3.5 text-[#7B4CE8] shrink-0" />
+                      <span>Single</span>
                     </>
                   ) : filterType === 'Group Chart' ? (
                     <>
-                      <Layers className="w-3 h-3 text-[#7B4CE8] shrink-0" />
-                      <span>Chart: Group</span>
+                      <ChartColumnStacked className="w-3.5 h-3.5 text-[#7B4CE8] shrink-0" />
+                      <span>Grouped</span>
                     </>
                   ) : filterType === 'Template Chart' ? (
                     <>
-                      <LayoutTemplate className="w-3 h-3 text-[#5E35B8] shrink-0" />
+                      <LayoutTemplate className="w-3.5 h-3.5 text-[#5E35B8] shrink-0" />
                       <span>Template</span>
                     </>
                   ) : (
@@ -548,7 +550,7 @@ export function HistoryDropdown({ variant = 'full', className, onConversationRes
                   <ChevronDown className="w-3 h-3 text-slate-400 shrink-0 ml-0.5" />
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-40 p-1 bg-white border border-slate-200 shadow-lg rounded-xl z-[100]">
+              <DropdownMenuContent align="end" className="w-40 p-1 bg-white border border-slate-200 shadow-lg rounded-xl z-[130]">
                 <DropdownMenuItem
                   onClick={() => setFilterType('All')}
                   className={cn(
@@ -565,7 +567,7 @@ export function HistoryDropdown({ variant = 'full', className, onConversationRes
                     filterType === 'Single Chart' ? "bg-violet-50 font-semibold text-[#5E35B8]" : "text-slate-700 hover:bg-slate-50"
                   )}
                 >
-                  <BarChart2 className="w-3.5 h-3.5 text-[#7B4CE8] shrink-0" />
+                  <ChartColumn className="w-3.5 h-3.5 text-[#7B4CE8] shrink-0" />
                   <span>Chart: Single</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem
@@ -575,7 +577,7 @@ export function HistoryDropdown({ variant = 'full', className, onConversationRes
                     filterType === 'Group Chart' ? "bg-violet-50 font-semibold text-[#5E35B8]" : "text-slate-700 hover:bg-slate-50"
                   )}
                 >
-                  <Layers className="w-3.5 h-3.5 text-[#7B4CE8] shrink-0" />
+                  <ChartColumnStacked className="w-3.5 h-3.5 text-[#7B4CE8] shrink-0" />
                   <span>Chart: Group</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem
@@ -633,32 +635,69 @@ export function HistoryDropdown({ variant = 'full', className, onConversationRes
                           {conversation.title || "Untitled Chart"}
                         </span>
 
-                        {/* Right end: Type tag + relative age + Delete Button */}
+                        {/* Right end: compact icon badge (mobile) OR full tag + age (desktop) + Delete Button */}
                         <div className="flex items-center gap-1 shrink-0 ml-1">
-                          <span
-                            className={cn(
-                              "text-[10px] font-medium px-1.5 py-0.5 rounded border select-none whitespace-nowrap transition-colors",
-                              conversation.is_template_mode
-                                ? "bg-violet-50 text-[#5E35B8] border-violet-200/70"
-                                : conversation.chart_mode === 'grouped'
-                                ? "bg-violet-50/70 text-[#7B4CE8] border-violet-200/60"
-                                : "bg-slate-100 text-slate-600 border-slate-200/70"
-                            )}
-                          >
-                            {conversation.is_template_mode
-                              ? 'Template'
-                              : conversation.chart_mode === 'grouped'
-                              ? 'Chart: Group'
-                              : 'Chart: Single'}
-                          </span>
-
-                          {ageStr && (
+                          {compactRows ? (
                             <span
-                              className="text-[10px] text-slate-400 font-medium tabular-nums shrink-0 min-w-[20px] text-right group-hover:hidden"
-                              title={formatFullDateTime(conversation.timestamp)}
+                              title={
+                                conversation.is_template_mode
+                                  ? "Template"
+                                  : conversation.chart_mode === "grouped"
+                                    ? "Grouped Chart"
+                                    : "Single Chart"
+                              }
+                              aria-label={
+                                conversation.is_template_mode
+                                  ? "Template"
+                                  : conversation.chart_mode === "grouped"
+                                    ? "Grouped Chart"
+                                    : "Single Chart"
+                              }
+                              className={cn(
+                                "w-6 h-6 rounded-md border flex items-center justify-center shrink-0 select-none group-hover:hidden",
+                                conversation.is_template_mode
+                                  ? "bg-violet-50 text-[#5E35B8] border-violet-200/70"
+                                  : conversation.chart_mode === "grouped"
+                                    ? "bg-violet-50/70 text-[#7B4CE8] border-violet-200/60"
+                                    : "bg-slate-100 text-slate-600 border-slate-200/70"
+                              )}
                             >
-                              {ageStr}
+                              {conversation.is_template_mode ? (
+                                <LayoutTemplate className="w-3.5 h-3.5" strokeWidth={1.9} />
+                              ) : conversation.chart_mode === "grouped" ? (
+                                <ChartColumnStacked className="w-3.5 h-3.5" strokeWidth={1.9} />
+                              ) : (
+                                <ChartColumn className="w-3.5 h-3.5" strokeWidth={1.9} />
+                              )}
                             </span>
+                          ) : (
+                            <>
+                              <span
+                                className={cn(
+                                  "text-[10px] font-medium px-1.5 py-0.5 rounded border select-none whitespace-nowrap transition-colors",
+                                  conversation.is_template_mode
+                                    ? "bg-violet-50 text-[#5E35B8] border-violet-200/70"
+                                    : conversation.chart_mode === 'grouped'
+                                    ? "bg-violet-50/70 text-[#7B4CE8] border-violet-200/60"
+                                    : "bg-slate-100 text-slate-600 border-slate-200/70"
+                                )}
+                              >
+                                {conversation.is_template_mode
+                                  ? 'Template'
+                                  : conversation.chart_mode === 'grouped'
+                                  ? 'Chart: Group'
+                                  : 'Chart: Single'}
+                              </span>
+
+                              {ageStr && (
+                                <span
+                                  className="text-[10px] text-slate-400 font-medium tabular-nums shrink-0 min-w-[20px] text-right group-hover:hidden"
+                                  title={formatFullDateTime(conversation.timestamp)}
+                                >
+                                  {ageStr}
+                                </span>
+                              )}
+                            </>
                           )}
 
                           <Button
@@ -668,10 +707,13 @@ export function HistoryDropdown({ variant = 'full', className, onConversationRes
                               e.stopPropagation();
                               handleDeleteClick(e, conversation.id);
                             }}
-                            className="h-5 w-5 p-0 text-slate-400 hover:text-red-600 hover:bg-red-50 shrink-0 hidden group-hover:flex items-center justify-center rounded"
+                            className={cn(
+                              "p-0 text-slate-400 hover:text-red-600 hover:bg-red-50 shrink-0 hidden group-hover:flex items-center justify-center rounded",
+                              compactRows ? "h-6 w-6" : "h-5 w-5"
+                            )}
                             title="Delete chart"
                           >
-                            <Trash2 className="h-3 w-3" />
+                            <Trash2 className="h-3.5 w-3.5" />
                           </Button>
                         </div>
                       </div>

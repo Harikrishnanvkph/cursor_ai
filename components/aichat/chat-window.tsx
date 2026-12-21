@@ -106,6 +106,10 @@ export function ChatWindow({
     const name = user.full_name || (user as any)?.name || user.user_metadata?.full_name || user.email?.split('@')[0]
     return name || ""
   }, [user])
+  const userFirstName = React.useMemo(() => {
+    if (!userGreetingName) return ""
+    return userGreetingName.trim().split(/\s+/)[0] || userGreetingName
+  }, [userGreetingName])
 
   // Phased progress ticker during AI generation
   const [processingPhase, setProcessingPhase] = React.useState(0)
@@ -154,12 +158,12 @@ export function ChatWindow({
       {/* Messages or Gemini Hero Empty State */}
       <div className={`px-3.5 pt-3.5 ${bottomPaddingClass || (embedded ? "pb-3" : "pb-24")} space-y-3 bg-transparent font-sans flex flex-col min-w-0 ${embedded ? (isConversationEmpty ? "flex-1" : "") : "flex-1 overflow-y-auto overflow-x-hidden"}`}>
         {isConversationEmpty ? (
-          <div className={`flex-1 flex flex-col items-center justify-center text-center px-4 py-8 select-none ${embedded ? "" : "animate-in fade-in duration-300"}`}>
+          <div className={`flex-1 flex flex-col items-center justify-center text-center select-none ${embedded ? "px-2 py-3" : "px-4 py-8 animate-in fade-in duration-300"}`}>
             {/* 4-pointed Gemini Star (mobile screen size only) */}
-            <div className="relative mb-5 flex items-center justify-center md:hidden">
-              <div className="relative w-14 h-14 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-sm flex items-center justify-center">
+            <div className={`relative flex items-center justify-center md:hidden ${embedded ? "mb-3" : "mb-5"}`}>
+              <div className={`relative rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-sm flex items-center justify-center ${embedded ? "w-11 h-11" : "w-14 h-14"}`}>
                 <svg
-                  className="w-8 h-8"
+                  className={embedded ? "w-6 h-6" : "w-8 h-8"}
                   viewBox="0 0 24 24"
                   fill="none"
                   xmlns="http://www.w3.org/2000/svg"
@@ -180,16 +184,31 @@ export function ChatWindow({
               </div>
             </div>
 
-            <h2 className="text-xl font-bold tracking-tight text-slate-800 dark:text-slate-100 mb-1.5">
-              Let's Jump in{userGreetingName ? (
-                <>
-                  ,{" "}
-                  <span className="bg-gradient-to-r from-indigo-500 via-purple-500 to-pink-500 bg-clip-text text-transparent">
-                    {userGreetingName}
-                  </span>
-                </>
-              ) : ""}
-            </h2>
+            {embedded ? (
+              <h2 className="text-[20px] font-bold tracking-tight text-slate-900 dark:text-slate-100 leading-snug mb-1">
+                {userFirstName ? (
+                  <>
+                    <span className="block text-[13px] font-semibold bg-gradient-to-r from-indigo-500 via-purple-500 to-pink-500 bg-clip-text text-transparent mb-0.5">
+                      Welcome back, {userFirstName}
+                    </span>
+                    <span>What would you like to create?</span>
+                  </>
+                ) : (
+                  <span>What would you like to create?</span>
+                )}
+              </h2>
+            ) : (
+              <h2 className="text-xl font-bold tracking-tight text-slate-800 dark:text-slate-100 mb-1.5">
+                Let's Jump in{userGreetingName ? (
+                  <>
+                    ,{" "}
+                    <span className="bg-gradient-to-r from-indigo-500 via-purple-500 to-pink-500 bg-clip-text text-transparent">
+                      {userGreetingName}
+                    </span>
+                  </>
+                ) : ""}
+              </h2>
+            )}
 
             {isChatDisabled ? (
               <div className="p-4 bg-amber-50/80 border border-amber-200/80 rounded-2xl text-sm text-amber-800 font-medium mb-4 max-w-sm leading-relaxed">
@@ -197,14 +216,14 @@ export function ChatWindow({
                 <p className="text-xs">{disabledMessage || "Please attach a template to start the conversation."}</p>
               </div>
             ) : (
-              <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xs mb-6 leading-relaxed">
-                Type or Select a prompt
+              <p className={`text-xs text-slate-500 dark:text-slate-400 max-w-xs leading-relaxed ${embedded ? "mb-4" : "mb-6"}`}>
+                {embedded ? "Pick a starter or describe your data below" : "Type or Select a prompt"}
               </p>
             )}
 
             {!isChatDisabled && (
               <TooltipProvider delayDuration={100}>
-                <div className="w-full flex flex-col gap-2 max-w-xs">
+                <div className={`w-full flex flex-col gap-2 ${embedded ? "max-w-[340px]" : "max-w-xs"}`}>
                   {[
                     {
                       label: "Top Tech Companies by Market Cap",
@@ -234,13 +253,13 @@ export function ChatWindow({
                                 textareaRef.current.focus()
                               }
                             }}
-                            className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-left bg-slate-50/80 dark:bg-slate-900/80 hover:bg-indigo-50/60 dark:hover:bg-slate-800 border border-slate-200/70 dark:border-slate-800 hover:border-indigo-200/80 shadow-2xs transition-all active:scale-[0.98] group cursor-pointer"
+                            className={`flex items-center rounded-xl text-left bg-slate-50/80 dark:bg-slate-900/80 hover:bg-indigo-50/60 dark:hover:bg-slate-800 border border-slate-200/70 dark:border-slate-800 hover:border-indigo-200/80 shadow-2xs transition-all active:scale-[0.98] group cursor-pointer ${embedded ? "gap-2.5 px-3 py-2.5" : "gap-3 px-3.5 py-2.5"}`}
                             title={item.prompt}
                           >
                             <div className="p-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 group-hover:bg-indigo-100 transition-colors flex-shrink-0">
                               <Icon className="w-3.5 h-3.5" />
                             </div>
-                            <span className="text-xs font-medium text-slate-700 dark:text-slate-200 group-hover:text-indigo-900 dark:group-hover:text-indigo-300 flex-1 truncate">
+                            <span className="text-xs font-medium text-slate-700 dark:text-slate-200 group-hover:text-indigo-900 dark:group-hover:text-indigo-300 flex-1 min-w-0 truncate">
                               {item.label}
                             </span>
                             <ArrowRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-indigo-500 group-hover:translate-x-0.5 transition-all flex-shrink-0" />
