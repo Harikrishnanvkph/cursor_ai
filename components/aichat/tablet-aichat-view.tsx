@@ -17,6 +17,7 @@ import { UpgradeProDialog } from "@/components/dialogs/upgrade-pro-dialog"
 import { SaveChartDialog } from "@/components/ui/save-chart-dialog"
 import { ClearChartDialog } from "@/components/dialogs/clear-chart-dialog"
 import { ModeChangeConfirmDialog } from "@/components/dialogs/mode-change-confirm-dialog"
+import { useChartStore } from "@/lib/chart-store"
 import { useChatStore } from "@/lib/chat-store"
 import { useTemplateStore } from "@/lib/template-store"
 import { useTemplateWorkspaceStore } from "@/lib/stores/template-workspace-store"
@@ -130,18 +131,18 @@ export function TabletAiChatView({
   const [isSharingLink, setIsSharingLink] = useState(false)
   const [clearDialogOpen, setClearDialogOpen] = useState(false)
 
-  const { editorMode, currentTemplate, templateInBackground } = useTemplateStore(useShallow(s => ({
+  const activeWorkspace = useChartStore(s => s.activeWorkspace)
+  const { editorMode, currentTemplate } = useTemplateStore(useShallow(s => ({
     editorMode: s.editorMode,
     currentTemplate: s.currentTemplate,
-    templateInBackground: s.templateInBackground,
   })))
   const activeDraft = useTemplateWorkspaceStore(s =>
     s.activeDraftId ? s.drafts.find(d => d.id === s.activeDraftId) || null : null
   )
-  const hasVisualContent = Boolean(
-    (chartData?.datasets?.length > 0 && hasJSON) ||
-    (editorMode === 'template' && (Boolean(activeDraft) || currentTemplate || templateInBackground))
-  )
+  const hasVisualContent =
+    editorMode === 'template'
+      ? Boolean(activeDraft || currentTemplate)
+      : Boolean(activeWorkspace === 'chart' && hasJSON && (chartData?.datasets?.length ?? 0) > 0)
 
   const handleTabletIconClick = useCallback((contentType: 'messages' | 'tools' | 'history') => {
     if (tabletRightSidebarContent === contentType && tabletRightSidebarOpen) {
@@ -530,9 +531,6 @@ export function TabletAiChatView({
       <ClearChartDialog
         open={clearDialogOpen}
         onOpenChange={setClearDialogOpen}
-        onSuccess={() => {
-          handleResetChart()
-        }}
       />
 
       {/* Save Dialog Popup for Tablet */}

@@ -95,8 +95,8 @@ interface TemplateStore {
   updateSectionNote: (textAreaId: string, note: string) => void
   clearSectionNote: (textAreaId: string) => void
 
-  // Clear all template state (used when clearing chart and starting new)
-  clearAllTemplateState: () => void
+  // Clear all template state (optionally switching back to chart mode)
+  clearAllTemplateState: (options?: { switchToChartMode?: boolean }) => void
 
   // Park current template in background without clearing user edits (used when switching to chart mode)
   parkTemplateInBackground: () => void
@@ -161,7 +161,16 @@ export const useTemplateStore = create<TemplateStore>()(
         return false
       },
 
-      setGenerateMode: (mode) => set({ generateMode: mode }),
+      setGenerateMode: (mode) => {
+        const normalized: 'chart' | 'format' = mode === 'template' ? 'format' : mode
+        const targetEditorMode: EditorMode = normalized === 'format' ? 'template' : 'chart'
+        if (get().editorMode !== targetEditorMode) {
+          get().performEditorModeChange(targetEditorMode)
+        }
+        if (get().generateMode !== normalized) {
+          set({ generateMode: normalized })
+        }
+      },
       setTemplateSavedToCloud: (value) => set({ templateSavedToCloud: value }),
 
       setCurrentTemplate: (template) => {
@@ -513,12 +522,12 @@ export const useTemplateStore = create<TemplateStore>()(
           })
 
           // 2. Mount active template draft onto live canvas (parks standalone Chart Mode safely)
-          useTemplateWorkspaceStore.getState().mountActiveDraftToLiveCanvas()
+          useTemplateWorkspaceStore.getState().mountActiveDraftToLiveCanvas({ preservePreselectedFormat: true })
 
-          // 3. Sync /aichat thread if active
+          // 3. Sync /aichat thread to the active Template Draft (or empty template thread)
           try {
             const { useChatStore } = require("../chat-store")
-            useChatStore.getState().syncChatThreadForMode?.('template')
+            useChatStore.getState().syncChatThread?.('template', useTemplateWorkspaceStore.getState().activeDraftId)
           } catch {}
           return
         }
@@ -533,14 +542,15 @@ export const useTemplateStore = create<TemplateStore>()(
 
           set((state) => ({
             editorMode: 'chart',
+            generateMode: 'chart',
             templateInBackground: state.currentTemplate,
             dimensionOverride: null,
           }))
 
-          // 3. Sync /aichat thread if active
+          // 3. Sync /aichat thread to the active standalone Chart Mode entity
           try {
             const { useChatStore } = require("../chat-store")
-            useChatStore.getState().syncChatThreadForMode?.('chart')
+            useChatStore.getState().syncChatThread?.('chart')
           } catch {}
         }
       },
@@ -657,9 +667,9 @@ export const useTemplateStore = create<TemplateStore>()(
         }
       },
 
-      // Clear all template state (used when clearing chart and starting new)
-      clearAllTemplateState: () => {
-        console.log('🧹 Clearing all template state')
+      // Clear all template state (stays in current mode unless switchToChartMode is explicitly true)
+      clearAllTemplateState: (options) => {
+        console.log('🧹 Clearing all template state', options)
         set({
           currentTemplate: null,
           selectedTextAreaId: null,
@@ -670,11 +680,10 @@ export const useTemplateStore = create<TemplateStore>()(
           contentTypePreferences: {},
           sectionNotes: {},
           templateSavedToCloud: false,
-          editorMode: 'chart',
-          generateMode: 'chart',
           dimensionOverride: null,
           showModeChangeConfirm: false,
-          pendingModeAction: null
+          pendingModeAction: null,
+          ...(options?.switchToChartMode ? { editorMode: 'chart', generateMode: 'chart' } : {})
         })
       },
 

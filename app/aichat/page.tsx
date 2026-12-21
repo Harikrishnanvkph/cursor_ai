@@ -29,6 +29,11 @@ import { useSnapStateStore } from "@/lib/stores/snap-state-store"
 import { useChartActions } from "@/lib/hooks/use-chart-actions"
 import { useChartExport } from "@/lib/hooks/use-chart-export"
 import { useZoomPan } from "@/lib/hooks/use-zoom-pan"
+import {
+  clearChartWorkspace,
+  clearAllTemplateWorkspace,
+  startFreshChatInActiveMode,
+} from "@/lib/services/workspace-clear-service"
 import { dataService } from "@/lib/data-service"
 import { DatasetService } from "@/lib/services/dataset-service"
 import { GroupService } from "@/lib/services/group-service"
@@ -74,7 +79,8 @@ function AiChatPageContent() {
     hasJSON,
     setHasJSON,
     originalCloudDimensions,
-    currentSnapshotId
+    currentSnapshotId,
+    activeWorkspace
   } = useChartStore(useShallow(s => ({
     chartConfig: s.chartConfig,
     chartData: s.chartData,
@@ -85,6 +91,7 @@ function AiChatPageContent() {
     setHasJSON: s.setHasJSON,
     originalCloudDimensions: s.originalCloudDimensions,
     currentSnapshotId: s.currentSnapshotId,
+    activeWorkspace: s.activeWorkspace,
   })))
 
   const {
@@ -182,23 +189,15 @@ function AiChatPageContent() {
     lastShownChartKeyRef.current = null
   }, [])
 
-  // Consolidated mount-time sync: chartStore <-> chatStore
+  // Consolidated mount-time sync: align chatStore thread with active mode & workspace
   useEffect(() => {
     if (hasMountSyncedRef.current) return
     hasMountSyncedRef.current = true
 
-    const chartStoreState = useChartStore.getState()
-    const chatStoreState = useChatStore.getState()
-
-    if (chartStoreState.hasJSON && chartStoreState.chartData?.datasets?.length > 0) {
-      chatStoreState.updateChartState({
-        chartType: chartStoreState.chartType as any,
-        chartData: chartStoreState.chartData as any,
-        chartConfig: chartStoreState.chartConfig as any
-      })
-      chartStoreState.setHasJSON(true)
-      hasRestoredRef.current = true
-    }
+    const mode = useTemplateStore.getState().editorMode === 'template' ? 'template' : 'chart'
+    const draftId = mode === 'template' ? useTemplateWorkspaceStore.getState().activeDraftId : undefined
+    useChatStore.getState().syncChatThread(mode, draftId)
+    hasRestoredRef.current = true
   }, [])
 
   // Auto-migrate legacy 'template' mode to modern blueprint format mode
@@ -211,22 +210,22 @@ function AiChatPageContent() {
   // Chat is always enabled in both chart and template modes
   const isChatDisabled = false
 
-  // Update initial message when template mode changes
+  // Update initial message when editor mode changes
   useEffect(() => {
     if (messages.length === 1 && messages[0].role === 'assistant') {
       const templateMessage = 'Describe your chart content. You can optionally select a template first, or browse templates after generation.'
       const defaultMessage = 'Hi! Describe the chart you want to create, or ask me to modify an existing chart.'
 
-      const isTemplateMode = generateMode === 'format' || generateMode === 'template'
+      const isTemplateMode = editorMode === 'template'
       const currentMessage = messages[0].content
 
-      if (isTemplateMode && !selectedFormatId && currentMessage !== templateMessage && currentMessage !== defaultMessage) {
+      if (isTemplateMode && currentMessage === defaultMessage) {
         setMessages([{ ...messages[0], content: templateMessage }])
       } else if (!isTemplateMode && currentMessage === templateMessage) {
         setMessages([{ ...messages[0], content: defaultMessage }])
       }
     }
-  }, [generateMode, selectedFormatId, messages, setMessages])
+  }, [editorMode, messages, setMessages])
 
   const [showActiveBanner, setShowActiveBanner] = useState(false)
   const sidebarContext = useSidebarContext()
@@ -317,15 +316,8 @@ function AiChatPageContent() {
     if (e) e.preventDefault()
     if (!input.trim() || isProcessing || isChatDisabled) return
 
-    // Guard: Check AI credits (1 for chart, 2 for template/format mode)
-    const templateStore = useTemplateStore.getState()
-    const formatStore = useFormatGalleryStore.getState()
-    const isTemplate =
-      templateStore.editorMode === 'template' ||
-      templateStore.generateMode === 'template' ||
-      templateStore.generateMode === 'format' ||
-      Boolean(formatStore.selectedFormatId) ||
-      Boolean(templateStore.currentTemplate)
+    // Guard: Check AI credits strictly by active editorMode (1 for chart, 2 for template)
+    const isTemplate = useTemplateStore.getState().editorMode === 'template'
     const requiredCredits = isTemplate ? 2 : 1
 
     if (user && aiCreditsRemaining < requiredCredits) {
@@ -361,14 +353,7 @@ function AiChatPageContent() {
 
   const handleRetryPrompt = useCallback(async (prompt: string) => {
     if (!prompt.trim() || isProcessing || isChatDisabled) return
-    const templateStore = useTemplateStore.getState()
-    const formatStore = useFormatGalleryStore.getState()
-    const isTemplate =
-      templateStore.editorMode === 'template' ||
-      templateStore.generateMode === 'template' ||
-      templateStore.generateMode === 'format' ||
-      Boolean(formatStore.selectedFormatId) ||
-      Boolean(templateStore.currentTemplate)
+    const isTemplate = useTemplateStore.getState().editorMode === 'template'
     const requiredCredits = isTemplate ? 2 : 1
 
     if (user && aiCreditsRemaining < requiredCredits) {
@@ -440,38 +425,25 @@ function AiChatPageContent() {
   }, [])
 
   const handleNewConversation = useCallback(() => {
-    try {
-      useChartStyleStore.getState().closeGallery()
-      useFormatGalleryStore.getState().closeGallery()
-    } catch {}
-    // Switch mode FIRST so syncChatThreadForMode never overwrites the freshly cleared thread
-    useTemplateStore.getState().setEditorMode('chart')
-    useTemplateStore.getState().setGenerateMode('chart')
-    startNewConversation()
+    startFreshChatInActiveMode()
     setShowActiveBanner(false)
     lastShownChartKeyRef.current = null
-  }, [startNewConversation])
+    lastSyncedChartStateRef.current = null
+    lastHealedChartRef.current = null
+  }, [])
 
   const handleResetChart = useCallback(() => {
-    useChatStore.getState().stopGeneration()
-    try {
-      useChartStyleStore.getState().closeGallery()
-      useFormatGalleryStore.getState().closeGallery()
-    } catch {}
-    clearMessages()
-    useChartStore.getState().resetStandaloneWorkspace()
-    setHasJSON(false)
+    const mode = useTemplateStore.getState().editorMode
+    if (mode === 'template') {
+      clearAllTemplateWorkspace()
+    } else {
+      clearChartWorkspace()
+    }
     setShowActiveBanner(false)
-    useChartStore.getState().setCurrentSnapshotId(null)
-    useFormatGalleryStore.getState().resetGallery()
-    useTemplateWorkspaceStore.getState().clearAllDrafts()
-    useTemplateStore.getState().clearAllTemplateState()
-    useSnapStateStore.getState().clearSnapState('chart')
-    useSnapStateStore.getState().clearSnapState('template')
-    useTemplateStore.getState().setEditorMode('chart')
-    useTemplateStore.getState().setGenerateMode('chart')
     lastShownChartKeyRef.current = null
-  }, [clearMessages, setHasJSON])
+    lastSyncedChartStateRef.current = null
+    lastHealedChartRef.current = null
+  }, [])
 
   // Auto-scroll to bottom when new messages arrive
   const prevMessagesCountRef = useRef(messages.length)
@@ -482,47 +454,11 @@ function AiChatPageContent() {
     prevMessagesCountRef.current = messages.length
   }, [messages])
 
-  // Track currentChartState changes and self-heal live chart store if a generated chart is missing from canvas
-  useEffect(() => {
-    if (currentChartState) {
-      const ds = currentChartState.chartData?.datasets
-      const chartStateHash = `${currentChartState.chartType}_${ds?.length || 0}_${currentChartState.chartData?.labels?.length || 0}`
-
-      if (
-        editorMode === 'chart' &&
-        Array.isArray(ds) &&
-        ds.length > 0 &&
-        (chartData?.datasets?.length ?? 0) === 0 &&
-        lastHealedChartRef.current !== currentChartState
-      ) {
-        lastHealedChartRef.current = currentChartState
-        const liveStore = useChartStore.getState()
-        if (liveStore.activeWorkspace !== 'chart') {
-          liveStore.exitTemplateWorkspace()
-        }
-        useChartStore.getState().setFullChart({
-          ...currentChartState,
-          replaceMode: true,
-          preserveHistory: true,
-        })
-        setHasJSON(true)
-      }
-
-      if (lastSyncedChartStateRef.current !== chartStateHash) {
-        lastSyncedChartStateRef.current = chartStateHash
-        setHasJSON(true)
-      }
-    } else {
-      lastSyncedChartStateRef.current = null
-      lastHealedChartRef.current = null
-    }
-  }, [currentChartState, editorMode, chartData?.datasets?.length, hasJSON, setHasJSON])
-
-  const hasActiveChart = currentChartState !== null && hasJSON
-  const hasVisualContent = Boolean(
-    (chartData?.datasets?.length > 0 && hasJSON) ||
-    (editorMode === 'template' && (Boolean(activeDraft) || currentTemplate || templateInBackground))
-  )
+  const hasVisualContent =
+    editorMode === 'template'
+      ? Boolean(activeDraft || currentTemplate)
+      : Boolean(activeWorkspace === 'chart' && hasJSON && (chartData?.datasets?.length ?? 0) > 0)
+  const hasActiveChart = hasVisualContent
   const hasConversationMessages = useMemo(
     () => messages.some(m =>
       m.role === 'user' || (
@@ -560,33 +496,46 @@ function AiChatPageContent() {
     }
   }, [showActiveBanner, hasActiveChart])
 
-  // Store hydration guard (chart store + template workspace store)
+  // Store hydration guard (chart, template workspace, template, format gallery, and chat stores)
+  const checkAllStoresHydrated = useCallback(
+    () =>
+      Boolean(
+        (useChartStore.persist as any)?.hasHydrated?.() &&
+        (useTemplateWorkspaceStore.persist as any)?.hasHydrated?.() &&
+        (useTemplateStore.persist as any)?.hasHydrated?.() &&
+        (useFormatGalleryStore.persist as any)?.hasHydrated?.() &&
+        (useChatStore.persist as any)?.hasHydrated?.()
+      ),
+    []
+  )
+
   const [storeHydrated, setStoreHydrated] = useState(() =>
     Boolean(
       (useChartStore.persist as any)?.hasHydrated?.() &&
-      (useTemplateWorkspaceStore.persist as any)?.hasHydrated?.()
+      (useTemplateWorkspaceStore.persist as any)?.hasHydrated?.() &&
+      (useTemplateStore.persist as any)?.hasHydrated?.() &&
+      (useFormatGalleryStore.persist as any)?.hasHydrated?.() &&
+      (useChatStore.persist as any)?.hasHydrated?.()
     )
   )
 
   useEffect(() => {
-    const checkHydrated = () =>
-      Boolean(
-        (useChartStore.persist as any)?.hasHydrated?.() &&
-        (useTemplateWorkspaceStore.persist as any)?.hasHydrated?.()
-      )
-    if (checkHydrated()) {
+    if (checkAllStoresHydrated()) {
       setStoreHydrated(true)
       useTemplateWorkspaceStore.getState().reconcileWorkspaceOnHydration()
       return
     }
     const onDone = () => {
-      if (checkHydrated()) {
+      if (checkAllStoresHydrated()) {
         setStoreHydrated(true)
         useTemplateWorkspaceStore.getState().reconcileWorkspaceOnHydration()
       }
     }
     const unsubChart = (useChartStore.persist as any)?.onFinishHydration?.(onDone)
     const unsubTplWs = (useTemplateWorkspaceStore.persist as any)?.onFinishHydration?.(onDone)
+    const unsubTpl = (useTemplateStore.persist as any)?.onFinishHydration?.(onDone)
+    const unsubFmt = (useFormatGalleryStore.persist as any)?.onFinishHydration?.(onDone)
+    const unsubChat = (useChatStore.persist as any)?.onFinishHydration?.(onDone)
     const fallback = setTimeout(() => {
       setStoreHydrated(true)
       useTemplateWorkspaceStore.getState().reconcileWorkspaceOnHydration()
@@ -595,8 +544,11 @@ function AiChatPageContent() {
       clearTimeout(fallback)
       unsubChart?.()
       unsubTplWs?.()
+      unsubTpl?.()
+      unsubFmt?.()
+      unsubChat?.()
     }
-  }, [])
+  }, [checkAllStoresHydrated])
 
   // Content readiness - synchronously ready if already hydrated, no artificial timer delay
   const [contentReady, setContentReady] = useState(() =>

@@ -14,15 +14,13 @@ import {
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
-import { useChartStore } from "@/lib/chart-store"
-import { useChatStore } from "@/lib/chat-store"
 import { useTemplateStore } from "@/lib/template-store"
 import { useTemplateWorkspaceStore } from "@/lib/stores/template-workspace-store"
-import { useDecorationStore } from "@/lib/stores/decoration-store"
-import { useFormatGalleryStore } from "@/lib/stores/format-gallery-store"
-import { useChartStyleStore } from "@/lib/stores/chart-style-store"
-import { useSnapStateStore } from "@/lib/stores/snap-state-store"
-import { clearCurrentChart, clearTemplateWorkspaceStorage } from "@/lib/storage-utils"
+import {
+    clearChartWorkspace,
+    clearActiveTemplateDraft,
+    clearAllTemplateWorkspace,
+} from "@/lib/services/workspace-clear-service"
 
 interface ClearChartDialogProps {
     open: boolean
@@ -39,78 +37,39 @@ export function ClearChartDialog({
 
     const editorMode = useTemplateStore((s) => s.editorMode)
     const draftsCount = useTemplateWorkspaceStore((s) => s.drafts.length)
-    const activeDraftId = useTemplateWorkspaceStore((s) => s.activeDraftId)
-
-    const setHasJSON = useChartStore((s) => s.setHasJSON)
-    const resetStandaloneWorkspace = useChartStore((s) => s.resetStandaloneWorkspace)
-    const clearMessages = useChatStore((s) => s.clearMessages)
-    const startNewConversation = useChatStore((s) => s.startNewConversation)
-    const setBackendConversationId = useChatStore((s) => s.setBackendConversationId)
 
     useEffect(() => {
         if (open) setAlsoClearOther(false)
     }, [open])
 
-    const clearChartModeOnly = () => {
-        clearMessages()
-        startNewConversation(true)
-        setBackendConversationId(null)
-        try {
-            useChartStyleStore.getState().closeGallery()
-        } catch {}
-        clearCurrentChart()
-        resetStandaloneWorkspace()
-        useSnapStateStore.getState().clearSnapState("chart")
-        setHasJSON(false)
-    }
-
-    const clearAllTemplateMode = () => {
-        try {
-            useChartStyleStore.getState().closeGallery()
-            useFormatGalleryStore.getState().resetGallery()
-        } catch {}
-        useTemplateWorkspaceStore.getState().clearAllDrafts()
-        useTemplateStore.getState().clearAllTemplateState()
-        useDecorationStore.getState().setShapes([], "template")
-        useDecorationStore.getState().clearShapeHistory()
-        useSnapStateStore.getState().clearSnapState("template")
-        clearTemplateWorkspaceStorage()
-        // Keep editorMode in template after clearing template drafts
-        useTemplateStore.setState({ editorMode: "template", generateMode: "format" })
-        useTemplateWorkspaceStore.getState().mountActiveDraftToLiveCanvas()
-    }
-
     const handleConfirmClearChartMode = () => {
-        if (onSuccess) onSuccess()
-        clearChartModeOnly()
+        clearChartWorkspace()
         if (alsoClearOther) {
-            clearAllTemplateMode()
-            useTemplateStore.setState({ editorMode: "chart", generateMode: "chart" })
+            clearAllTemplateWorkspace()
         }
+        useTemplateStore.setState({ editorMode: "chart", generateMode: "chart" })
         onOpenChange(false)
+        onSuccess?.()
     }
 
     const handleClearActiveDraftOnly = () => {
-        if (onSuccess) onSuccess()
-        if (activeDraftId) {
-            useSnapStateStore.getState().clearSnapState("template", activeDraftId)
-            useTemplateWorkspaceStore.getState().clearActiveDraft()
-        } else {
-            clearAllTemplateMode()
-        }
+        clearActiveTemplateDraft()
         if (alsoClearOther) {
-            clearChartModeOnly()
+            clearChartWorkspace()
         }
+        useTemplateStore.setState({ editorMode: "template", generateMode: "format" })
         onOpenChange(false)
+        onSuccess?.()
     }
 
     const handleClearAllTemplateDrafts = () => {
-        if (onSuccess) onSuccess()
-        clearAllTemplateMode()
+        clearAllTemplateWorkspace()
         if (alsoClearOther) {
-            clearChartModeOnly()
+            clearChartWorkspace()
         }
+        useTemplateStore.setState({ editorMode: "template", generateMode: "format" })
         onOpenChange(false)
+        onSuccess?.()
     }
 
     const isTemplate = editorMode === "template"

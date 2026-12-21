@@ -22,6 +22,8 @@ import { useTemplateStore } from "@/lib/template-store"
 import { useShallow } from "zustand/react/shallow"
 import { useChartStyleStore } from "@/lib/stores/chart-style-store"
 import { useFormatGalleryStore } from "@/lib/stores/format-gallery-store"
+import { useTemplateWorkspaceStore } from "@/lib/stores/template-workspace-store"
+import { startFreshChatInActiveMode } from "@/lib/services/workspace-clear-service"
 import { useSubscriptionQuota } from "@/lib/hooks/use-subscription-quota"
 import { UpgradeProDialog } from "@/components/dialogs/upgrade-pro-dialog"
 import { chartTemplate } from "./prompt_template"
@@ -42,6 +44,11 @@ export function AiChatSidebar({ leftSidebarOpen, setLeftSidebarOpen }: AiChatSid
   const [isUpgradeOpen, setIsUpgradeOpen] = useState(false)
 
   const hasJSON = useChartStore(s => s.hasJSON)
+  const activeWorkspace = useChartStore(s => s.activeWorkspace)
+  const chartDatasetsLength = useChartStore(s => s.chartData?.datasets?.length ?? 0)
+  const activeDraft = useTemplateWorkspaceStore(s =>
+    s.activeDraftId ? s.drafts.find(d => d.id === s.activeDraftId) || null : null
+  )
   const {
     messages,
     currentChartState,
@@ -68,7 +75,8 @@ export function AiChatSidebar({ leftSidebarOpen, setLeftSidebarOpen }: AiChatSid
     setIncludeImages: s.setIncludeImages,
   })))
 
-  const { generateMode, currentTemplate } = useTemplateStore(useShallow(s => ({
+  const { editorMode, generateMode, currentTemplate } = useTemplateStore(useShallow(s => ({
+    editorMode: s.editorMode,
     generateMode: s.generateMode,
     currentTemplate: s.currentTemplate,
   })))
@@ -80,7 +88,10 @@ export function AiChatSidebar({ leftSidebarOpen, setLeftSidebarOpen }: AiChatSid
 
   // Chat is always enabled in both chart and template modes
   const isChatDisabled = false
-  const hasActiveChart = currentChartState !== null && hasJSON
+  const hasActiveChart =
+    editorMode === 'template'
+      ? Boolean(activeDraft || currentTemplate)
+      : Boolean(activeWorkspace === 'chart' && hasJSON && chartDatasetsLength > 0)
 
   const userGreetingName = React.useMemo(() => {
     if (!user) return ""
@@ -107,15 +118,8 @@ export function AiChatSidebar({ leftSidebarOpen, setLeftSidebarOpen }: AiChatSid
     if (e) e.preventDefault()
     if (!input.trim() || isProcessing || isChatDisabled) return
 
-    // Guard: Check AI credits (1 for chart, 2 for template/format mode)
-    const templateStore = useTemplateStore.getState()
-    const formatStore = useFormatGalleryStore.getState()
-    const isTemplate =
-      templateStore.editorMode === 'template' ||
-      templateStore.generateMode === 'template' ||
-      templateStore.generateMode === 'format' ||
-      Boolean(formatStore.selectedFormatId) ||
-      Boolean(templateStore.currentTemplate)
+    // Guard: Check AI credits strictly by active editorMode (1 for chart, 2 for template)
+    const isTemplate = useTemplateStore.getState().editorMode === 'template'
     const requiredCredits = isTemplate ? 2 : 1
 
     if (user && aiCreditsRemaining < requiredCredits) {
@@ -151,14 +155,7 @@ export function AiChatSidebar({ leftSidebarOpen, setLeftSidebarOpen }: AiChatSid
 
   const handleRetryPrompt = useCallback(async (prompt: string) => {
     if (!prompt.trim() || isProcessing || isChatDisabled) return
-    const templateStore = useTemplateStore.getState()
-    const formatStore = useFormatGalleryStore.getState()
-    const isTemplate =
-      templateStore.editorMode === 'template' ||
-      templateStore.generateMode === 'template' ||
-      templateStore.generateMode === 'format' ||
-      Boolean(formatStore.selectedFormatId) ||
-      Boolean(templateStore.currentTemplate)
+    const isTemplate = useTemplateStore.getState().editorMode === 'template'
     const requiredCredits = isTemplate ? 2 : 1
 
     if (user && aiCreditsRemaining < requiredCredits) {
@@ -215,13 +212,9 @@ export function AiChatSidebar({ leftSidebarOpen, setLeftSidebarOpen }: AiChatSid
   }, [input, adjustTextareaHeight])
 
   const handleNewConversation = useCallback(() => {
-    try {
-      useChartStyleStore.getState().closeGallery()
-      useFormatGalleryStore.getState().closeGallery()
-    } catch (e) {}
-    startNewConversation()
+    startFreshChatInActiveMode()
     setInput("")
-  }, [startNewConversation])
+  }, [setInput])
 
   // Auto-scroll to bottom when new messages arrive (avoid scrolling on initial mount)
   const prevMessagesCountRef = useRef(messages.length)

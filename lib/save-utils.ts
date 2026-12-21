@@ -539,8 +539,9 @@ export async function saveChartToCloud(options: SaveChartOptions): Promise<SaveC
                 }
             }
 
-            // Keep chartTitle in sync in Chart Mode
+            // Keep chartTitle and local chat thread key in sync in Chart Mode
             useChartStore.getState().setChartTitle(savedTitle);
+            useChatStore.getState().rekeyActiveThread('chart', `chart:cloud:${conversationId}`);
         }
 
         // Update history store conversation + snapshotCache immediately so Board/Recents reflect the save without blocking

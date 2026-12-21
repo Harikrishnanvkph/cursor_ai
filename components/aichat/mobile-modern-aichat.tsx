@@ -258,6 +258,7 @@ export function MobileModernAiChat({
     }))
   )
 
+  const activeWorkspace = useChartStore((s) => s.activeWorkspace)
   const activeDraft = useTemplateWorkspaceStore((s) =>
     s.activeDraftId ? s.drafts.find((d) => d.id === s.activeDraftId) || null : null
   )
@@ -289,11 +290,10 @@ export function MobileModernAiChat({
     }))
   )
 
-  const hasVisualContent = Boolean(
-    (chartData?.datasets?.length > 0 && hasJSON) ||
-      (editorMode === "chart" && (currentChartState?.chartData?.datasets?.length ?? 0) > 0) ||
-      (editorMode === "template" && (Boolean(activeDraft) || currentTemplate || templateInBackground))
-  )
+  const hasVisualContent =
+    editorMode === "template"
+      ? Boolean(activeDraft || currentTemplate)
+      : Boolean(activeWorkspace === "chart" && hasJSON && (chartData?.datasets?.length ?? 0) > 0)
 
   // Keep selected aspect ratio synced with stores
   useEffect(() => {
@@ -481,28 +481,23 @@ export function MobileModernAiChat({
   }
 
   const handleSelectGenerateMode = (mode: "chart" | "format") => {
+    const templateStore = useTemplateStore.getState()
     if (mode === "chart") {
-      setGenerateMode("chart")
-      useTemplateStore.getState().setEditorMode("chart")
+      templateStore.setEditorMode("chart")
     } else {
-      setGenerateMode("format")
+      templateStore.setEditorMode("template")
       loadFormats()
     }
   }
 
   const handleSwitchWorkspaceMode = (mode: "chart" | "template") => {
+    const templateStore = useTemplateStore.getState()
     if (mode === "chart") {
-      const templateStore = useTemplateStore.getState()
-      templateStore.setGenerateMode("chart")
       templateStore.setEditorMode("chart")
     } else {
-      useTemplateStore.getState().requestTemplateTransition(() => {
-        const templateStore = useTemplateStore.getState()
-        templateStore.setGenerateMode("format")
-        templateStore.performEditorModeChange("template")
-        if (!selectedFormatId) {
-          openGallery()
-        }
+      templateStore.requestTemplateTransition(() => {
+        templateStore.setEditorMode("template")
+        loadFormats()
       })
     }
   }
@@ -1891,7 +1886,6 @@ export function MobileModernAiChat({
         open={clearDialogOpen}
         onOpenChange={setClearDialogOpen}
         onSuccess={() => {
-          handleResetChart()
           setStudioExpanded(false)
           setTuneSheetOpen(false)
         }}

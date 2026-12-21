@@ -493,8 +493,6 @@ export function clearCurrentChart(): void {
   const chartKeys = [
     'chart-store-with-sync',
     'chart-store',
-    'chat-store',
-    'enhanced-chat-store',
     'chartography-style-presets', // Clear the newly added presets cache
   ];
 

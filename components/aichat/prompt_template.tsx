@@ -43,9 +43,17 @@ export function PromptTemplate({
   const [selectedRatio, setSelectedRatio] = useState<string | null>(null)
 
   const {
+    editorMode,
     generateMode,
+    setEditorMode,
     setGenerateMode,
-  } = useTemplateStore(useShallow((s) => ({ generateMode: s.generateMode, setGenerateMode: s.setGenerateMode })))
+  } = useTemplateStore(useShallow((s) => ({
+    editorMode: s.editorMode,
+    generateMode: s.generateMode,
+    setEditorMode: s.setEditorMode,
+    setGenerateMode: s.setGenerateMode,
+  })))
+  const activeMode = editorMode === 'template' ? 'format' : 'chart'
 
   // Auto-migrate legacy 'template' mode to 'format'
   useEffect(() => {
@@ -176,7 +184,7 @@ export function PromptTemplate({
               Output Mode
             </span>
             <span className="text-[11px] font-medium text-slate-400 dark:text-slate-500">
-              {generateMode === 'chart' ? '1 credit / generation' : '2 credits / template'}
+              {activeMode === 'chart' ? '1 credit / generation' : '2 credits / template'}
             </span>
           </div>
 
@@ -188,10 +196,10 @@ export function PromptTemplate({
             <button
               type="button"
               role="radio"
-              aria-checked={generateMode === 'chart'}
-              onClick={() => setGenerateMode('chart')}
+              aria-checked={activeMode === 'chart'}
+              onClick={() => setEditorMode('chart')}
               className={`flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-semibold transition-all duration-150 cursor-pointer ${
-                generateMode === 'chart'
+                activeMode === 'chart'
                   ? "bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-sm ring-1 ring-slate-200/70 dark:ring-slate-700"
                   : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-white/50 dark:hover:bg-slate-800/50"
               }`}
@@ -200,7 +208,7 @@ export function PromptTemplate({
               <span className="truncate">Standard Chart</span>
               <span
                 className={`text-[10px] px-1.5 py-0.5 rounded-md font-medium shrink-0 ${
-                  generateMode === 'chart'
+                  activeMode === 'chart'
                     ? "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300"
                     : "bg-slate-200/70 dark:bg-slate-700/70 text-slate-500 dark:text-slate-400"
                 }`}
@@ -212,10 +220,10 @@ export function PromptTemplate({
             <button
               type="button"
               role="radio"
-              aria-checked={generateMode === 'format'}
-              onClick={() => setGenerateMode('format')}
+              aria-checked={activeMode === 'format'}
+              onClick={() => setEditorMode('template')}
               className={`flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-semibold transition-all duration-150 cursor-pointer ${
-                generateMode === 'format'
+                activeMode === 'format'
                   ? "bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-sm ring-1 ring-slate-200/70 dark:ring-slate-700"
                   : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-white/50 dark:hover:bg-slate-800/50"
               }`}
@@ -224,7 +232,7 @@ export function PromptTemplate({
               <span className="truncate">Infographic Template</span>
               <span
                 className={`text-[10px] px-1.5 py-0.5 rounded-md font-medium shrink-0 ${
-                  generateMode === 'format'
+                  activeMode === 'format'
                     ? "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300"
                     : "bg-slate-200/70 dark:bg-slate-700/70 text-slate-500 dark:text-slate-400"
                 }`}
@@ -236,7 +244,7 @@ export function PromptTemplate({
         </div>
 
         {/* Conditional Template Blueprint Bar */}
-        {generateMode === 'format' && (
+        {activeMode === 'format' && (
           selectedFormat ? (
             <div className="rounded-xl border border-indigo-200 dark:border-indigo-800/70 bg-indigo-50/40 dark:bg-indigo-950/30 p-3 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">

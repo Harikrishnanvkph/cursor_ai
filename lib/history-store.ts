@@ -207,10 +207,9 @@ export const useHistoryStore = create<HistoryStore>()(
               modeState.setActiveDatasetIndex(Math.max(0, nextIdx));
               useChartStore.setState({ hasJSON: true });
             } else {
-              useChatStore.getState().setBackendConversationId(null);
-              useTemplateStore.getState().clearAllTemplateState();
-              useDecorationStore.getState().clearShapes();
-              useFormatGalleryStore.getState().resetGallery();
+              useDecorationStore.getState().setShapes([], 'chart');
+              useDecorationStore.getState().clearShapeHistory();
+              useChatStore.getState().clearThreadsForMode('chart');
               useChartStore.setState({
                 hasJSON: false,
                 chartTitle: null,
@@ -227,10 +226,9 @@ export const useHistoryStore = create<HistoryStore>()(
               const groupUpdate = GroupService.setActiveGroup(groupWithDatasets.id, modeState);
               useChartStore.setState({ ...groupUpdate, hasJSON: true });
             } else {
-              useChatStore.getState().setBackendConversationId(null);
-              useTemplateStore.getState().clearAllTemplateState();
-              useDecorationStore.getState().clearShapes();
-              useFormatGalleryStore.getState().resetGallery();
+              useDecorationStore.getState().setShapes([], 'chart');
+              useDecorationStore.getState().clearShapeHistory();
+              useChatStore.getState().clearThreadsForMode('chart');
               useChartStore.setState({
                 hasJSON: false,
                 activeGroupId: DEFAULT_GROUP.id,
@@ -412,18 +410,9 @@ export const useHistoryStore = create<HistoryStore>()(
             useFormatGalleryStore.getState().closeGallery();
           } catch (e) {}
 
-          // Restore chat messages and sync conversation IDs
           const chatStore = useChatStore.getState();
-          chatStore.setMessages(resolvedConv.messages);
 
-          // Set backend and current conversation ID so follow-up modifications and Save button
-          // link to this loaded conversation rather than an unlinked temporary ID
-          useChatStore.setState({
-            currentConversationId: resolvedConv.id,
-            backendConversationId: resolvedConv.id
-          });
-
-          if (resolvedConv.snapshot) {
+          if (resolvedConv.snapshot && resolvedConv.snapshot.chartData) {
             const templateStore = useTemplateStore.getState();
             const snapshotId = resolvedConv.snapshot.id;
             const targetChartMode: 'single' | 'grouped' =
@@ -431,7 +420,7 @@ export const useHistoryStore = create<HistoryStore>()(
 
             // ═══ PATH A: Restoring a Saved Template Graphic (Strictly Isolated to Template Workspace) ═══
             if (isTemplateTarget) {
-              // Ensure we switch to template mode FIRST (parks standalone Chart Mode cleanly without touching it)
+              // Ensure we switch to template mode FIRST (parks standalone Chart Mode & its chat thread cleanly)
               if (templateStore.editorMode !== 'template') {
                 templateStore.performEditorModeChange('template');
               }
@@ -497,7 +486,7 @@ export const useHistoryStore = create<HistoryStore>()(
                   cloudSnapshotId: snapshotId || null,
                 });
 
-                tplWorkspace.mountActiveDraftToLiveCanvas();
+                tplWorkspace.mountActiveDraftToLiveCanvas({ preservePreselectedFormat: false });
 
                 // Fallback fetch if format snapshot wasn't in local catalog yet
                 if (!restoredSnapshot && restoredDraft) {
@@ -520,11 +509,20 @@ export const useHistoryStore = create<HistoryStore>()(
                   generateMode: 'format',
                   templateSavedToCloud: true,
                 });
-                chatStore.updateChartState({
-                  chartType: resolvedConv.snapshot.chartType,
-                  chartData: resolvedConv.snapshot.chartData,
-                  chartConfig: resolvedConv.snapshot.chartConfig,
-                });
+                useChatStore.getState().loadConversationThread(
+                  'template',
+                  restoredDraft?.id || null,
+                  {
+                    messages: resolvedConv.messages,
+                    conversationId: resolvedConv.id,
+                    backendConversationId: resolvedConv.id,
+                    chartSnapshot: {
+                      chartType: resolvedConv.snapshot.chartType,
+                      chartData: resolvedConv.snapshot.chartData,
+                      chartConfig: resolvedConv.snapshot.chartConfig,
+                    },
+                  }
+                );
 
                 const snapStore = useSnapStateStore.getState();
                 if (snapStore.chartSnaps[resolvedConv.id]) {
@@ -590,6 +588,16 @@ export const useHistoryStore = create<HistoryStore>()(
                 decoStore.setActiveMode('template');
                 decoStore.setShapes(JSON.parse(JSON.stringify(savedDecorations)), 'template');
                 decoStore.clearShapeHistory();
+                useChatStore.getState().loadConversationThread('template', null, {
+                  messages: resolvedConv.messages,
+                  conversationId: resolvedConv.id,
+                  backendConversationId: resolvedConv.id,
+                  chartSnapshot: {
+                    chartType: resolvedConv.snapshot.chartType,
+                    chartData: resolvedConv.snapshot.chartData,
+                    chartConfig: resolvedConv.snapshot.chartConfig,
+                  },
+                });
                 options?.onRestored?.();
                 return;
               }
@@ -744,11 +752,20 @@ export const useHistoryStore = create<HistoryStore>()(
               currentStore.setHasJSON(true);
               try { (useChartStore as any).temporal?.getState()?.clear(); } catch (e) {}
 
-              chatStore.updateChartState({
-                chartType: resolvedConv.snapshot.chartType,
-                chartData: resolvedConv.snapshot.chartData,
-                chartConfig: resolvedConv.snapshot.chartConfig
-              });
+              useChatStore.getState().loadConversationThread(
+                'chart',
+                `chart:cloud:${resolvedConv.id}`,
+                {
+                  messages: resolvedConv.messages,
+                  conversationId: resolvedConv.id,
+                  backendConversationId: resolvedConv.id,
+                  chartSnapshot: {
+                    chartType: resolvedConv.snapshot.chartType,
+                    chartData: resolvedConv.snapshot.chartData,
+                    chartConfig: resolvedConv.snapshot.chartConfig,
+                  },
+                }
+              );
 
               restoreDecorationsAndDims();
 
@@ -783,11 +800,20 @@ export const useHistoryStore = create<HistoryStore>()(
             }
             try { (useChartStore as any).temporal?.getState()?.clear(); } catch (e) {}
 
-            chatStore.updateChartState({
-              chartType: resolvedConv.snapshot.chartType,
-              chartData: resolvedConv.snapshot.chartData,
-              chartConfig: resolvedConv.snapshot.chartConfig
-            });
+            useChatStore.getState().loadConversationThread(
+              'chart',
+              `chart:cloud:${resolvedConv.id}`,
+              {
+                messages: resolvedConv.messages,
+                conversationId: resolvedConv.id,
+                backendConversationId: resolvedConv.id,
+                chartSnapshot: {
+                  chartType: resolvedConv.snapshot.chartType,
+                  chartData: resolvedConv.snapshot.chartData,
+                  chartConfig: resolvedConv.snapshot.chartConfig,
+                },
+              }
+            );
 
             restoreDecorationsAndDims();
 
@@ -801,6 +827,18 @@ export const useHistoryStore = create<HistoryStore>()(
             });
           } else {
             try { (useChartStore as any).temporal?.getState()?.clear(); } catch (e) {}
+            const activeMode: 'chart' | 'template' =
+              useTemplateStore.getState().editorMode === 'template' ? 'template' : 'chart';
+            useChatStore.getState().loadConversationThread(
+              activeMode,
+              activeMode === 'template' ? null : `chart:cloud:${resolvedConv.id}`,
+              {
+                messages: resolvedConv.messages,
+                conversationId: resolvedConv.id,
+                backendConversationId: resolvedConv.id,
+                chartSnapshot: null,
+              }
+            );
           }
 
           options?.onRestored?.();

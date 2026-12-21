@@ -14,13 +14,121 @@ import { useChartStyleStore } from './stores/chart-style-store';
 import { reconcilePointIdentity } from './data-binding/data-normalizer';
 import { defaultFormats } from './format-defaults';
 
-// Helper function to get the initial chat greeting
-const getInitialMessage = (): ChatMessage => {
+// Helper functions for mode-specific initial chat greetings & thread keys
+export const CHART_INITIAL_GREETING = 'Hi! Describe the chart you want to create, or ask me to modify an existing chart.';
+export const TEMPLATE_INITIAL_GREETING = 'Describe your chart content. You can optionally select a template first, or browse templates after generation.';
+
+export const getInitialMessageForMode = (mode: 'chart' | 'template' = 'chart'): ChatMessage => {
   return {
     role: 'assistant',
-    content: 'Hi! Describe the chart you want to create, or ask me to modify an existing chart.',
+    content: mode === 'template' ? TEMPLATE_INITIAL_GREETING : CHART_INITIAL_GREETING,
     timestamp: Date.now()
   };
+};
+
+const getInitialMessage = (mode: 'chart' | 'template' = 'chart'): ChatMessage => getInitialMessageForMode(mode);
+
+export const resolveTemplateThreadKey = (draftId?: string | null): string => {
+  return draftId ? `template:${draftId}` : 'template:__empty__';
+};
+
+export const resolveChartEntityThreadKey = (chartState?: any): string => {
+  const raw = chartState || useChartStore.getState();
+  const standalone =
+    raw?.activeWorkspace === 'template' && raw?.parkedStandaloneWorkspace
+      ? raw.parkedStandaloneWorkspace
+      : raw;
+  if (!standalone?.hasJSON || !(standalone?.chartData?.datasets?.length > 0)) {
+    return 'chart:__empty__';
+  }
+  if (standalone.chartMode === 'grouped') {
+    const activeGroup = (standalone.groups || []).find((g: any) => g.id === standalone.activeGroupId);
+    if (activeGroup?.sourceId) {
+      return `chart:cloud:${activeGroup.sourceId}`;
+    }
+    return `chart:group:${standalone.activeGroupId || 'default'}`;
+  }
+  const activeDs = standalone.chartData.datasets[standalone.activeDatasetIndex ?? 0];
+  if (activeDs?.sourceId) {
+    return `chart:cloud:${activeDs.sourceId}`;
+  }
+  if (activeDs?.localThreadId) {
+    return `chart:local:${activeDs.localThreadId}`;
+  }
+  return `chart:single:${standalone.activeDatasetIndex ?? 0}`;
+};
+
+const resolveLiveBackendIdForWorkspace = (mode: 'chart' | 'template'): string | null => {
+  if (mode === 'template') {
+    const activeDraft = useTemplateWorkspaceStore.getState().getActiveDraft();
+    return activeDraft?.cloudConversationId || null;
+  }
+  const raw = useChartStore.getState();
+  const standalone =
+    raw.activeWorkspace === 'template' && raw.parkedStandaloneWorkspace
+      ? raw.parkedStandaloneWorkspace
+      : raw;
+  if (!standalone.hasJSON || !(standalone.chartData?.datasets?.length > 0)) {
+    return null;
+  }
+  if (standalone.chartMode === 'grouped') {
+    const activeGroup = (standalone.groups || []).find((g: any) => g.id === standalone.activeGroupId);
+    return activeGroup?.sourceId || null;
+  }
+  return standalone.chartData.datasets[standalone.activeDatasetIndex ?? 0]?.sourceId || null;
+};
+
+const sanitizeChartConfigForAI = (rawLiveConfig: any) => {
+  if (!rawLiveConfig) return rawLiveConfig;
+  return {
+    ...rawLiveConfig,
+    ...(rawLiveConfig.background?.imageUrl?.startsWith?.('data:')
+      ? { background: { ...rawLiveConfig.background, imageUrl: null } }
+      : {}),
+    ...(rawLiveConfig.watermark?.imageUrl?.startsWith?.('data:')
+      ? { watermark: { ...rawLiveConfig.watermark, imageUrl: null } }
+      : {}),
+  };
+};
+
+export const buildLiveChartSnapshotForWorkspace = (mode: 'chart' | 'template'): ChartSnapshot | null => {
+  const chartStore = useChartStore.getState();
+  if (mode === 'template') {
+    const activeDraft = useTemplateWorkspaceStore.getState().getActiveDraft();
+    if (
+      chartStore.activeWorkspace !== 'template' ||
+      !activeDraft ||
+      !chartStore.hasJSON ||
+      !(chartStore.chartData?.datasets?.length > 0)
+    ) {
+      return null;
+    }
+    return {
+      chartType: chartStore.chartType,
+      chartData: chartStore.chartData,
+      chartConfig: sanitizeChartConfigForAI(chartStore.getActiveChartConfig?.() ?? chartStore.chartConfig),
+    };
+  }
+  if (
+    chartStore.activeWorkspace !== 'chart' ||
+    !chartStore.hasJSON ||
+    !(chartStore.chartData?.datasets?.length > 0)
+  ) {
+    return null;
+  }
+  return {
+    chartType: chartStore.chartType,
+    chartData: chartStore.chartData,
+    chartConfig: sanitizeChartConfigForAI(chartStore.getActiveChartConfig?.() ?? chartStore.chartConfig),
+  };
+};
+
+// Re-entrancy guards so store subscriptions never race AI commits or thread swaps
+let isCommittingAiResponse = false;
+let isSyncingThread = false;
+
+const isTrivialThread = (messages: ChatMessage[]): boolean => {
+  return messages.every((m) => isGreetingOrErrorMessage(m) && !m.isError);
 };
 
 // Server API base - call directly to pass credentials properly
@@ -206,13 +314,26 @@ interface ChatStore {
   historyConversationId: string | null;
   backendConversationId: string | null; // Track if active workspace item is saved to backend
 
-  // Isolated per-mode AI chat threads
+  // Isolated per-entity AI chat threads
   activeChatMode: 'chart' | 'template';
-  parkedThreads: {
-    chart: ChatThreadSlice | null;
-    template: ChatThreadSlice | null;
-  };
+  activeThreadKey: string;
+  threadMap: Record<string, ChatThreadSlice>;
+  syncChatThread: (mode: 'chart' | 'template', entityId?: string | null) => void;
   syncChatThreadForMode: (mode: 'chart' | 'template') => void;
+  rekeyActiveThread: (mode: 'chart' | 'template', entityId?: string | null) => void;
+  loadConversationThread: (
+    mode: 'chart' | 'template',
+    entityId: string | null,
+    payload: {
+      messages: ChatMessage[];
+      conversationId: string;
+      backendConversationId: string | null;
+      chartSnapshot: ChartSnapshot | null;
+    }
+  ) => void;
+  deleteTemplateDraftThread: (draftId: string) => void;
+  clearThreadsForMode: (mode: 'chart' | 'template') => void;
+  reconcileAfterHydration: (mode: 'chart' | 'template', entityId?: string | null) => void;
 
   setBackendConversationId: (id: string | null) => void; // Setter for backend conversation ID
   selectedModel: 'deepseek' | 'deepseek-search' | 'deepseek-brave' | 'gemini-search' | 'perplexity';
@@ -237,8 +358,8 @@ const defaultInitialMessage: ChatMessage = {
   timestamp: Date.now()
 };
 
-const createInitialThreadSlice = (): ChatThreadSlice => ({
-  messages: [getInitialMessage()],
+const createInitialThreadSlice = (mode: 'chart' | 'template' = 'chart'): ChatThreadSlice => ({
+  messages: [getInitialMessage(mode)],
   currentConversationId: generateId(),
   currentChartState: null,
   conversationContext: null,
@@ -249,7 +370,7 @@ const createInitialThreadSlice = (): ChatThreadSlice => ({
 export const useChatStore = create<ChatStore>()(
   persist(
     (set, get) => ({
-      messages: [getInitialMessage()],
+      messages: [getInitialMessage('chart')],
       currentConversationId: generateId(),
       currentChartState: null,
       conversationContext: null,
@@ -257,33 +378,223 @@ export const useChatStore = create<ChatStore>()(
       historyConversationId: null,
       backendConversationId: null, // Track backend conversation ID for updates
       activeChatMode: 'chart',
-      parkedThreads: { chart: null, template: null },
+      activeThreadKey: 'chart:__empty__',
+      threadMap: {},
       selectedModel: 'deepseek',
       setSelectedModel: (model) => set({ selectedModel: model }),
       includeImages: false,
       setIncludeImages: (include) => set({ includeImages: include }),
 
+      syncChatThread: (mode, entityId) => {
+        if (isSyncingThread) return;
+        isSyncingThread = true;
+        try {
+          const state = get();
+          const resolvedDraftId =
+            mode === 'template'
+              ? (entityId !== undefined ? entityId : useTemplateWorkspaceStore.getState().activeDraftId)
+              : null;
+          const targetKey =
+            mode === 'template'
+              ? resolveTemplateThreadKey(resolvedDraftId)
+              : (entityId || resolveChartEntityThreadKey());
+
+          const liveSnap = buildLiveChartSnapshotForWorkspace(mode);
+          const liveBackendId = resolveLiveBackendIdForWorkspace(mode);
+
+          if (state.activeChatMode === mode && state.activeThreadKey === targetKey) {
+            const patch: Partial<ChatStore> = {};
+            if (state.backendConversationId !== liveBackendId) {
+              patch.backendConversationId = liveBackendId;
+            }
+            if ((state.currentChartState === null) !== (liveSnap === null)) {
+              patch.currentChartState = liveSnap;
+            }
+            if (Object.keys(patch).length > 0) {
+              set(patch);
+            }
+            return;
+          }
+
+          const nextMap: Record<string, ChatThreadSlice> = { ...(state.threadMap || {}) };
+          const outgoingKey = state.activeThreadKey || `${state.activeChatMode}:__empty__`;
+          const isOutgoingEmptySlot = outgoingKey.endsWith(':__empty__');
+
+          if (!isOutgoingEmptySlot || !isTrivialThread(state.messages)) {
+            nextMap[outgoingKey] = {
+              messages: state.messages,
+              currentConversationId: state.currentConversationId,
+              currentChartState: state.currentChartState,
+              conversationContext: state.conversationContext,
+              historyConversationId: state.historyConversationId,
+              backendConversationId: state.backendConversationId,
+            };
+          } else {
+            delete nextMap[outgoingKey];
+          }
+
+          const incoming = nextMap[targetKey]
+            ? { ...nextMap[targetKey] }
+            : createInitialThreadSlice(mode);
+          delete nextMap[targetKey];
+
+          incoming.currentChartState = liveSnap;
+          incoming.backendConversationId = liveBackendId;
+
+          set({
+            activeChatMode: mode,
+            activeThreadKey: targetKey,
+            threadMap: nextMap,
+            ...incoming,
+          });
+        } finally {
+          isSyncingThread = false;
+        }
+      },
+
       syncChatThreadForMode: (mode) => {
+        get().syncChatThread(mode);
+      },
+
+      rekeyActiveThread: (mode, entityId) => {
         const state = get();
-        if (state.activeChatMode === mode) return;
-        const outgoingMode = state.activeChatMode;
-        const outgoingSlice: ChatThreadSlice = {
-          messages: state.messages,
-          currentConversationId: state.currentConversationId,
-          currentChartState: state.currentChartState,
-          conversationContext: state.conversationContext,
-          historyConversationId: state.historyConversationId,
-          backendConversationId: state.backendConversationId,
-        };
-        const incomingSlice = state.parkedThreads[mode] || createInitialThreadSlice();
+        const newKey =
+          mode === 'template'
+            ? resolveTemplateThreadKey(entityId)
+            : (entityId || resolveChartEntityThreadKey());
+        const nextMap: Record<string, ChatThreadSlice> = { ...(state.threadMap || {}) };
+        delete nextMap[newKey];
+        if (state.activeThreadKey && state.activeThreadKey !== newKey) {
+          delete nextMap[state.activeThreadKey];
+        }
         set({
           activeChatMode: mode,
-          parkedThreads: {
-            ...state.parkedThreads,
-            [outgoingMode]: outgoingSlice,
-            [mode]: null,
-          },
-          ...incomingSlice,
+          activeThreadKey: newKey,
+          threadMap: nextMap,
+        });
+      },
+
+      loadConversationThread: (mode, entityId, payload) => {
+        if (isSyncingThread) return;
+        isSyncingThread = true;
+        try {
+          if (currentRequestController) {
+            try { currentRequestController.abort(); } catch {}
+            currentRequestController = null;
+          }
+          const state = get();
+          const targetKey =
+            mode === 'template'
+              ? resolveTemplateThreadKey(entityId)
+              : (entityId || resolveChartEntityThreadKey());
+
+          const nextMap: Record<string, ChatThreadSlice> = { ...(state.threadMap || {}) };
+          const outgoingKey = state.activeThreadKey || `${state.activeChatMode}:__empty__`;
+          if (outgoingKey !== targetKey) {
+            const isOutgoingEmptySlot = outgoingKey.endsWith(':__empty__');
+            if (!isOutgoingEmptySlot || !isTrivialThread(state.messages)) {
+              nextMap[outgoingKey] = {
+                messages: state.messages,
+                currentConversationId: state.currentConversationId,
+                currentChartState: state.currentChartState,
+                conversationContext: state.conversationContext,
+                historyConversationId: state.historyConversationId,
+                backendConversationId: state.backendConversationId,
+              };
+            } else {
+              delete nextMap[outgoingKey];
+            }
+          }
+          delete nextMap[targetKey];
+
+          set({
+            activeChatMode: mode,
+            activeThreadKey: targetKey,
+            threadMap: nextMap,
+            messages: payload.messages && payload.messages.length > 0 ? payload.messages : [getInitialMessage(mode)],
+            currentConversationId: payload.conversationId,
+            backendConversationId: payload.backendConversationId,
+            historyConversationId: payload.conversationId,
+            currentChartState: payload.chartSnapshot,
+            conversationContext: null,
+            isProcessing: false,
+          });
+        } finally {
+          isSyncingThread = false;
+        }
+      },
+
+      deleteTemplateDraftThread: (draftId) => {
+        if (!draftId) return;
+        const targetKey = resolveTemplateThreadKey(draftId);
+        const state = get();
+        const nextMap: Record<string, ChatThreadSlice> = { ...(state.threadMap || {}) };
+        delete nextMap[targetKey];
+
+        if (state.activeThreadKey === targetKey) {
+          if (currentRequestController) {
+            try { currentRequestController.abort(); } catch {}
+            currentRequestController = null;
+          }
+          set({
+            threadMap: nextMap,
+            activeChatMode: 'template',
+            activeThreadKey: 'template:__empty__',
+            ...createInitialThreadSlice('template'),
+            isProcessing: false,
+          });
+        } else {
+          set({ threadMap: nextMap });
+        }
+      },
+
+      clearThreadsForMode: (mode) => {
+        const state = get();
+        const prefix = `${mode}:`;
+        const nextMap: Record<string, ChatThreadSlice> = {};
+        for (const [key, slice] of Object.entries(state.threadMap || {})) {
+          if (!key.startsWith(prefix)) {
+            nextMap[key] = slice;
+          }
+        }
+
+        if (state.activeChatMode === mode) {
+          if (currentRequestController) {
+            try { currentRequestController.abort(); } catch {}
+            currentRequestController = null;
+          }
+          set({
+            threadMap: nextMap,
+            activeChatMode: mode,
+            activeThreadKey: `${mode}:__empty__`,
+            ...createInitialThreadSlice(mode),
+            isProcessing: false,
+          });
+        } else {
+          set({ threadMap: nextMap });
+        }
+      },
+
+      reconcileAfterHydration: (mode, entityId) => {
+        const resolvedDraftId =
+          mode === 'template'
+            ? (entityId !== undefined ? entityId : useTemplateWorkspaceStore.getState().activeDraftId)
+            : null;
+        const targetKey =
+          mode === 'template'
+            ? resolveTemplateThreadKey(resolvedDraftId)
+            : (entityId || resolveChartEntityThreadKey());
+        const liveSnap = buildLiveChartSnapshotForWorkspace(mode);
+        const liveBackendId = resolveLiveBackendIdForWorkspace(mode);
+
+        const state = get();
+        if (state.activeChatMode !== mode || state.activeThreadKey !== targetKey) {
+          get().syncChatThread(mode, mode === 'template' ? resolvedDraftId : targetKey);
+        }
+        set({
+          currentChartState: liveSnap,
+          backendConversationId: liveBackendId,
+          isProcessing: false,
         });
       },
 
@@ -308,7 +619,8 @@ export const useChatStore = create<ChatStore>()(
           } catch { }
           currentRequestController = null;
         }
-        set({ messages: [getInitialMessage()], isProcessing: false });
+        const mode = get().activeChatMode;
+        set({ messages: [getInitialMessage(mode)], isProcessing: false });
       },
 
       startNewConversation: (keepChartData?: boolean) => {
@@ -319,18 +631,20 @@ export const useChatStore = create<ChatStore>()(
           currentRequestController = null;
         }
 
+        const currentMode: 'chart' | 'template' =
+          useTemplateStore.getState().editorMode === 'template' ? 'template' : 'chart';
+
         set({
-          messages: [getInitialMessage()],
+          activeChatMode: currentMode,
+          activeThreadKey: `${currentMode}:__empty__`,
+          messages: [getInitialMessage(currentMode)],
           currentConversationId: generateId(),
           currentChartState: null,
           conversationContext: null,
           historyConversationId: null,
-          backendConversationId: null, // Clear backend ID for new conversation
+          backendConversationId: null,
           isProcessing: false
         });
-
-        // Clear snapshot ID so new conversation doesn't inherit old chart's snapshot
-        useChartStore.getState().setCurrentSnapshotId(null);
 
         // Close any open galleries so new conversation starts on a clean canvas
         try {
@@ -346,20 +660,27 @@ export const useChatStore = create<ChatStore>()(
 
         // Only reset active workspace if not explicitly told to keep data
         if (!keepChartData) {
-          const tplMode = useTemplateStore.getState().editorMode;
-          if (tplMode === 'template') {
+          if (currentMode === 'template') {
             useTemplateWorkspaceStore.getState().clearActiveDraft();
             try {
               useFormatGalleryStore.getState().clearSelection();
             } catch {}
-            useTemplateStore.getState().clearAllTemplateState();
+            useTemplateStore.getState().clearAllTemplateState({ switchToChartMode: false });
+            useChartStore.getState().setCurrentSnapshotId(null);
           } else {
             useChartStore.getState().resetStandaloneWorkspace();
           }
         }
 
-        // Always hide JSON (welcome screen shown)
-        useChartStore.getState().setHasJSON(false);
+        // Only hide JSON when the active workspace is actually empty
+        const liveChart = useChartStore.getState();
+        const activeWorkspaceIsEmpty =
+          currentMode === 'template'
+            ? !useTemplateWorkspaceStore.getState().activeDraftId
+            : !(liveChart.chartData?.datasets?.length > 0 && liveChart.hasJSON);
+        if (activeWorkspaceIsEmpty) {
+          useChartStore.getState().setHasJSON(false);
+        }
 
         // Clear undo history for fresh start
         try {
@@ -398,20 +719,22 @@ export const useChatStore = create<ChatStore>()(
       },
 
       continueConversation: async (input: string) => {
-        const { currentChartState, currentConversationId, messages, selectedModel } = get();
-        const originalMessages = messages;
+        // Strict mode isolation: align active thread with editorMode BEFORE reading or appending messages
+        const targetMode: 'chart' | 'template' =
+          useTemplateStore.getState().editorMode === 'template' ? 'template' : 'chart';
+        get().syncChatThread(targetMode);
+
+        const { currentConversationId, messages, selectedModel } = get();
 
         const userMsg: ChatMessage = {
           role: 'user',
           content: input,
           timestamp: Date.now()
         };
-        // Build the full conversation manually
         const messagesWithUser = [...messages, userMsg];
         set({ messages: messagesWithUser, isProcessing: true });
 
         // Build compact history (last 5, no snapshots, truncate long messages)
-        // Exclude initial assistant greeting placeholders and failed error turns so the model gets clean history
         const compactHistory = messages
           .filter(m => !isGreetingOrErrorMessage(m))
           .slice(-5)
@@ -433,81 +756,35 @@ export const useChatStore = create<ChatStore>()(
           try { controller.abort(); } catch { }
         }, REQUEST_TIMEOUT_MS);
 
-        // Build final input string by appending format structure if in format mode
+        // Build final input string — only inject format structure when actively in Template Mode
         let finalInput = input;
-        let formatStructureData: any = null; // Will be added to request body
+        let formatStructureData: any = null;
         const templateStore = useTemplateStore.getState();
-
-        // Check if user has explicit format intent in prompt even if in chart mode
-        const formatIntentRegex = /\b(infographic|format\s+layout|social\s+(post|card)|presentation\s+slide|poster\s+layout|story\s+card|banner\s+layout)\b/i;
-        const hasFormatIntent = formatIntentRegex.test(input || '');
         const galleryStore = useFormatGalleryStore.getState();
 
-        if (
-          templateStore.generateMode === 'format' ||
-          templateStore.generateMode === 'template' ||
-          Boolean(galleryStore.selectedFormatId) ||
-          (templateStore.generateMode === 'chart' && hasFormatIntent)
-        ) {
-          if (templateStore.generateMode !== 'format') {
-            // Auto-promote to format mode so UI and response handler process formatContent
-            templateStore.setGenerateMode('format');
-          }
+        if (targetMode === 'template') {
           try {
             if (galleryStore.selectedFormatId) {
               const format = galleryStore.selectedFormatSnapshot ||
-                             galleryStore.formats.find((f: any) => f.id === galleryStore.selectedFormatId) || 
+                             galleryStore.formats.find((f: any) => f.id === galleryStore.selectedFormatId) ||
                              galleryStore.userFormats.find((f: any) => f.id === galleryStore.selectedFormatId);
               if (format) {
-                // Extract full format skeleton structure for the AI
                 const zoneNotes = galleryStore.formatZoneNotes[format.id] || {};
                 const formatStructure = extractFormatStructure(format, zoneNotes);
                 formatStructureData = formatStructure;
-
-                // Provide a clean context hint about the active format
                 finalInput += `\n[Format Context: "${formatStructure.formatName}" (${formatStructure.dimensions.aspect}, theme: ${formatStructure.theme.mood})]`;
               }
             } else {
-              // User is in format mode without selecting a specific layout yet (wants AI content bank for gallery)
               formatStructureData = { isGenericFormat: true };
             }
           } catch (e) {
             console.warn('Could not inject format structure:', e);
           }
-        } else {
-          // Standard Chart Mode generation: never wipe Template Workspace drafts!
-          // Only ensure generateMode stays 'chart'.
         }
 
-        // Build currentChartState from the LIVE chart store, not the stale chat store snapshot.
-        // This ensures manual editor changes (e.g., user switched chart type from bar to line)
-        // are reflected in what gets sent to the AI, while stripping oversized data: URI backgrounds/watermarks.
-        const rawLiveConfig = useChartStore.getState().chartConfig as any;
-        const sanitizedLiveConfig = rawLiveConfig
-          ? {
-              ...rawLiveConfig,
-              ...(rawLiveConfig.background?.imageUrl?.startsWith?.('data:')
-                ? { background: { ...rawLiveConfig.background, imageUrl: null } }
-                : {}),
-              ...(rawLiveConfig.watermark?.imageUrl?.startsWith?.('data:')
-                ? { watermark: { ...rawLiveConfig.watermark, imageUrl: null } }
-                : {}),
-            }
-          : rawLiveConfig;
-        const liveChartState = currentChartState ? {
-          chartType: useChartStore.getState().chartType,
-          chartData: useChartStore.getState().chartData,
-          chartConfig: sanitizedLiveConfig,
-        } : null;
-
-        // Determine if this is template/format mode (2 credits) or standard chart mode (1 credit)
-        const isTemplate =
-          templateStore.editorMode === 'template' ||
-          templateStore.generateMode === 'template' ||
-          templateStore.generateMode === 'format' ||
-          Boolean(formatStructureData) ||
-          Boolean(templateStore.currentTemplate);
-        const mode = isTemplate ? 'template' : 'chart';
+        // Build liveChartState strictly from the ACTIVE workspace (never from stale cross-mode state)
+        const liveChartState = buildLiveChartSnapshotForWorkspace(targetMode);
+        const mode = targetMode;
 
         const requestBody: any = {
           input: finalInput,
@@ -565,6 +842,7 @@ export const useChatStore = create<ChatStore>()(
           // Discard obsolete response if user navigated, switched chats, or started a new conversation
           if (get().currentConversationId !== currentConversationId) {
             console.log('[chat-store] Conversation changed during API request; discarding obsolete response.');
+            set({ isProcessing: false });
             return;
           }
           console.log('Frontend - Received result:', {
@@ -732,39 +1010,30 @@ export const useChatStore = create<ChatStore>()(
             searchSources: result._metadata?.searchSources || null
           };
 
-          // Determine target workspace BEFORE switching modes or committing chat state
-          // so performEditorModeChange -> syncChatThreadForMode never parks away the brand-new reply!
-          const isTemplateResponse =
-            templateStore.generateMode === 'format' ||
-            templateStore.generateMode === 'template' ||
-            Boolean(formatStructureData);
-          const targetEditorMode: 'template' | 'chart' = isTemplateResponse ? 'template' : 'chart';
+          // Target workspace is strictly locked to the mode the prompt was sent in
+          const isTemplateResponse = targetMode === 'template';
+          const liveMsgsBeforeCommit = get().messages;
+          const updatedMessages = liveMsgsBeforeCommit.includes(userMsg)
+            ? [...liveMsgsBeforeCommit, assistantMsg]
+            : [...liveMsgsBeforeCommit, userMsg, assistantMsg];
 
-          // Capture current outgoing messages BEFORE any mode switch
-          const preSwitchLiveMsgs = get().messages;
-          const updatedMessages = preSwitchLiveMsgs.includes(userMsg)
-            ? [...preSwitchLiveMsgs, assistantMsg]
-            : [...preSwitchLiveMsgs, userMsg, assistantMsg];
-
-          // Switch mode FIRST if needed so thread sync completes before we commit the new reply & chart
-          if (templateStore.editorMode !== targetEditorMode) {
-            templateStore.performEditorModeChange(targetEditorMode);
-          }
-
-          // Commit the assistant message & chart snapshot into the active target thread
-          set({
-            messages: updatedMessages,
-            currentChartState: assistantMsg.chartSnapshot,
-            isProcessing: false
-          });
-
-          // Update chart store using fresh state AFTER any mode switch
+          // Commit chart/draft and chat thread atomically under re-entrancy guard
+          isCommittingAiResponse = true;
+          try {
           if (assistantMsg.chartSnapshot) {
+            // Ensure active workspace matches targetMode (never write Template data into Chart Mode or vice versa)
+            const preCommitChart = useChartStore.getState();
+            if (isTemplateResponse && preCommitChart.activeWorkspace !== 'template') {
+              preCommitChart.enterTemplateWorkspace(null, null, null, null);
+            } else if (!isTemplateResponse && preCommitChart.activeWorkspace !== 'chart') {
+              preCommitChart.exitTemplateWorkspace();
+            }
+
             const chartStore = useChartStore.getState();
             const currentConfig = chartStore.chartConfig;
 
             // Preserve manual dimensions if set in the previous state config (e.g. 1:1, 16:9 selected initially)
-            if (currentConfig && (currentConfig.manualDimensions || !currentConfig.responsive)) {
+            if (!isTemplateResponse && currentConfig && (currentConfig.manualDimensions || !currentConfig.responsive)) {
               if (currentConfig.width && currentConfig.height) {
                 assistantMsg.chartSnapshot.chartConfig = {
                   ...(assistantMsg.chartSnapshot.chartConfig || {}),
@@ -810,15 +1079,14 @@ export const useChatStore = create<ChatStore>()(
               const fallbackGrounding = isModifyAction ? chartStore.chartData?.grounding : undefined;
               const resolvedGrounding = incomingGrounding || fallbackGrounding;
 
-              // On AI modification, reconcile incoming labels against outgoing pointIds
-              // so stable `id("...")` bindings survive AI updates.
               let nextDatasets = reconciledChartData.datasets;
               if (!isModifyAction && Array.isArray(nextDatasets) && nextDatasets.length > 0) {
                 const defaultImgCfg = getDefaultImageConfig(finalChartType);
+                const newLocalThreadId = !isTemplateResponse ? `lt-${generateId()}` : undefined;
                 nextDatasets = nextDatasets.map((ds: any) => {
                   if (!ds || typeof ds !== 'object') return ds;
                   const dataLen = Array.isArray(ds.data) ? ds.data.length : 0;
-                  if (dataLen === 0) return ds;
+                  if (dataLen === 0) return newLocalThreadId ? { ...ds, localThreadId: newLocalThreadId } : ds;
                   const existing = Array.isArray(ds.pointImageConfig) ? ds.pointImageConfig : [];
                   const normalizedCfg = Array.from({ length: dataLen }, (_, i) => {
                     const entry = existing[i];
@@ -834,7 +1102,11 @@ export const useChatStore = create<ChatStore>()(
                       imageFit: entry.imageFit || defaultImgCfg.imageFit,
                     };
                   });
-                  return { ...ds, pointImageConfig: normalizedCfg };
+                  return {
+                    ...ds,
+                    pointImageConfig: normalizedCfg,
+                    ...(newLocalThreadId ? { localThreadId: newLocalThreadId } : {}),
+                  };
                 });
               } else if (isModifyAction && Array.isArray(nextDatasets) && nextDatasets.length > 0) {
                 const outgoingDatasets =
@@ -877,6 +1149,7 @@ export const useChatStore = create<ChatStore>()(
                   return {
                     ...inDs,
                     pointIds: reconciled.pointIds,
+                    ...(prevDs.localThreadId ? { localThreadId: prevDs.localThreadId } : {}),
                   };
                 });
               }
@@ -889,12 +1162,11 @@ export const useChatStore = create<ChatStore>()(
               assistantMsg.chartSnapshot.chartData = reconciledChartData;
             }
 
-            // Route AI response into isolated Template Workspace vs Chart Workspace
+            // Route AI response strictly into the target workspace
             if (isTemplateResponse) {
               try {
                 const formatStore = useFormatGalleryStore.getState();
 
-                // Build content package from AI resource bundle or fallback extraction
                 let contentPackage: any = null;
                 if (result.formatContent && result.chartData) {
                   const prevCustomZones = result.action === 'modify' ? formatStore.contentPackage?.customZones : undefined;
@@ -934,7 +1206,6 @@ export const useChatStore = create<ChatStore>()(
                 const isDesktopOrTabletView = typeof window !== 'undefined' ? window.innerWidth >= 768 : true;
 
                 if (result.action === 'modify' && activeDraft) {
-                  // Update active draft in Template Workspace
                   chartStore.setFullChart({
                     ...assistantMsg.chartSnapshot,
                     replaceMode: true,
@@ -947,10 +1218,14 @@ export const useChatStore = create<ChatStore>()(
                     formatStore.setContentPackage(contentPackage);
                   }
                   tplWorkspace.flushLiveCanvasToActiveDraft();
+                  set({
+                    messages: updatedMessages,
+                    currentChartState: assistantMsg.chartSnapshot,
+                    isProcessing: false,
+                  });
                 } else {
-                  // Create a new mapped Template Draft (never touching Chart Mode!)
-                  templateStore.setGenerateMode('format');
                   let draftCreatedOk = false;
+                  let createdDraftId: string | null = null;
 
                   if (fallbackFormatId) {
                     const created = tplWorkspace.createDraft({
@@ -962,9 +1237,11 @@ export const useChatStore = create<ChatStore>()(
                       formatId: fallbackFormatId,
                       contentPackage,
                       replaceDraftId: tplWorkspace.drafts.length >= 8 ? tplWorkspace.drafts[tplWorkspace.drafts.length - 1]?.id : null,
+                      bindActiveChatThread: true,
                     });
                     draftCreatedOk = created.ok;
                     if (created.ok) {
+                      createdDraftId = created.draft.id;
                       if (formatStore.selectedFormatId) {
                         formatStore.closeGallery();
                       } else if (isDesktopOrTabletView) {
@@ -973,8 +1250,10 @@ export const useChatStore = create<ChatStore>()(
                     }
                   }
 
-                  // Safety fallback: NEVER drop a generated chart if draft creation failed or no format existed
                   if (!draftCreatedOk) {
+                    if (useChartStore.getState().activeWorkspace !== 'template') {
+                      useChartStore.getState().enterTemplateWorkspace(null, null, null, null);
+                    }
                     if (contentPackage) {
                       formatStore.setContentPackage(contentPackage);
                     }
@@ -985,20 +1264,37 @@ export const useChatStore = create<ChatStore>()(
                     });
                     useChartStore.getState().setHasJSON(true);
                   }
+
+                  set({
+                    messages: updatedMessages,
+                    currentChartState: assistantMsg.chartSnapshot,
+                    backendConversationId: null,
+                    historyConversationId: null,
+                    isProcessing: false,
+                  });
+                  if (createdDraftId) {
+                    get().rekeyActiveThread('template', createdDraftId);
+                  }
                 }
               } catch (e) {
                 console.warn('Could not update template workspace from AI:', e);
-                // Safety fallback: preserve chart in live store so user work is never lost
+                if (useChartStore.getState().activeWorkspace !== 'template') {
+                  useChartStore.getState().enterTemplateWorkspace(null, null, null, null);
+                }
                 useChartStore.getState().setFullChart({
                   ...assistantMsg.chartSnapshot,
                   replaceMode: true,
                   name: aiTitle,
                 });
                 useChartStore.getState().setHasJSON(true);
+                set({
+                  messages: updatedMessages,
+                  currentChartState: assistantMsg.chartSnapshot,
+                  isProcessing: false,
+                });
               }
             } else {
-              // Chart Mode AI response: guarantee activeWorkspace is 'chart' BEFORE writing
-              // so no stale parkedStandaloneWorkspace can ever overwrite the new chart
+              // Chart Mode AI response
               if (useChartStore.getState().activeWorkspace !== 'chart') {
                 useChartStore.getState().exitTemplateWorkspace();
               }
@@ -1012,7 +1308,6 @@ export const useChatStore = create<ChatStore>()(
               });
               liveChartStore.setHasJSON(true);
 
-              // Safety guarantee: verify the datasets actually landed in the live store
               if (
                 (useChartStore.getState().chartData?.datasets?.length ?? 0) === 0 &&
                 (assistantMsg.chartSnapshot.chartData?.datasets?.length ?? 0) > 0
@@ -1040,12 +1335,21 @@ export const useChatStore = create<ChatStore>()(
               } catch (e) {}
 
               if (result.action === 'create') {
-                set({ backendConversationId: null });
                 useChartStore.getState().setCurrentSnapshotId(null);
               }
 
+              set({
+                messages: updatedMessages,
+                currentChartState: assistantMsg.chartSnapshot,
+                ...(result.action === 'create'
+                  ? { backendConversationId: null, historyConversationId: null }
+                  : {}),
+                isProcessing: false,
+              });
+              get().rekeyActiveThread('chart', resolveChartEntityThreadKey());
+
               const isDesktopOrTablet = typeof window !== 'undefined' ? window.innerWidth >= 768 : true;
-              if (isDesktopOrTablet && result.action === 'create' && templateStore.generateMode === 'chart') {
+              if (isDesktopOrTablet && result.action === 'create') {
                 try {
                   const styleStore = useChartStyleStore.getState();
                   const userPrompt = (input || "").toLowerCase();
@@ -1069,6 +1373,14 @@ export const useChatStore = create<ChatStore>()(
                 console.warn('Could not clear temporal history:', e);
               }
             }
+          } else {
+            set({
+              messages: updatedMessages,
+              isProcessing: false,
+            });
+          }
+          } finally {
+            isCommittingAiResponse = false;
           }
 
           // DO NOT save to localStorage history automatically
@@ -1182,23 +1494,27 @@ export const useChatStore = create<ChatStore>()(
       })(),
       // Use expiring storage - auto-updates timestamp on save, expires after 12 hours
       storage: typeof window !== 'undefined' ? createExpiringStorage('chat-store') : undefined,
-      version: 2, // Increment version for undo functionality
+      version: 3,
       migrate: (persistedState: any, version: number) => {
-        return persistedState;
-      },
-      onRehydrateStorage: () => (state, error) => {
-        if (!error && state && typeof window !== 'undefined') {
-          // Reconcile persisted backendConversationId against the active chart entity once chart store has datasets
-          const chartState = useChartStore.getState();
-          if (chartState.chartData?.datasets?.length > 0) {
-            const activeSourceId = chartState.chartMode === 'single'
-              ? (chartState.chartData.datasets[chartState.activeDatasetIndex]?.sourceId || null)
-              : (chartState.groups.find(g => g.id === chartState.activeGroupId)?.sourceId || null);
-            if (state.backendConversationId !== activeSourceId) {
-              useChatStore.setState({ backendConversationId: activeSourceId });
-            }
+        if (!persistedState || typeof persistedState !== 'object') return persistedState;
+        if (version < 3) {
+          const nextThreadMap: Record<string, ChatThreadSlice> = { ...(persistedState.threadMap || {}) };
+          if (persistedState.parkedThreads?.chart) {
+            nextThreadMap['chart:__empty__'] = persistedState.parkedThreads.chart;
           }
+          if (persistedState.parkedThreads?.template) {
+            nextThreadMap['template:__empty__'] = persistedState.parkedThreads.template;
+          }
+          const activeMode: 'chart' | 'template' = persistedState.activeChatMode === 'template' ? 'template' : 'chart';
+          const { parkedThreads: _legacy, ...rest } = persistedState;
+          return {
+            ...rest,
+            activeChatMode: activeMode,
+            activeThreadKey: persistedState.activeThreadKey || `${activeMode}:__empty__`,
+            threadMap: nextThreadMap,
+          };
         }
+        return persistedState;
       },
       partialize: (state) => ({
         messages: state.messages,
@@ -1210,7 +1526,8 @@ export const useChatStore = create<ChatStore>()(
         historyConversationId: state.historyConversationId,
         backendConversationId: state.backendConversationId,
         activeChatMode: state.activeChatMode,
-        parkedThreads: state.parkedThreads,
+        activeThreadKey: state.activeThreadKey,
+        threadMap: state.threadMap,
         selectedModel: state.selectedModel,
         includeImages: state.includeImages
       }),
@@ -1218,10 +1535,10 @@ export const useChatStore = create<ChatStore>()(
   )
 );
 
-// Synchronously keep backendConversationId locked to the active chart entity's sourceId ONLY in Chart Mode.
+// Keep active chat thread & backendConversationId locked to the active Chart Mode entity
 if (typeof window !== 'undefined') {
   useChartStore.subscribe((state, prevState) => {
-    if (state.activeWorkspace !== 'chart') return;
+    if (state.activeWorkspace !== 'chart' || isCommittingAiResponse || isSyncingThread) return;
 
     const activeChanged =
       state.activeWorkspace !== prevState.activeWorkspace ||
@@ -1229,25 +1546,17 @@ if (typeof window !== 'undefined') {
       state.activeDatasetIndex !== prevState.activeDatasetIndex ||
       state.activeGroupId !== prevState.activeGroupId ||
       state.chartData.datasets !== prevState.chartData.datasets ||
-      state.groups !== prevState.groups;
+      state.groups !== prevState.groups ||
+      state.hasJSON !== prevState.hasJSON;
 
     if (!activeChanged) return;
 
-    let nextSourceId: string | null = null;
-    if (state.chartMode === 'single') {
-      const activeDs = state.chartData.datasets[state.activeDatasetIndex];
-      nextSourceId = activeDs?.sourceId || null;
-    } else {
-      const activeGroup = state.groups.find(g => g.id === state.activeGroupId);
-      nextSourceId = activeGroup?.sourceId || null;
-    }
-
-    if (useChatStore.getState().backendConversationId !== nextSourceId) {
-      useChatStore.setState({ backendConversationId: nextSourceId });
-    }
+    if (useTemplateStore.getState().editorMode !== 'chart') return;
+    useChatStore.getState().syncChatThread('chart', resolveChartEntityThreadKey(state));
   });
 
   useTemplateWorkspaceStore.subscribe((state, prevState) => {
+    if (isCommittingAiResponse || isSyncingThread) return;
     if (useTemplateStore.getState().editorMode !== 'template') return;
     if (
       state.activeDraftId === prevState.activeDraftId &&

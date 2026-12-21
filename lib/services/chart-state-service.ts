@@ -229,7 +229,7 @@ export class ChartStateService {
                 // Ensure the dataset owns its labels so they aren't lost
                 sliceLabels: ds.sliceLabels && ds.sliceLabels.length > 0 
                     ? ds.sliceLabels 
-                    : (chartData.labels ? [...chartData.labels] : []),
+                    : (chartData?.labels ? [...chartData.labels] : []),
                 // Ensure stable pointIds exist for every data point
                 pointIds: dataLen > 0
                     ? ensurePointIds(ds.pointIds, dataLen, conversationId || id || ds.sourceId || `ds_${dsIdx}`, true)
@@ -345,9 +345,9 @@ export class ChartStateService {
         
         // Since the new dataset becomes the active dataset, the shared labels 
         // must match the incoming dataset's labels.
-        const finalLabels = chartData.labels && chartData.labels.length > 0 
+        const finalLabels = chartData?.labels && chartData.labels.length > 0 
             ? chartData.labels 
-            : state.chartData.labels;
+            : (state.chartData?.labels || []);
 
         const processedChartData = {
             ...(isAppending ? state.chartData : chartData),

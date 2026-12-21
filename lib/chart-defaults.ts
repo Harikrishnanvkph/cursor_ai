@@ -168,6 +168,7 @@ export type ExtendedChartDataset<T extends keyof ChartTypeRegistry = keyof Chart
     sourceTitle?: string // Title of the conversation/chart this dataset originated from
     sourceId?: string // ID of the conversation/chart this dataset originated from
     sourceSnapshotId?: string // Snapshot ID of the conversation/chart this dataset originated from
+    localThreadId?: string // Stable local chat thread key for unsaved Chart Mode datasets
 }
 
 // Define the chart data type with our extended dataset

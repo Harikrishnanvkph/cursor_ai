@@ -73,6 +73,7 @@ export interface CreateTemplateDraftInput {
   cloudConversationId?: string | null
   cloudSnapshotId?: string | null
   replaceDraftId?: string | null
+  bindActiveChatThread?: boolean
 }
 
 export type CreateDraftResult =
@@ -107,7 +108,8 @@ interface TemplateWorkspaceStore {
     input: CreateTemplateDraftInput & { cloudConversationId: string }
   ) => TemplateDraft | null
   flushLiveCanvasToActiveDraft: () => void
-  mountActiveDraftToLiveCanvas: () => void
+  mountActiveDraftToLiveCanvas: (options?: { preservePreselectedFormat?: boolean }) => void
+  detachActiveDraft: () => void
   clearActiveDraft: () => void
   clearAllDrafts: () => void
   reconcileWorkspaceOnHydration: () => void
@@ -124,6 +126,10 @@ function generateDraftId(): string {
 
 function getTemplateStoreLazy() {
   return require("@/lib/template-store").useTemplateStore
+}
+
+function getChatStoreLazy() {
+  return require("@/lib/chat-store").useChatStore
 }
 
 function resolveCatalogFormat(formatId: string | null | undefined): FormatBlueprintRow | null {
@@ -393,10 +399,18 @@ export const useTemplateWorkspaceStore = create<TemplateWorkspaceStore>()(
           activeDraftId: newDraft.id,
         })
 
-        // Mount onto live canvas if currently in template mode (or leave ready for mount)
-        if (getTemplateStoreLazy().getState().editorMode === "template") {
-          get().mountActiveDraftToLiveCanvas()
+        // Mount onto live canvas and keep chat thread bound cleanly
+        const inTemplateMode = getTemplateStoreLazy().getState().editorMode === "template"
+        if (inTemplateMode) {
+          get().mountActiveDraftToLiveCanvas({ preservePreselectedFormat: false })
         }
+        try {
+          if (input.bindActiveChatThread) {
+            getChatStoreLazy().getState().rekeyActiveThread?.("template", newDraft.id)
+          } else if (inTemplateMode) {
+            getChatStoreLazy().getState().syncChatThread?.("template", newDraft.id)
+          }
+        } catch {}
 
         return { ok: true, draft: newDraft }
       },
@@ -495,7 +509,10 @@ export const useTemplateWorkspaceStore = create<TemplateWorkspaceStore>()(
 
         set({ activeDraftId: draftId })
         if (getTemplateStoreLazy().getState().editorMode === "template") {
-          get().mountActiveDraftToLiveCanvas()
+          get().mountActiveDraftToLiveCanvas({ preservePreselectedFormat: false })
+          try {
+            getChatStoreLazy().getState().syncChatThread?.("template", draftId)
+          } catch {}
         }
       },
 
@@ -549,8 +566,15 @@ export const useTemplateWorkspaceStore = create<TemplateWorkspaceStore>()(
           activeDraftId: nextActiveId,
         })
 
+        try {
+          getChatStoreLazy().getState().deleteTemplateDraftThread?.(draftId)
+        } catch {}
+
         if (wasActive && getTemplateStoreLazy().getState().editorMode === "template") {
-          get().mountActiveDraftToLiveCanvas()
+          get().mountActiveDraftToLiveCanvas({ preservePreselectedFormat: false })
+          try {
+            getChatStoreLazy().getState().syncChatThread?.("template", nextActiveId)
+          } catch {}
         }
       },
 
@@ -877,7 +901,7 @@ export const useTemplateWorkspaceStore = create<TemplateWorkspaceStore>()(
         })
       },
 
-      mountActiveDraftToLiveCanvas: () => {
+      mountActiveDraftToLiveCanvas: (options) => {
         isMountingDraft = true
         try {
           const state = get()
@@ -887,14 +911,20 @@ export const useTemplateWorkspaceStore = create<TemplateWorkspaceStore>()(
 
           const chartStore = useChartStore.getState()
           const decoStore = useDecorationStore.getState()
+          const fmtStore = useFormatGalleryStore.getState()
 
           if (!active) {
-            // Empty Template Mode (shows TemplateWelcomeScreen)
+            // Empty Template Mode (shows TemplateWelcomeScreen / empty Template composer)
             chartStore.enterTemplateWorkspace(null, null, null, null)
+            const keepPreselected = Boolean(
+              options?.preservePreselectedFormat &&
+                fmtStore.selectedFormatId &&
+                !fmtStore.contentPackage
+            )
             useFormatGalleryStore.setState({
-              selectedFormatId: null,
-              selectedChartType: null,
-              selectedFormatSnapshot: null,
+              selectedFormatId: keepPreselected ? fmtStore.selectedFormatId : null,
+              selectedChartType: keepPreselected ? fmtStore.selectedChartType : null,
+              selectedFormatSnapshot: keepPreselected ? fmtStore.selectedFormatSnapshot : null,
               contentPackage: null,
               originalContentPackage: null,
               contentEdited: false,
@@ -958,6 +988,20 @@ export const useTemplateWorkspaceStore = create<TemplateWorkspaceStore>()(
         }
       },
 
+      detachActiveDraft: () => {
+        const state = get()
+        if (state.activeDraftId) {
+          get().flushLiveCanvasToActiveDraft()
+        }
+        set({ activeDraftId: null })
+        if (getTemplateStoreLazy().getState().editorMode === "template") {
+          get().mountActiveDraftToLiveCanvas({ preservePreselectedFormat: false })
+          try {
+            getChatStoreLazy().getState().syncChatThread?.("template", null)
+          } catch {}
+        }
+      },
+
       clearActiveDraft: () => {
         const state = get()
         if (!state.activeDraftId) return
@@ -971,8 +1015,11 @@ export const useTemplateWorkspaceStore = create<TemplateWorkspaceStore>()(
           groupedExtraSeriesBackup.delete(d.id)
         }
         set({ drafts: [], activeDraftId: null })
+        try {
+          getChatStoreLazy().getState().clearThreadsForMode?.("template")
+        } catch {}
         if (getTemplateStoreLazy().getState().editorMode === "template") {
-          get().mountActiveDraftToLiveCanvas()
+          get().mountActiveDraftToLiveCanvas({ preservePreselectedFormat: false })
         }
       },
 
@@ -1028,11 +1075,24 @@ export const useTemplateWorkspaceStore = create<TemplateWorkspaceStore>()(
           set({ hasMigratedLegacySession: true })
         }
 
+        // Normalize editorMode <-> generateMode lockstep on hydration
+        const desiredGenerateMode: "chart" | "format" =
+          tplStore.editorMode === "template" ? "format" : "chart"
+        if (tplStore.generateMode !== desiredGenerateMode) {
+          getTemplateStoreLazy().setState({ generateMode: desiredGenerateMode })
+        }
+
         if (tplStore.editorMode === "template") {
-          get().mountActiveDraftToLiveCanvas()
+          get().mountActiveDraftToLiveCanvas({ preservePreselectedFormat: true })
+          try {
+            getChatStoreLazy().getState().reconcileAfterHydration?.("template", get().activeDraftId)
+          } catch {}
         } else {
           chartStore.exitTemplateWorkspace()
           decoStore.setActiveMode("chart")
+          try {
+            getChatStoreLazy().getState().reconcileAfterHydration?.("chart")
+          } catch {}
         }
       },
     }),
@@ -1095,4 +1155,36 @@ if (typeof window !== "undefined") {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") flushImmediately()
   })
+
+  // Guarantee active Template Draft always mounts if template-workspace-store or format-gallery-store hydrates after mount
+  const ensureMountedPostHydration = () => {
+    if (!hasReconciledWorkspaceOnHydration) return
+    const tplState = getTemplateStoreLazy().getState()
+    const wsState = useTemplateWorkspaceStore.getState()
+    if (tplState.editorMode === "template" && wsState.activeDraftId) {
+      const fmtState = useFormatGalleryStore.getState()
+      const activeDraft = wsState.getActiveDraft()
+      if (
+        activeDraft &&
+        (!fmtState.selectedFormatId ||
+          fmtState.selectedFormatId !== activeDraft.template.formatId ||
+          !fmtState.selectedFormatSnapshot ||
+          useChartStore.getState().activeWorkspace !== "template")
+      ) {
+        wsState.mountActiveDraftToLiveCanvas({ preservePreselectedFormat: false })
+        try {
+          getChatStoreLazy().getState().reconcileAfterHydration?.("template", activeDraft.id)
+        } catch {}
+      }
+    }
+  }
+
+  const fmtPersist = (useFormatGalleryStore as any)?.persist
+  if (fmtPersist?.onFinishHydration) {
+    fmtPersist.onFinishHydration(ensureMountedPostHydration)
+  }
+  const tplWsPersist = (useTemplateWorkspaceStore as any)?.persist
+  if (tplWsPersist?.onFinishHydration) {
+    tplWsPersist.onFinishHydration(ensureMountedPostHydration)
+  }
 }

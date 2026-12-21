@@ -48,6 +48,7 @@ import { useSnapStateStore } from "@/lib/stores/snap-state-store"
 import { useSettingsStore } from "@/lib/stores/settings-store"
 import { useUIStore } from "@/lib/stores/ui-store"
 import { useZoomPan } from "@/lib/hooks/use-zoom-pan"
+import { clearChartWorkspace } from "@/lib/services/workspace-clear-service"
 import { ModernEditorTopBar } from "@/components/editor/modern-editor-topbar"
 import { ModernLeftSidebar } from "@/components/editor/modern-left-sidebar"
 import { ModernWorkspaceBottomBar } from "@/components/editor/modern-workspace-bottombar"
@@ -391,11 +392,14 @@ function EditorPageContent() {
     s.activeDraftId ? s.drafts.find((d) => d.id === s.activeDraftId) || null : null
   )
 
-  // Track whether both chart store and template workspace store have finished IDB hydration.
+  // Track whether chart, template workspace, template, format gallery, and chat stores have finished IDB hydration.
   const [storeHydrated, setStoreHydrated] = useState(() =>
     Boolean(
       (useChartStore.persist as any)?.hasHydrated?.() &&
-      (useTemplateWorkspaceStore.persist as any)?.hasHydrated?.()
+      (useTemplateWorkspaceStore.persist as any)?.hasHydrated?.() &&
+      (useTemplateStore.persist as any)?.hasHydrated?.() &&
+      (useFormatGalleryStore.persist as any)?.hasHydrated?.() &&
+      (useChatStore.persist as any)?.hasHydrated?.()
     )
   )
 
@@ -403,7 +407,10 @@ function EditorPageContent() {
     const checkHydrated = () =>
       Boolean(
         (useChartStore.persist as any)?.hasHydrated?.() &&
-        (useTemplateWorkspaceStore.persist as any)?.hasHydrated?.()
+        (useTemplateWorkspaceStore.persist as any)?.hasHydrated?.() &&
+        (useTemplateStore.persist as any)?.hasHydrated?.() &&
+        (useFormatGalleryStore.persist as any)?.hasHydrated?.() &&
+        (useChatStore.persist as any)?.hasHydrated?.()
       )
 
     if (checkHydrated()) {
@@ -419,6 +426,9 @@ function EditorPageContent() {
     }
     const unsubChart = (useChartStore.persist as any)?.onFinishHydration?.(onDone)
     const unsubTplWs = (useTemplateWorkspaceStore.persist as any)?.onFinishHydration?.(onDone)
+    const unsubTpl = (useTemplateStore.persist as any)?.onFinishHydration?.(onDone)
+    const unsubFmt = (useFormatGalleryStore.persist as any)?.onFinishHydration?.(onDone)
+    const unsubChat = (useChatStore.persist as any)?.onFinishHydration?.(onDone)
     const fallback = setTimeout(() => {
       setStoreHydrated(true)
       useTemplateWorkspaceStore.getState().reconcileWorkspaceOnHydration()
@@ -427,6 +437,9 @@ function EditorPageContent() {
       clearTimeout(fallback)
       unsubChart?.()
       unsubTplWs?.()
+      unsubTpl?.()
+      unsubFmt?.()
+      unsubChat?.()
     }
   }, [])
 
@@ -994,24 +1007,11 @@ function EditorPageContent() {
 
   const handleJustClear = () => {
     setShowSaveConfirmDialog(false)
-    // Switch cleanly into standalone Chart Mode and reset only Chart Mode workspace
+    // Switch cleanly into standalone Chart Mode and reset only Chart Mode workspace (never touches Template Drafts)
     useTemplateStore.getState().performEditorModeChange('chart')
-    clearCurrentChart()
-    clearMessages()
-    startNewConversation()
-    resetChart()
-
-    // Clear standalone Chart Mode decoration shapes without touching Template Drafts
-    useDecorationStore.getState().clearShapes()
-    setHasJSON(false)
-    setBackendConversationId(null)
-    useTemplateStore.getState().clearAllTemplateState()
-    
-    // Clear editPresetId state
+    clearChartWorkspace()
     setEditPresetId(null)
     setPresetMetadata(null)
-
-    // Show new chart setup
     setShowSetupDialog(true)
   };
 
@@ -1028,13 +1028,9 @@ function EditorPageContent() {
     setEditPresetId(null)
     setPresetMetadata(null)
 
-    // Set editor mode to chart
+    // Switch cleanly to Chart Mode and reset only Chart Mode workspace
     setEditorMode('chart')
-
-    // Clear everything just in case
-    clearCurrentChart()
-    clearMessages()
-    startNewConversation()
+    clearChartWorkspace()
 
     if (resolvedDatasetType) {
       useChartStore.getState().setChartMode(resolvedDatasetType)

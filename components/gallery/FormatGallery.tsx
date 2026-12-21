@@ -314,27 +314,42 @@ export function FormatGallery({ leftSidebarOpen, setLeftSidebarOpen }: FormatGal
 
     useTemplateStore.getState().requestTemplateTransition(() => {
       const templateStore = useTemplateStore.getState()
-      templateStore.clearAllTemplateState()
-      templateStore.performEditorModeChange('template')
+      if (templateStore.editorMode !== 'template') {
+        templateStore.performEditorModeChange('template')
+      }
       templateStore.setGenerateMode('format')
 
-      const contentToApply = effectiveContentPackage || localContentPackage
-      if (contentToApply) {
-        try {
-          const rendered = renderFormat(format, contentToApply, chartType || undefined, contextualImageUrl || undefined)
-          trackContextualPhotoIfUsed(rendered)
-          setSelectedFormat(format.id, rendered.chartType)
+      const { useTemplateWorkspaceStore } = require('@/lib/stores/template-workspace-store')
+      const tplWorkspace = useTemplateWorkspaceStore.getState()
+      const activeDraft = tplWorkspace.getActiveDraft()
+
+      if (activeDraft) {
+        const remapped = tplWorkspace.remapActiveDraftTemplate(format.id)
+        if (remapped) {
           try {
             const { useSnapStateStore } = require('@/lib/stores/snap-state-store')
             useSnapStateStore.getState().captureCurrentState('new', format.id, `Template: ${format.name}`)
           } catch {}
-        } catch (err) {
-          console.error('Failed to render format:', err)
-          toast.error('Failed to apply template')
-          setSelectedFormat(format.id, chartType || 'bar')
         }
       } else {
-        setSelectedFormat(format.id, chartType || 'bar')
+        const contentToApply = effectiveContentPackage || localContentPackage
+        if (contentToApply) {
+          try {
+            const rendered = renderFormat(format, contentToApply, chartType || undefined, contextualImageUrl || undefined)
+            trackContextualPhotoIfUsed(rendered)
+            setSelectedFormat(format.id, rendered.chartType)
+            try {
+              const { useSnapStateStore } = require('@/lib/stores/snap-state-store')
+              useSnapStateStore.getState().captureCurrentState('new', format.id, `Template: ${format.name}`)
+            } catch {}
+          } catch (err) {
+            console.error('Failed to render format:', err)
+            toast.error('Failed to apply template')
+            setSelectedFormat(format.id, chartType || 'bar')
+          }
+        } else {
+          setSelectedFormat(format.id, chartType || 'bar')
+        }
       }
 
       setPreviewFormatId(null)

@@ -250,13 +250,9 @@ export function ChartLayout({ leftSidebarOpen, setLeftSidebarOpen }: { leftSideb
     }
   }
 
-  // Check if there's a mode conflict (template chart being saved from chart mode)
+  // Check if there's a mode conflict (isolated Template Drafts never conflict with Chart Mode)
   const checkModeConflict = (): boolean => {
-    const { editorMode, templateSavedToCloud, currentTemplate, templateInBackground } = useTemplateStore.getState()
-    const { selectedFormatId } = useFormatGalleryStore.getState()
-    const hasTemplate = !!(currentTemplate || templateInBackground || selectedFormatId)
-    // Conflict: in chart mode, but this chart was originally a template/format chart from cloud
-    return editorMode === 'chart' && templateSavedToCloud && hasTemplate
+    return false
   }
 
   // Handle "Save Chart & Discard Template" — strips template/format, saves as chart-only
